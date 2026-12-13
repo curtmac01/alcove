@@ -256,7 +256,10 @@ function showLock(mode) {
       try {
         const r = await C.createKeyring(a); keyring = r.keyring; cipher = r.cipher;
         await store.setMeta('keyring', keyring);
-        seed(); await flush(); enterApp();
+        seed(); await flush();
+        // The very first time, Folio opens on the welcome note's list; the start note begins tomorrow.
+        startInfo = { day: dayKey(new Date()) }; try { await store.setMeta('start', startInfo); } catch { /* storage may be blocked */ }
+        enterApp(); setTimeout(offerBio, 400);
       } catch (err) { msg.textContent = err.message; } finally { busy(false); }
     };
   } else {
@@ -296,6 +299,18 @@ let bioBusy = false, bioAuto = true;
 async function bioStatus() {
   const h = bioH(); if (!h) return { available: false, enabled: false };
   try { return (await h.postMessage({ op: 'status' })) || { available: false, enabled: false }; } catch { return { available: false, enabled: false }; }
+}
+async function bioEnable() {
+  const raw = cipher.exportRaw(); const key = C.b64e(raw); raw.fill(0);
+  return !!(await bioH().postMessage({ op: 'enable', key }));
+}
+// Straight after a new password is made: offer Face ID or Touch ID now, so it isn't left for Settings.
+async function offerBio() {
+  if (!bioH() || !cipher || document.querySelector('#scrim')) return;
+  const st = await bioStatus(); if (!st.available || st.enabled) return;
+  const v = await dialog({ title: `Unlock with ${BIO}?`, text: `Open Folio with ${BIO === 'Face ID' ? 'your face' : 'your fingerprint'} instead of typing your password each time. Your password still works, and you can change this in Settings, under Security.`, ok: `Use ${BIO}`, cancel: 'Not Now' });
+  if (!v || !cipher) return;
+  try { if (await bioEnable()) toast(`${BIO} is on. Use it next time Folio is locked.`); } catch (err) { toast(err?.message || `${BIO} couldn't be turned on.`); }
 }
 async function bioOff() { const h = bioH(); if (h) try { await h.postMessage({ op: 'disable' }); } catch { /* nothing to remove */ } }
 async function bioUnlock() {
@@ -340,12 +355,13 @@ function enterApp() {
   if (!store.persistent) $('#list').insertAdjacentHTML('afterbegin', '<div id="banner">Storage is blocked in this browser, so notes vanish when you reload. Export an encrypted backup from Settings to keep them.</div>');
   renderAll(); lastActive = Date.now();
   clearInterval(ticker); ticker = setInterval(tick, 10000); tick(); shareSoon(2000);
+  startNote();
   setTimeout(() => { if (cipher) gcFiles(); }, 5000);
 }
 
 async function lock() {
   if (!cipher) return;
-  await commitBody(); await flush();
+  await commitBody(); await flush(); await keepStart();
   lockVault(true);
   cipher.wipe(); cipher = null; items.clear(); sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
   $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; calMonth = null;
@@ -358,6 +374,7 @@ function tick() {
   const s = settings();
   if (s.autolock && Date.now() - lastActive > s.autolock * 60000) return lock();
   if (++shareTicks % 2 === 0) sharePass();
+  keepStart();
   const now = Date.now();
   for (const r of all('reminder')) {
     if (r.done || r.at > now || r.firedAt === r.at) continue;
@@ -710,9 +727,81 @@ function renameDailies(oldF, newF) {
 let calMonth = null;
 // With "confirm before creating" off, a daily note opened from the calendar and left untouched is removed again.
 function dropBlankDaily(nextId) {
-  if (ds('confirmCreate')) return;
   const n = sel && items.get(sel);
+  // A daily note Folio opened by itself on start, and nobody typed in, goes away when you move on.
+  if (n && startMade.has(n.id) && n.id !== nextId && !n.deletedAt && n.updatedAt === n.createdAt) { startMade.delete(n.id); return purge(n.id); }
+  if (ds('confirmCreate')) return;
   if (n && (n.daily || n.period) && n.id !== nextId && !n.locked && !n.deletedAt && n.updatedAt === n.createdAt && !(n.text || '').trim()) purge(n.id);
+}
+// ---------- the note Folio opens on start ----------
+// Settings > General > Open on Start: today's daily note (the default), the last note you had open, one note you pick,
+// a new note, or just the homepage. By default it happens the first time you open Folio each day; later the same day
+// Folio goes back to the note you had open. The day and last note are kept on this device only, not synced.
+const START_OPTS = [['daily', "Today's Daily Note"], ['last', 'Last Opened Note'], ['file', 'A Specific Note'], ['new', 'A New Note'], ['home', 'Just the Homepage']];
+const startMade = new Set();
+let startInfo = null, startBusy = false;
+async function startMeta() { if (!startInfo) { try { startInfo = (await store.getMeta('start')) || {}; } catch { startInfo = {}; } } return startInfo; }
+async function keepStart() {
+  if (!cipher || !store) return; const m = await startMeta();
+  const last = sel && items.get(sel) && !items.get(sel).deletedAt && !startMade.has(sel) ? sel : m.last;
+  if (m.last === last && m.day) return;
+  m.last = last; try { await store.setMeta('start', m); } catch { /* storage may be blocked */ }
+}
+function caretEnd(el) {
+  try { el.focus({ preventScroll: true }); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } catch { /* nothing to focus */ }
+}
+async function startNote(wake) {
+  if (!cipher || startBusy) return;
+  startBusy = true;
+  try {
+    startInfo = null; // read afresh: another window may have opened Folio today
+    const s = settings(), m = await startMeta(), today = dayKey(new Date()), first = m.day !== today;
+    if (wake && !first) return; // coming back on the same day: leave things as they are
+    const mode = s.startOpen || 'daily', once = s.startOnce !== false;
+    m.day = today; try { await store.setMeta('start', m); } catch { /* storage may be blocked */ }
+    if (document.querySelector('#scrim, #palscrim')) return;
+    const ok = id => { const n = id && items.get(id); return n && n.type === 'note' && !n.deletedAt ? n : null; };
+    const show = async n => { view = homeView(); q = ''; $('#q').value = ''; await select(n.id); renderAll(); if (!n.locked) caretEnd(body); };
+    if (once && !first) { const n = ok(m.last); if (n) await show(n); return; }
+    if (mode === 'home') return;
+    if (mode === 'daily') { const r = await openDaily(today); if (r?.made) startMade.add(r.n.id); caretEnd(body); return; }
+    if (mode === 'new') { view = homeView(); if (['trash', 'reminders', 'leaflets', 'daily'].includes(view.kind)) view = { kind: 'notes' }; await newNote(); return; }
+    const n = ok(mode === 'file' ? s.startFile : m.last); if (n) await show(n);
+  } finally { startBusy = false; }
+}
+// A search box for picking one note, for when there are too many notes for a menu.
+function notePicker(anchor, pick) {
+  closePop(); document.querySelector('.notepick')?.remove();
+  const el = document.createElement('div'); el.className = 'notepick'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Choose a note');
+  el.innerHTML = `<div class="npin">${ic('search', 'currentColor', 14)}<input type="search" placeholder="Search notes…" aria-label="Search notes" autocomplete="off" spellcheck="false"></div><div class="nplist" role="listbox"></div>`;
+  (anchor.closest('.dlg') || document.body).append(el);
+  const r = anchor.getBoundingClientRect(), host = el.parentElement.getBoundingClientRect();
+  el.style.top = (r.bottom - host.top + el.parentElement.scrollTop + 6) + 'px';
+  el.style.right = Math.max(8, host.right - r.right) + 'px';
+  const inp = el.querySelector('input'), list = el.querySelector('.nplist');
+  let rows = [], idx = 0;
+  const draw = () => {
+    const qq = inp.value.trim(), l = alive().filter(n => !n.locked || n.title);
+    rows = qq ? l.map(n => ({ n, sc: fuzzy(qq, n.title || 'Untitled') })).filter(x => x.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, 30).map(x => x.n)
+      : l.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
+    idx = Math.min(idx, Math.max(0, rows.length - 1));
+    list.innerHTML = rows.length ? rows.map((n, i) => `<button type="button" role="option" data-i="${i}" class="${i === idx ? 'on' : ''}"><span>${esc(n.title || 'Untitled')}</span><small>${esc(nbOf(n))}</small></button>`).join('')
+      : '<p class="npempty">No notes match.</p>';
+  };
+  // Escape closes only the picker, not the settings around it: this listener runs before the dialog's.
+  const escKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); } };
+  const done = n => { el.remove(); window.removeEventListener('pointerdown', away, true); window.removeEventListener('keydown', escKey, true); if (n) pick(n); };
+  const away = e => { if (!el.contains(e.target) && e.target !== anchor && !anchor.contains(e.target)) done(null); };
+  window.addEventListener('pointerdown', away, true); window.addEventListener('keydown', escKey, true);
+  inp.oninput = () => { idx = 0; draw(); };
+  inp.onkeydown = e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); idx = (idx + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % Math.max(rows.length, 1); draw(); list.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); }
+    else if (e.key === 'Enter') { e.preventDefault(); done(rows[idx]); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
+  };
+  list.onclick = e => { const b = e.target.closest('[data-i]'); if (b) done(rows[+b.dataset.i]); };
+  draw(); inp.focus();
+  return el;
 }
 async function openDaily(k, fromCal) {
   await commitBody();
@@ -732,6 +821,7 @@ async function openDaily(k, fromCal) {
   view = { kind: 'daily' }; q = ''; $('#q').value = ''; sel = n.id; openLocked = null;
   $('#app').classList.remove('sideopen'); renderAll(); $('#app').classList.add('editing');
   if (made) body.focus();
+  return { n, made };
 }
 // Sunday-start weeks count from the week holding Jan 1 (US style); Monday-start weeks use ISO 8601.
 function weekNo(rowStart, ws) {
@@ -1031,14 +1121,20 @@ function ensureTemplates() {
     let nb = all('notebook').find(n => n.title === 'Templates' && !n.parentId);
     if (!nb) { nb = { id: C.uid(), type: 'notebook', title: 'Templates', parentId: null, createdAt: Date.now() }; save(nb); }
     s.templatesNb = nb.id; const { made } = addStarterTemplates(nb.id); s.v6 = true; s.v17 = true;
-    // New installs: daily, weekly, monthly and yearly notes are on, each starting from its plan-first template.
-    s.dailyTemplate = made['Daily Note'] || '';
+    // New installs: daily, weekly, monthly and yearly notes are on. Daily notes start blank; the others start from their plan-first template.
+    s.dailyTemplate = ''; s.v21 = true;
     s.periodic = s.periodic || {};
     for (const q of Object.keys(PERIODS)) s.periodic[q] = { ...(s.periodic[q] || {}), template: made[PERIODS[q].tpl] || '', on: q !== 'quarter' };
     save(s);
     for (const q of ['week', 'month', 'year']) periodNb(q);
   }
   if (!s.v17) updateStarters(s);
+  if (!s.v21) {
+    // One-time update (December 13): a daily note set to start from the untouched starter Daily Note template starts blank instead.
+    const t = templatesNb(), d = s.dailyTemplate && items.get(s.dailyTemplate), starter = Object.fromEntries(STARTER_TEMPLATES)['Daily Note'];
+    if (d && d.title === 'Daily Note' && (!t || d.notebooks.includes(t)) && d.html === starter) s.dailyTemplate = '';
+    s.v21 = true; save(s);
+  }
   if (s.v6) return;
   // One-time update from earlier versions: title case for starter templates, and no template preset for daily and periodic notes.
   const t = templatesNb();
@@ -2256,6 +2352,9 @@ async function openSettings(pane = 'general') {
   const panes = [
     ['general', 'General', 'gear', `
   ${line('Homepage', 'Where Folio opens after you unlock it', opt('s_home', settings().homepage || 'notes', [['notes', 'Notes'], ['daily', 'Daily Notes'], ['favorites', 'Favorites'], ...nbList.map(([v, l]) => [v, l])]))}
+  ${line('Open on Start', 'The note Folio opens for you, ready to type', opt('s_start', s.startOpen || 'daily', START_OPTS))}
+  ${line('Note to Open', 'Search for the note Folio opens', `<button type="button" class="btn npbtn" id="s_startfile">${esc(items.get(s.startFile)?.title || (s.startFile && items.get(s.startFile) ? 'Untitled' : 'No note chosen'))}</button>`, (s.startOpen || 'daily') === 'file' ? ' id="s_startfrow"' : ' id="s_startfrow" hidden')}
+  ${line('Only the First Time Each Day', 'On: the first time you open Folio each day. Later that day Folio goes back to the note you had open. Off: every time you unlock Folio.', sw('s_startonce', s.startOnce !== false, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
   ${line('Default Notebook', 'New notes made outside a notebook go here', opt('s_defnb', defaultNb() || '', [['', 'None'], ...nbList]))}
   ${line('Show Note Counts', 'Numbers beside each item in the sidebar', sw('s_counts', s.sideCounts !== false, 'Show note counts in the sidebar'))}
   ${upd ? `${line('Updates', `<span id="s_updnote">${upd.ready ? `Version ${upd.ready} is ready.` : `You have version ${upd.version}.`}</span>`, upd.ready ? '<button type="button" class="btn" id="s_upd" data-ready>Reload Now</button>' : '<button type="button" class="btn" id="s_upd">Check Now</button>')}
@@ -2306,7 +2405,7 @@ async function openSettings(pane = 'general') {
   ];
   const html = `<div class="setwrap"><nav class="setnav" role="tablist" aria-label="Settings sections">${panes.map(([id, label, icon]) => `<button type="button" role="tab" data-pane="${id}" aria-selected="${id === pane}" class="${id === pane ? 'on' : ''}">${ic(icon, 'currentColor', 14)}<span>${label}</span></button>`).join('')}</nav>
   <div class="set">${panes.map(([id, label, , h]) => `<section data-pane="${id}"${id === pane ? '' : ' hidden'}><h4>${label}</h4>${h}</section>`).join('')}</div></div>`;
-  dialog({ title: 'Settings', html, ok: null, cancel: 'Done', wide: 'wide xwide', onOpen: f => {
+  dialog({ title: 'Settings', html, ok: null, cancel: 'Done', wide: 'wide xwide setdlg', onOpen: f => {
     const $f = x => f.querySelector(x);
     f.querySelector('.setnav').addEventListener('click', e => {
       const b = e.target.closest('[data-pane]'); if (!b) return;
@@ -2317,6 +2416,16 @@ async function openSettings(pane = 'general') {
     // general
     $f('#s_home').onchange = e => { s.homepage = e.target.value === 'notes' ? '' : e.target.value; save(s); renderSide(); };
     $f('#s_defnb').onchange = e => { s.defaultNb = e.target.value; save(s); renderSide(); };
+    $f('#s_start').onchange = e => {
+      s.startOpen = e.target.value; save(s);
+      $f('#s_startfrow').hidden = s.startOpen !== 'file'; $f('#s_startorow').hidden = s.startOpen === 'home';
+      if (s.startOpen === 'file' && !(s.startFile && items.get(s.startFile))) $f('#s_startfile').click();
+    };
+    $f('#s_startfile').onclick = e => {
+      const open = f.querySelector('.notepick'); if (open) return open.remove();
+      notePicker(e.currentTarget, n => { s.startFile = n.id; save(s); $f('#s_startfile').textContent = n.title || 'Untitled'; });
+    };
+    $f('#s_startonce').onchange = e => { s.startOnce = e.target.checked; save(s); };
     $f('#s_counts').onchange = e => { s.sideCounts = e.target.checked; save(s); renderSide(); };
     if ($f('#s_upd')) $f('#s_upd').onclick = e => 'ready' in e.target.dataset ? updInstall() : updCheck(e.target, $f('#s_updnote'));
     if ($f('#s_updauto')) $f('#s_updauto').onchange = e => updH()?.postMessage({ op: 'setAuto', on: e.target.checked });
@@ -2403,8 +2512,7 @@ async function openSettings(pane = 'general') {
       const box = e.target; box.disabled = true;
       try {
         if (box.checked) {
-          const raw = cipher.exportRaw(); const key = C.b64e(raw); raw.fill(0);
-          const ok = await bioH().postMessage({ op: 'enable', key });
+          const ok = await bioEnable();
           if (!ok) box.checked = false; else toast(`${BIO} is on. Use it next time Folio is locked.`);
         } else { await bioOff(); toast(`${BIO} is off. Use your password to unlock.`); }
       } catch (err) { box.checked = false; toast(err?.message || `${BIO} couldn't be turned on.`); }
@@ -3267,10 +3375,11 @@ function openPalette(mode = 'all') {
   const el = document.createElement('div'); el.id = 'palscrim';
   el.innerHTML = `<div class="pal" role="dialog" aria-modal="true" aria-label="Command palette"><div class="palin">${ic('search', 'currentColor', 15)}<span class="palcrumb" hidden></span><input aria-label="Type a command or note" autocomplete="off" spellcheck="false"></div><div class="pallist" role="listbox"></div><div class="palfoot"><span><kbd>↑↓</kbd> to move</span><span><kbd>↵</kbd> to run</span><span><kbd>esc</kbd> to close</span>${mode === 'notes' ? '' : '<span>Notes, notebooks and tags show up when you type</span>'}</div></div>`;
   document.body.append(el);
+  const unfit = PHONE ? fitVisible(el) : null;
   const inp = el.querySelector('input'), list = el.querySelector('.pallist'), crumb = el.querySelector('.palcrumb');
   const stack = []; let rows = [], idx = 0;
   const cmds = commandList(), recent = (settings().recentCmds || []).map(id => cmds.find(c => c.id === id)).filter(Boolean);
-  pal = { el, range };
+  pal = { el, range, unfit };
   const noteRows = qq => {
     const l = alive().filter(x => !isTpl(x) || qq);
     if (!qq) return l.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12).map(x => ({ kind: 'note', name: x.title || 'Untitled', hint: nbOf(x), icon: x.locked ? 'lock' : x.daily || x.period ? 'cal' : 'notes', id: x.id, score: 0 }));
@@ -3334,8 +3443,16 @@ function openPalette(mode = 'all') {
   draw(); inp.focus();
 }
 // keepFocus is true when a command runs next; otherwise the caret goes back where it was in the note.
+// On iPhone the keyboard shrinks the visible part of the screen and can slide the page up under the status bar.
+// Keep a layer inside what is visible, and put the page back when it closes.
+function fitVisible(el) {
+  const vv = window.visualViewport; if (!vv) return null;
+  const fit = () => { el.style.top = vv.offsetTop + 'px'; el.style.height = vv.height + 'px'; el.style.bottom = 'auto'; };
+  fit(); vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit);
+  return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); scrollTo(0, 0); };
+}
 function closePalette(keepFocus) {
-  if (!pal) return; const { el, range } = pal; pal = null; el.remove();
+  if (!pal) return; const { el, range, unfit } = pal; pal = null; el.remove(); unfit?.();
   if (!keepFocus && range && body.contains(range.startContainer)) { body.focus(); const s = getSelection(); s.removeAllRanges(); s.addRange(range); }
 }
 
@@ -3385,13 +3502,16 @@ window.folioRun = id => {
 };
 // The Mac app calls this before it quits, so the last edits reach the database.
 window.folioFlush = async () => { if (cipher) { await commitBody(); await flush(); } return true; };
-addEventListener('pagehide', () => { if (cipher) { commitBody(); flush(); } });
+addEventListener('pagehide', () => { if (cipher) { commitBody(); flush(); keepStart(); } });
+// Coming back to Folio on a new day opens the start note, as if Folio had just been opened.
+addEventListener('focus', () => { if (cipher) startNote(true); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && cipher) startNote(true); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && cipher) { commitBody().then(flush); } });
 
 // ---------- iPhone ----------
 // The iPhone app calls folioWake when Folio comes back to the screen: lock if it was away too long, or offer Face ID.
 window.folioWake = () => {
-  if (cipher) { const s = settings(); if (s?.autolock && Date.now() - lastActive > s.autolock * 60000) lock(); return true; }
+  if (cipher) { const s = settings(); if (s?.autolock && Date.now() - lastActive > s.autolock * 60000) lock(); else startNote(true); return true; }
   if (keyring && $('#bio') && !document.querySelector('#scrim')) bioUnlock();
   return true;
 };
@@ -3458,7 +3578,7 @@ if (PHONE) {
   top.classList.add('phtop');
   top.insertBefore(srch, $('#listtitle'));
   top.insertAdjacentHTML('beforeend', `<button class="ib" id="listmore" aria-label="More">${ic('vmore', 'currentColor', 18)}</button>`);
-  const ph = document.createElement('div'); ph.className = 'phead'; ph.innerHTML = '<span id="phico"></span>'; ph.append($('#listtitle'));
+  const ph = document.createElement('div'); ph.className = 'phhead'; ph.innerHTML = '<span id="phico"></span>'; ph.append($('#listtitle'));
   const sub = document.createElement('div'); sub.className = 'psub'; sub.append($('#listsub'), $('#tools'));
   top.after(ph); ph.after(sub);
   $('#list').insertAdjacentHTML('beforeend', `<div id="fabs"><button class="fab small" id="fabtoday" aria-label="Open today's note">${ic('today', 'currentColor', 22)}</button><button class="fab" id="fabnew" aria-label="New note">${ic('plus', 'currentColor', 28)}</button></div>`);
@@ -3469,7 +3589,6 @@ if (PHONE) {
     menu(e.currentTarget, [
       ...(notes ? [{ label: 'New Note from Template…', icon: ic('tpl', 'currentColor', 15), act: () => templateMenu($('#listmore'), async id => { await newNote(); await insertTemplate(id); }) }] : []),
       { label: "Today's Note", icon: ic('today', 'currentColor', 15), act: () => openDaily(dayKey(new Date())) },
-      { label: 'Calendar and Flashback', icon: ic('cal', 'currentColor', 15), act: () => setCal(true) },
       { label: 'Find or Do Anything…', icon: ic('search', 'currentColor', 15), act: () => openPalette() },
       ...(k === 'trash' && $('#empty') ? [{ label: 'Empty Trash', danger: true, act: emptyTrash }] : []),
       '-',
@@ -3512,6 +3631,9 @@ if (PHONE) {
       { label: 'Remind Me…', icon: ic('bell', 'currentColor', 15), act: go('remind') },
       { label: n.locked ? 'Vault…' : 'Lock in Vault', icon: ic('lock', 'currentColor', 15), act: go('lock') },
       { label: 'Insert Template…', icon: ic('tpl', 'currentColor', 15), act: go('tpl') },
+      '-',
+      { label: 'Calendar', icon: ic('cal', 'currentColor', 15), act: () => { setRtab('cal'); setCal(true); } },
+      { label: 'Flashback', icon: ic('flash', 'currentColor', 15), act: () => { setRtab('flash'); setCal(true); } },
       '-'
     ]);
   };

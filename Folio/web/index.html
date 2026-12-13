@@ -530,10 +530,10 @@ html.phone .phtop #searchico{display:none!important}
 html.phone .phtop .search input{text-align:center;font-size:16.5px}
 html.phone .phtop .search input:focus{text-align:left}
 html.phone .phtop .ib{width:44px;height:44px;color:var(--ink2)}
-html.phone .phead{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:18px 4px 2px}
+html.phone .phhead{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:18px 4px 2px}
 html.phone #phico{color:var(--ink3);display:grid}
 html.phone #phico:empty{display:none}
-html.phone .phead #listtitle{font-size:28px;line-height:1.15;white-space:normal}
+html.phone .phhead #listtitle{font-size:28px;line-height:1.15;white-space:normal}
 html.phone .psub{display:flex;align-items:center;gap:6px;padding:4px 0 8px 4px;border-bottom:1px solid var(--line)}
 html.phone .psub #listsub{flex:1;margin:0;font-size:13.5px}
 html.phone .psub #tools{gap:4px!important}
@@ -566,6 +566,39 @@ html.phone #edfoot{padding:5px 16px}
 html.phone #edwrap{padding-bottom:40px}
 html.phone #meta{margin-bottom:6px}
 html.phone #edmain:has(#tb.hidden) #edfoot{padding-bottom:calc(env(safe-area-inset-bottom) + 5px)}
+
+/* Settings keep one size whichever section is open; on narrow screens the sheet fills the screen and the section scrolls */
+.dlg.setdlg{display:flex;flex-direction:column;position:relative}
+.dlg.setdlg .setwrap{flex:none}
+.dlg.setdlg .acts{margin-top:12px}
+@media(max-width:680px){
+  .dlg.setdlg{height:calc(100dvh - 40px);max-height:none;overflow:hidden}
+  .dlg.setdlg .setwrap{flex:1;min-height:0;height:auto;grid-template-rows:auto minmax(0,1fr)}
+  .dlg.setdlg .setwrap .set{overflow:auto;overscroll-behavior:contain}
+  .fbrow{flex-wrap:wrap;gap:8px 14px;padding:12px 0}
+  .fbrow>div{flex:1 1 100%;display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+  .fbrow>div small{display:inline;font-size:12.5px}
+  .fbrow .rng{flex:1 1 140px;min-width:0}.fbrow .rng input{flex:1;min-width:0}
+  .fbrow select{flex:none}
+}
+html.phone .dlg.setdlg{height:100%}
+.every{white-space:nowrap}
+/* A search box for picking one note */
+.notepick{position:absolute;z-index:5;width:min(340px,calc(100% - 16px));background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);overflow:hidden}
+.npin{display:flex;align-items:center;gap:8px;padding:0 10px;height:40px;border-bottom:1px solid var(--line);color:var(--ink3)}
+.npin input{flex:1;min-width:0;border:0;outline:0;background:none;font-size:14px;color:var(--ink);height:100%;-webkit-appearance:none;appearance:none}
+.nplist{max-height:260px;overflow:auto;padding:4px}
+.nplist button{display:flex;align-items:center;gap:10px;width:100%;min-height:32px;padding:4px 10px;border-radius:6px;text-align:left;font-size:13.5px;color:var(--ink)}
+.nplist button span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nplist button small{color:var(--ink3);font-size:11.5px;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nplist button:hover{background:var(--hover)}.nplist button.on{background:var(--blue);color:#fff}.nplist button.on small{color:rgba(255,255,255,.85)}
+.npempty{padding:14px;margin:0;text-align:center;color:var(--ink3);font-size:13px}
+.npbtn{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html.phone .nplist button{min-height:42px;font-size:15.5px}
+html.phone .npin{height:46px}html.phone .npin input{font-size:16px}
+/* iPhone: the command palette sits inside what the keyboard leaves visible */
+html.phone #palscrim{bottom:auto;padding:calc(env(safe-area-inset-top) + 14px) 10px 10px}
+html.phone .pal{max-height:100%}
 </style>
 </head>
 <body>
