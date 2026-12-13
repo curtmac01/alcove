@@ -1,11 +1,11 @@
 {
   "app": "folio",
-  "version": 19,
+  "version": 20,
   "minShell": 2,
-  "ref": "a7a37275af553e438c7587a05e9b7bb14b0e1610",
+  "ref": "ef021cdca9e50afa5ebd1bf3b9f0578081a1840f",
   "base": "Folio/web",
   "files": {
-    "app.js": "d2fe93e35081cd56ba4333382357aacebef73c75a08b35213a9b670486906dff",
+    "app.js": "798c4709d667f97b752b2f0c178ba4483f9807d458ea62c7b372ad4da5c8557e",
     "crypto.js": "ea5fca41fe98e17182dcf817ce5e1851d799cddd13415d8f6140090dd66b16d4",
     "index.html": "0d140b6b3b7aee5745366ce1bc34067474d61c4c25602bd394467aa3e056e3ed",
     "vendor/LICENSE-dompurify": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
