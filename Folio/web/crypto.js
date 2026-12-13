@@ -120,6 +120,13 @@ export async function openVault(meta, pw) {
 
 export const itemAD = id => te.encode('folio:item:' + id);
 export const lockAD = id => te.encode('folio:locked:' + id);
+// Shared notes: each one has its own key, made from a random 20-character share code and the salt kept in its file.
+export const shareAD = sid => te.encode('folio:shared:' + sid);
+export const sharePrefs = () => preferred();
+// Only the settings Folio itself writes are accepted, so a changed file can't ask for an absurdly slow key.
+export const shareParamsOK = (suite, kdf) => (suite === 'xchacha20poly1305' && kdf?.alg === ARGON.alg && kdf.ops === ARGON.ops && kdf.mem === ARGON.mem)
+  || (suite === 'aes-256-gcm' && kdf?.alg === PBKDF2.alg && kdf.iter === PBKDF2.iter);
+export async function codeKey(code, saltB64, kdf) { return deriveKey(code, b64d(saltB64), kdf); }
 export async function sealJSON(cipher, obj, ad) { return cipher.seal(te.encode(JSON.stringify(obj)), ad); }
 export async function openJSON(cipher, box, ad) { return JSON.parse(td.decode(await cipher.open(box, ad))); }
 

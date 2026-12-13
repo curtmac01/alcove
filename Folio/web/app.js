@@ -101,7 +101,7 @@ async function flush() {
   try { await flushing; } catch (e) { console.error(e); toast('Could not save: ' + e.message); }
   flushing = null; setSaving(dirty.size > 0);
 }
-function touch(n) { n.updatedAt = Date.now(); save(n); queueList(); }
+function touch(n) { n.updatedAt = Date.now(); save(n); queueList(); if (n.type === 'note' && shareH() && shareOf(n.id)) shareSoon(); }
 let listQ = null; function queueList() { clearTimeout(listQ); listQ = setTimeout(() => { if (cipher) { renderList(); renderSide(); } }, 250); }
 
 // ---------- sanitizing ----------
@@ -322,13 +322,14 @@ function enterApp() {
   for (const n of notes()) if (n.deletedAt && Date.now() - n.deletedAt > keep) removeItem(n.id);
   for (const n of notes()) if (n.daily && n.title === longDate(n.daily)) { n.title = dailyTitle(n.daily); save(n); }
   for (const n of notes()) if (!n.deletedAt && !n.locked && n.title === 'Welcome to Folio' && ((n.html || '').includes(OLD_WELCOME_MARK) || n.html === PREV_WELCOME)) { n.html = WELCOME_HTML; n.text = new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent; save(n); }
+  for (const l of all('leaflet')) if (l.v !== 2) removeItem(l.id);
   ensureJournal(); ensureDailyNotebook(); ensureTemplates(); tidyStarter(); applyTheme(settings().theme, settings().mode);
   if (settings().calOpen === undefined) settings().calOpen = innerWidth > 1000;
   setCal(settings().calOpen); setRtab(settings().rtab || 'cal');
   view = homeView(); sel = null; tabs = []; act = -1; q = ''; $('#q').value = '';
   if (!store.persistent) $('#list').insertAdjacentHTML('afterbegin', '<div id="banner">Storage is blocked in this browser, so notes vanish when you reload. Export an encrypted backup from Settings to keep them.</div>');
   renderAll(); lastActive = Date.now();
-  clearInterval(ticker); ticker = setInterval(tick, 10000); tick();
+  clearInterval(ticker); ticker = setInterval(tick, 10000); tick(); shareSoon(2000);
   setTimeout(() => { if (cipher) gcFiles(); }, 5000);
 }
 
@@ -339,13 +340,14 @@ async function lock() {
   cipher.wipe(); cipher = null; items.clear(); sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
   $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; calMonth = null;
   $('#banner')?.remove(); closePop(); document.querySelectorAll('#scrim').forEach(s => s.remove());
-  clearInterval(ticker); showLock('unlock');
+  clearInterval(ticker); shareForgetKeys(); showLock('unlock');
 }
 
 function tick() {
   if (!cipher) return;
   const s = settings();
   if (s.autolock && Date.now() - lastActive > s.autolock * 60000) return lock();
+  if (++shareTicks % 2 === 0) sharePass();
   const now = Date.now();
   for (const r of all('reminder')) {
     if (r.done || r.at > now || r.firedAt === r.at) continue;
@@ -484,7 +486,7 @@ function renderSide() {
   let h = '';
   if (tab === 'home') {
     // Counts show by default and can be hidden in Settings > General. Reminders show only how many are due, in blue.
-    const counts = { notes: live.filter(n => !isTpl(n)).length, daily: live.filter(n => n.daily).length, favorites: live.filter(n => n.favorite).length, leaflets: all('leaflet').length, trash: notes().filter(n => n.deletedAt).length };
+    const counts = { notes: live.filter(n => !isTpl(n)).length, daily: live.filter(n => n.daily).length, favorites: live.filter(n => n.favorite).length, leaflets: shares().length, trash: notes().filter(n => n.deletedAt).length };
     const eod = new Date(); eod.setHours(23, 59, 59, 999);
     const due = all('reminder').filter(r => !r.done && r.at <= eod.getTime()).length;
     const row = (k, extra = {}) => navRow({ kind: k, icon: ic(VIEWS[k].icon, 'currentColor', 15), label: VIEWS[k].label, count: cnt(counts[k]), ...extra });
@@ -1262,7 +1264,7 @@ function renderList() {
   $('#listbody').innerHTML = groups.map(([name, g]) => (name ? `<div class="grp">${name === 'Pinned' ? ic('pin', 'currentColor', 12) : ''}${name}</div>` : '') + g.map(rowHTML).join('')).join('');
 }
 $('#listbody').addEventListener('click', e => {
-  const lf = e.target.closest('.leaf'); if (lf) return leafletMenu(lf, lf.dataset.leaf);
+  const lf = e.target.closest('.leaf'); if (lf) return openLeaflet(lf.dataset.leaf);
   const r = e.target.closest('.row'); if (r) return (e.metaKey || e.ctrlKey) ? openInNewTab(r.dataset.id) : select(r.dataset.id);
   const rm = e.target.closest('.rem'); if (!rm) return;
   const r2 = items.get(rm.dataset.id);
@@ -1316,6 +1318,7 @@ async function select(id) {
   if (sel === id) { $('#app').classList.add('editing'); return; }
   await commitBody(); dropBlankDaily(id); sel = id; openLocked = null;
   renderList(); renderEditor(); $('#app').classList.add('editing');
+  if (shareH() && shareOf(id)) shareSoon(300);
 }
 function purge(id) { removeItem(id); for (const r of all('reminder').filter(r => r.noteId === id)) { r.noteId = null; save(r); } for (const v of all('version').filter(v => v.noteId === id)) removeItem(v.id); scheduleGC(); }
 function trashNote(n) {
@@ -1459,17 +1462,17 @@ function renderEditorIcons() {
   const ib = (id, icon, label, on) => `<button class="ib${on ? ' on' : ''}" data-act="${id}" title="${label}" aria-label="${label}" aria-pressed="${!!on}">${icon}</button>`;
   $('#edicons').innerHTML = n.deletedAt
     ? `<button class="pill" data-act="restore">${ic('restore', 'currentColor', 13)}Restore</button><button class="pill" data-act="purge" style="color:var(--red)">Delete Forever</button>`
-    : ib('notebook', ic('folder'), 'Notebooks') + ib('color', n.color ? `<span class="dot" style="background:${colorHex(n.color)};width:13px;height:13px"></span>` : ic('palette'), 'Color') + ib('remind', ic('bell'), 'Remind Me') + ib('fav', ic('star', n.favorite ? 'var(--yellow)' : 'currentColor', 16, n.favorite), n.favorite ? 'Remove from Favorites' : 'Add to Favorites', n.favorite) + ib('pin', ic('pin', 'currentColor', 16, n.pinned), n.pinned ? 'Unpin' : 'Pin', n.pinned) + ib('lock', ic(n.locked ? (vaultC ? 'unlock' : 'lock') : 'lock', n.locked ? 'var(--blue)' : 'currentColor'), n.locked ? 'Locked Note Options' : 'Lock in Vault', n.locked) + ib('tpl', ic('tpl'), 'Insert Template') + ib('share', ic('share'), 'Share as Leaflet') + ib('more', ic('more'), 'More');
+    : ib('notebook', ic('folder'), 'Notebooks') + ib('color', n.color ? `<span class="dot" style="background:${colorHex(n.color)};width:13px;height:13px"></span>` : ic('palette'), 'Color') + ib('remind', ic('bell'), 'Remind Me') + ib('fav', ic('star', n.favorite ? 'var(--yellow)' : 'currentColor', 16, n.favorite), n.favorite ? 'Remove from Favorites' : 'Add to Favorites', n.favorite) + ib('pin', ic('pin', 'currentColor', 16, n.pinned), n.pinned ? 'Unpin' : 'Pin', n.pinned) + ib('lock', ic(n.locked ? (vaultC ? 'unlock' : 'lock') : 'lock', n.locked ? 'var(--blue)' : 'currentColor'), n.locked ? 'Locked Note Options' : 'Lock in Vault', n.locked) + ib('tpl', ic('tpl'), 'Insert Template') + ib('share', ic('share'), 'Share Note') + ib('more', ic('more'), 'More');
 }
 function renderMeta() {
   const n = items.get(sel); if (!n) return;
   const ro = !!n.deletedAt;
   let h = n.notebooks.map(id => items.get(id)).filter(Boolean).map(nb => `<span class="chip">${ic('folder', 'currentColor', 12)}${esc(nb.title)}${ro ? '' : `<button data-rmnb="${esc(nb.id)}" aria-label="Remove from ${esc(nb.title)}">${ic('x', 'currentColor', 12)}</button>`}</span>`).join('');
   h += n.tags.map(id => items.get(id)).filter(Boolean).map(t => `<span class="chip">#${esc(t.title)}${ro ? '' : `<button data-rmtag="${esc(t.id)}" aria-label="Remove tag ${esc(t.title)}">${ic('x', 'currentColor', 12)}</button>`}</span>`).join('');
-  if (all('leaflet').some(l => l.noteId === n.id && !(l.exp && Date.now() > l.exp))) h += `<span class="chip">${ic('share', 'currentColor', 12)}Shared</span>`;
+  const sh = !ro && shareOf(n.id); if (sh) h += `<span class="chip"${sh.conflict ? ' style="color:var(--red)"' : ''}>${ic('share', 'currentColor', 12)}${sh.conflict ? 'Shared: Needs a Choice' : 'Shared'}</span>`;
   all('reminder').filter(r => r.noteId === n.id && !r.done).forEach(r => { h += `<span class="chip" style="color:var(--red)">${ic('bell', 'currentColor', 12)}${esc(whenLabel(r.at))}</span>`; });
   if (!ro) h += `<input id="tagin" list="taglist" placeholder="+ Add tag" aria-label="Add tag">`;
-  $('#meta').innerHTML = h;
+  $('#meta').innerHTML = h; renderShareBar();
   $('#taglist').innerHTML = all('tag').map(t => `<option value="${esc(t.title)}">`).join('');
   const ti = $('#tagin');
   if (ti) ti.addEventListener('keydown', e => {
@@ -1566,7 +1569,8 @@ async function noteMenu(anchor, prev) {
     ...(n.locked ? [] : [{ label: 'Attach File…', icon: ic('clip', 'currentColor', 14), act: pickAttachment }]),
     '-',
     ...(locked ? [] : [
-      { label: 'Share as Leaflet…', icon: ic('share', 'currentColor', 14), act: () => shareNote(n) },
+      { label: shareOf(n.id) ? 'Show Share Code…' : 'Share Note…', icon: ic('share', 'currentColor', 14), act: () => shareNote(n) },
+      { label: 'Export as Web Page…', icon: ic('dl', 'currentColor', 14), act: () => exportWebPage(n) },
       { label: 'Export as Markdown', icon: ic('dl', 'currentColor', 14), act: () => exportNote(n, 'md') },
       { label: 'Export as HTML', icon: ic('dl', 'currentColor', 14), act: () => exportNote(n, 'html') },
       { label: 'Export as Plain Text', icon: ic('dl', 'currentColor', 14), act: () => exportNote(n, 'txt') },
@@ -1622,9 +1626,8 @@ function exportNote(n, kind) {
   saveFile(fname(n) + '.html', `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(n.title || 'Untitled')}</title></head><body><h1>${esc(n.title || 'Untitled')}</h1>${embedFiles(clean(htmlOf(n)))}</body></html>`);
 }
 
-// ---------- leaflets (shared notes) ----------
-// A leaflet is one self-contained web page file holding a single note. It needs no server: send the file and it opens in any browser.
-// With a password, the note inside is sealed with AES-256-GCM under a PBKDF2-SHA256 key (600,000 iterations), using the browser's WebCrypto.
+// ---------- web page export ----------
+// The note is sealed in the page with AES-256-GCM under a PBKDF2-SHA256 key (600,000 iterations) when it has a password, using the browser's WebCrypto.
 // The page's own script is pinned by hash in its content security policy, so nothing inside the note can run.
 const LEAF_AAD = 'folio-leaflet-v1', LEAF_ITER = 600000;
 const LEAF_JS = `(function(){var d=JSON.parse(document.getElementById("d").textContent),m=document.getElementById("m"),te=new TextEncoder();
@@ -1674,60 +1677,254 @@ async function leafletHTML(n, { pw, exp }) {
 <script type="application/json" id="d">${json}</script>
 <script>${LEAF_JS}</script></body></html>`;
 }
-const leafFile = n => `${fname(n)} - Leaflet.html`;
-const EXPIRES = [['0', 'Never'], ['1', 'In 1 Day'], ['7', 'In 7 Days'], ['30', 'In 30 Days']];
-async function shareNote(n) {
+// Export as Web Page: one self-contained page file holding a single note, with an optional password and expiry date.
+async function exportWebPage(n) {
   if (!n || n.deletedAt) return;
-  if (n.locked && openLocked?.id !== n.id) return toast('Open the vault to share this note.');
+  if (n.locked && openLocked?.id !== n.id) return toast('Open the vault to export this note.');
   await commitBody();
   const fields = [{ id: 'pw', label: 'Password (Optional)', type: 'password', placeholder: 'Leave blank to let anyone with the file read it' }, { id: 'pw2', label: 'Confirm Password', type: 'password' }, { id: 'exp', label: 'Stops Opening', type: 'select', value: '0', options: EXPIRES.map(([value, label]) => ({ value, label })) }];
-  fields.validate = v => v.pw && !crypto.subtle ? 'Passwords on leaflets don’t work in this window yet. Leave the password blank.' : v.pw && v.pw.length < 8 ? 'Use at least 8 characters for the password.' : v.pw !== v.pw2 ? 'The passwords don’t match.' : null;
-  const v = await dialog({ title: 'Share as Leaflet', text: 'Folio saves this note as one small web page file. Send it by email, Messages or AirDrop and it opens in any browser, with no account. With a password, the note is encrypted and only someone with the password can read it, so send the password a different way. After the expiry date the page stops opening, though someone who kept the file and knows how could still dig the note out of it.', fields, ok: 'Create Leaflet' });
+  fields.validate = v => v.pw && !crypto.subtle ? 'Passwords on web pages don’t work in this window yet. Leave the password blank.' : v.pw && v.pw.length < 8 ? 'Use at least 8 characters for the password.' : v.pw !== v.pw2 ? 'The passwords don’t match.' : null;
+  const v = await dialog({ title: 'Export as Web Page', text: 'Folio saves this note as one small web page file that opens in any browser. It’s a copy: later changes don’t reach it. With a password, the note inside is encrypted, so send the password a different way from the file.', fields, ok: 'Save Page' });
   if (!v) return;
   const exp = +v.exp ? Date.now() + +v.exp * 864e5 : 0;
-  const l = { id: C.uid(), type: 'leaflet', noteId: n.id, title: n.title || 'Untitled', protected: !!v.pw, exp, createdAt: Date.now(), updatedAt: Date.now() };
-  save(l);
-  await saveFile(leafFile(n), await leafletHTML(n, { pw: v.pw, exp }));
-  renderSide(); if (view.kind === 'leaflets') renderList(); renderMeta();
+  await saveFile(`${fname(n)}.html`, await leafletHTML(n, { pw: v.pw, exp }));
 }
-// Makes a fresh copy of a leaflet from the note as it is now, keeping its expiry date.
-async function reissueLeaflet(l) {
-  const n = items.get(l.noteId);
-  if (!n || n.deletedAt) return toast('The note behind this leaflet is gone.');
-  if (l.exp && Date.now() > l.exp) return toast('This leaflet has expired. Share the note again for a new one.');
-  if (n.locked && openLocked?.id !== n.id) return toast('Open the vault to share this note.');
-  let pw = '';
-  if (l.protected) {
-    const fl = [{ id: 'pw', label: 'Password', type: 'password' }]; fl.validate = x => !crypto.subtle ? 'Passwords on leaflets don’t work in this window yet.' : x.pw.length < 8 ? 'Use at least 8 characters.' : null;
-    const v = await dialog({ title: 'Download Again', text: 'Folio doesn’t keep leaflet passwords. Enter the one you want this copy to use.', fields: fl, ok: 'Download' });
-    if (!v) return; pw = v.pw;
+const EXPIRES = [['0', 'Never'], ['1', 'In 1 Day'], ['7', 'In 7 Days'], ['30', 'In 30 Days']];
+
+// ---------- leaflets: shared notes two people can edit (Mac app) ----------
+// A leaflet is one note kept in a small file in an iCloud Drive folder that two people share in Finder.
+// The note in the file is sealed with its own key, made with Argon2id from a random share code and the file's salt,
+// so iCloud and anyone else who can see the folder sees only ciphertext. The code goes to the other person once;
+// after that each Mac keeps the key inside its own encrypted notes.
+// Every save writes a new revision id along with the revision it was based on. When both people change the note
+// before seeing the other's change, Folio keeps both versions and asks which to keep; it never merges silently.
+const shareH = () => window.webkit?.messageHandlers?.folioShare;
+async function shareCall(op, args = {}) { const h = shareH(); if (!h) throw new Error('Shared notes work in the Folio Mac app.'); return h.postMessage({ op, ...args }); }
+const shares = () => all('leaflet').filter(l => l.v === 2);
+const shareOf = id => shares().find(l => l.noteId === id);
+const CODE_ABC = 'ABCDEFGHJKMNPQRSTVWXYZ23456789'; // no 0/O, 1/I/L or U/V look-alikes
+function newCode() { let s = ''; while (s.length < 20) for (const b of C.rand(32)) if (b < 240 && s.length < 20) s += CODE_ABC[b % 30]; return s; }
+const normCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const showCode = c => (c || '').match(/.{1,5}/g)?.join('-') || '';
+function cyrb53(str, seed = 0) {
+  let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+  for (let i = 0; i < str.length; i++) { const ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+}
+// A fingerprint of the note as last sent or received, to tell whether it changed here since.
+const shareSum = n => String(cyrb53((n.title || '') + '\n' + (n.html || '')));
+const shareCiphers = new Map(), shareState = new Map();
+let sharePassing = false, shareAgain = false, shareTimer = null, shareTicks = 0;
+async function shareCipher(l) { let c = shareCiphers.get(l.sid); if (!c) { c = await C.makeCipher(l.suite, C.b64d(l.key)); shareCiphers.set(l.sid, c); } return c; }
+function shareForgetKeys() { clearTimeout(shareTimer); for (const c of shareCiphers.values()) c.wipe(); shareCiphers.clear(); shareState.clear(); }
+async function shareFile(l, n, rev, base) {
+  const box = await C.sealJSON(await shareCipher(l), { title: n.title || '', html: clean(n.html || ''), updatedAt: n.updatedAt }, C.shareAD(l.sid));
+  return JSON.stringify({ app: 'Folio', kind: 'shared-note', format: 1, sid: l.sid, suite: l.suite, kdf: l.kdf, salt: l.salt, rev, base: base || null, t: Date.now(), box });
+}
+function parseShare(text) {
+  let f; try { f = JSON.parse(text); } catch { return null; }
+  if (!f || f.app !== 'Folio' || f.kind !== 'shared-note' || f.format !== 1 || typeof f.sid !== 'string' || typeof f.rev !== 'string' || typeof f.salt !== 'string' || !f.box?.c || !f.box?.n) return null;
+  return C.shareParamsOK(f.suite, f.kdf) ? f : null;
+}
+async function openShareBox(c, f) { const d = await C.openJSON(c, f.box, C.shareAD(f.sid)); return { title: String(d.title || ''), html: clean(String(d.html || '')) }; }
+function applyShared(n, d) {
+  snapshot(n, true);
+  n.title = d.title; n.html = d.html; n.text = htmlText(d.html); touch(n);
+  if (sel === n.id) { loadedId = null; renderEditor(); }
+}
+function shareSoon(ms = 1500) { if (!shareH() || !cipher) return; clearTimeout(shareTimer); shareTimer = setTimeout(() => sharePass(), ms); }
+async function sharePass(only) {
+  if (!shareH() || !cipher) return;
+  if (sharePassing) { shareAgain = true; return; }
+  const list = shares().filter(l => !only || l.id === only); if (!list.length) return;
+  sharePassing = true; let changed = false;
+  try { for (const l of list) { if (!cipher) break; try { changed = (await shareOne(l)) || changed; } catch (e) { shareState.set(l.sid, { state: 'error', err: e?.message || String(e) }); changed = true; } } }
+  finally { sharePassing = false; }
+  if (changed && cipher) { renderMeta(); if (view.kind === 'leaflets') renderList(); }
+  if (shareAgain) { shareAgain = false; shareSoon(200); }
+}
+// One shared note: read its file, take the other person's change, send ours, or stop for a choice when both changed.
+async function shareOne(l) {
+  const n = items.get(l.noteId), before = shareState.get(l.sid)?.state;
+  const set = state => { shareState.set(l.sid, { state }); return before !== state; };
+  if (!n || n.deletedAt) return set('gone');
+  if (sel === n.id && bodyTimer) return false; // being typed in: try again once typing stops
+  const r = await shareCall('read', { sid: l.sid });
+  if (!r) return set('missing');
+  const f = parseShare(r.text);
+  if (!f || f.sid !== l.sid) return set('bad');
+  const mine = shareSum(n) !== l.sum;
+  if (f.rev !== l.rev) {
+    if (l.conflict?.rev === f.rev) return set('conflict');
+    let d; try { d = await openShareBox(await shareCipher(l), f); } catch { return set('bad'); }
+    // A change here that hasn't gone out, or our last save was overwritten before the other Mac saw it: both changed.
+    if (mine || (l.byMe && f.base !== l.rev)) {
+      if (!mine && d.title === n.title && d.html === n.html) { l.rev = f.rev; l.byMe = false; save(l); return set('ok'); }
+      l.conflict = { rev: f.rev, title: d.title, html: d.html, at: f.t || Date.now() }; save(l);
+      if (sel !== n.id) toast(`“${n.title || 'Untitled'}” changed in both places. Open it to choose which version to keep.`);
+      return set('conflict') || true;
+    }
+    applyShared(n, d);
+    Object.assign(l, { rev: f.rev, sum: shareSum(n), byMe: false, conflict: null, syncedAt: Date.now() }); save(l);
+    return set('ok') || true;
   }
-  l.title = n.title || 'Untitled'; l.updatedAt = Date.now(); save(l);
-  await saveFile(leafFile(n), await leafletHTML(n, { pw, exp: l.exp }));
-  renderList();
+  if (l.conflict) { l.conflict = null; save(l); }
+  if (mine) {
+    const rev = C.uid(), text = await shareFile(l, n, rev, l.rev);
+    const w = await shareCall('write', { sid: l.sid, text });
+    if (!w) return set('missing');
+    Object.assign(l, { rev, sum: shareSum(n), byMe: true, syncedAt: Date.now() }); save(l);
+    return set('ok') || true;
+  }
+  return set('ok');
+}
+async function resolveShare(l, how) {
+  const n = items.get(l.noteId), c = l.conflict; if (!n || !c) return;
+  if (how === 'view') return dialog({ title: `Their Version: ${c.title || 'Untitled'}`, html: `<div class="sharepeek">${c.html}</div>`, ok: 'Close', cancel: null, wide: true });
+  await commitBody();
+  if (how === 'theirs') { applyShared(n, c); l.sum = shareSum(n); l.byMe = false; l.syncedAt = Date.now(); }
+  else {
+    if (how === 'both') {
+      const now = Date.now(), copy = { ...n, id: C.uid(), title: `${c.title || 'Untitled'} (Their Version)`, html: c.html, text: htmlText(c.html), notebooks: [...n.notebooks], tags: [...n.tags], pinned: false, favorite: false, createdAt: now, updatedAt: now };
+      delete copy.daily; delete copy.period; delete copy.pkey; delete copy.fileRefs;
+      save(copy); toast('Their version is saved as a separate note.');
+    }
+    l.sum = ''; // sends this version out with the next save
+  }
+  l.rev = c.rev; l.conflict = null; save(l); shareState.set(l.sid, { state: 'ok' });
+  renderAll(); await sharePass(l.id);
+}
+function renderShareBar() {
+  let bar = $('#sharebar'); const n = sel && items.get(sel), l = n && !n.deletedAt && shareOf(n.id);
+  if (!l?.conflict) { bar?.remove(); return; }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'sharebar'; $('#meta').after(bar); }
+  bar.innerHTML = `<div class="sb-t"><b>This note changed in both places.</b> The other person saved a version ${esc(whenLabel(l.conflict.at).replace(/^(Today|Yesterday|Tomorrow)/, m => m.toLowerCase()))} while you were also editing. Which one should Folio keep?</div><div class="sb-a"><button class="btn" data-sh="view">See Theirs</button><button class="btn" data-sh="theirs">Use Theirs</button><button class="btn" data-sh="both">Keep Both</button><button class="btn primary" data-sh="mine">Keep Mine</button></div>`;
+  bar.onclick = e => { const b = e.target.closest('[data-sh]'); if (b) resolveShare(l, b.dataset.sh); };
+}
+async function shareDetails(l, fresh) {
+  const where = l.folder ? ` It’s saved in ${l.folder}.` : '';
+  await dialog({
+    title: fresh ? 'Note Shared' : 'Share Code',
+    text: `${fresh ? `Folio saved this note as an encrypted file.${where} ` : ''}To let someone edit it, share that folder with them in Finder (Share > Share Folder…). They open Folio, choose File > Open Shared Note…, pick the file and enter this code. Send the code separately from the folder invite, for example by text.`,
+    html: `<input class="field sharecode" readonly value="${esc(showCode(l.code))}" aria-label="Share code">`,
+    ok: 'Done', cancel: null,
+    onOpen: f => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = 'Copy Code';
+      b.onclick = async () => { const i = f.querySelector('.sharecode'); try { await navigator.clipboard.writeText(i.value); b.textContent = 'Copied'; } catch { i.select(); b.textContent = 'Press ⌘C'; } };
+      f.querySelector('.acts').prepend(b);
+    }
+  });
+}
+async function shareNote(n) {
+  if (!n || n.deletedAt) return;
+  if (!shareH()) {
+    const v = await dialog({ title: 'Share Note', text: 'Shared notes, which you and another person can both edit, work in the Folio Mac app. Here you can export this note as a web page instead.', ok: 'Export as Web Page…' });
+    if (v) exportWebPage(n); return;
+  }
+  const have = shareOf(n.id); if (have) return shareDetails(have);
+  if (n.locked) return toast('Locked notes can’t be shared. Unlock the note first.');
+  await commitBody();
+  const ok = await dialog({ title: 'Share Note', text: 'You and one other person will both be able to edit this note. Folio saves it as a small encrypted file in an iCloud Drive folder that you share with them. Pick that folder next, then send them the share code Folio shows you. Pictures and attached files stay on your Mac.', ok: 'Choose Folder…' });
+  if (!ok) return;
+  const { suite, kdf } = C.sharePrefs(), salt = C.b64e(C.rand(16)), code = newCode(), now = Date.now();
+  const raw = await C.codeKey(code, salt, kdf);
+  const l = { id: C.uid(), type: 'leaflet', v: 2, noteId: n.id, sid: C.uid(), suite, kdf, salt, key: C.b64e(raw), code, rev: null, byMe: true, sum: '', owner: true, createdAt: now, updatedAt: now };
+  raw.fill(0);
+  const rev = C.uid();
+  let r; try { r = await shareCall('create', { sid: l.sid, name: fname(n), text: await shareFile(l, n, rev, null) }); }
+  catch (e) { shareCiphers.get(l.sid)?.wipe(); shareCiphers.delete(l.sid); return toast(`Couldn’t share the note: ${e?.message || e}`); }
+  if (!r) { shareCiphers.get(l.sid)?.wipe(); shareCiphers.delete(l.sid); return; } // cancelled
+  Object.assign(l, { rev, sum: shareSum(n), folder: r.folder || '', name: String(r.name || '').replace(/\.folionote$/i, ''), syncedAt: Date.now() }); save(l);
+  shareState.set(l.sid, { state: 'ok' });
+  renderSide(); renderMeta(); if (view.kind === 'leaflets') renderList();
+  shareDetails(l, true);
+}
+// Opens a note someone shared, or finds the file again for one this Mac already knows.
+async function openSharedNote(expect) {
+  if (!shareH()) return dialog({ title: 'Open Shared Note', text: 'Shared notes open in the Folio Mac app.', ok: 'OK', cancel: null });
+  let r; try { r = await shareCall('open', expect ? { sid: expect } : {}); } catch (e) { return toast(e?.message || String(e)); }
+  if (!r) return;
+  const f = parseShare(r.text); if (!f) return toast('That file isn’t a Folio shared note.');
+  r.name = String(r.name || '').replace(/\.folionote$/i, '');
+  const have = shares().find(l => l.sid === f.sid);
+  if (have) {
+    shareState.delete(have.sid); await sharePass(have.id);
+    const n = items.get(have.noteId); if (n && !n.deletedAt) { await go({ kind: 'notes' }); select(n.id); }
+    return toast('Found it. This Mac will keep the note up to date.');
+  }
+  let got = null, form = null;
+  const fields = [{ id: 'code', label: 'Share Code', placeholder: 'XXXXX-XXXXX-XXXXX-XXXXX' }];
+  fields.validate = async v => {
+    const code = normCode(v.code);
+    if (code.length !== 20) return 'The code has 20 letters and numbers.';
+    form?.setMsg('Checking the code…');
+    try {
+      const raw = await C.codeKey(code, f.salt, f.kdf), c = await C.makeCipher(f.suite, raw);
+      try { got = { code, key: C.b64e(raw), d: await openShareBox(c, f) }; } finally { raw.fill(0); c.wipe(); }
+      return null;
+    } catch { return 'That code doesn’t open this note. Check it with the person who shared it.'; }
+  };
+  const v = await dialog({ title: 'Open Shared Note', text: `Enter the share code for “${r.name || 'this note'}”. The person who shared it has it.`, fields, ok: 'Open', onOpen: fm => { form = fm; } });
+  if (!v || !got) { await shareCall('forget', { sid: f.sid }).catch(() => {}); return; }
+  const now = Date.now();
+  const n = { id: C.uid(), type: 'note', title: got.d.title, html: got.d.html, text: htmlText(got.d.html), notebooks: defaultNb() ? [defaultNb()] : [], tags: [], color: null, favorite: false, pinned: false, locked: false, createdAt: now, updatedAt: now, deletedAt: null };
+  save(n);
+  const l = { id: C.uid(), type: 'leaflet', v: 2, noteId: n.id, sid: f.sid, suite: f.suite, kdf: f.kdf, salt: f.salt, key: got.key, code: got.code, rev: f.rev, byMe: false, sum: shareSum(n), owner: false, name: r.name || '', createdAt: now, updatedAt: now, syncedAt: now };
+  save(l); shareState.set(l.sid, { state: 'ok' });
+  await go({ kind: 'notes' }); select(n.id);
+  toast('Shared note opened. Changes either of you make show up within a minute.');
+}
+function shareLabel(l) {
+  const s = shareState.get(l.sid)?.state;
+  if (l.conflict) return ['Needs a choice', 'bad'];
+  if (s === 'missing') return ['Can’t find the file on this Mac', 'bad'];
+  if (s === 'bad') return ['The file can’t be read', 'bad'];
+  if (s === 'error') return [`Couldn’t check: ${shareState.get(l.sid).err}`, 'bad'];
+  if (s === 'gone') return ['Note is in the trash or deleted', 'bad'];
+  if (!shareH()) return ['Updates in the Mac app', ''];
+  return [l.syncedAt ? `Last change ${rel(l.syncedAt)}` : 'Up to date', ''];
 }
 function renderLeaflets() {
   $('#q').closest('.search').classList.add('hidden');
-  const ls = all('leaflet').sort((a, b) => b.createdAt - a.createdAt);
+  const ls = shares().sort((a, b) => b.createdAt - a.createdAt);
   $('#listsub').textContent = `${ls.length} shared`;
-  $('#tools').innerHTML = '';
-  const day = t => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+  $('#tools').innerHTML = shareH() ? `<button class="ib" id="openshared" title="Open Shared Note…" aria-label="Open shared note">${ic('plus', 'currentColor', 16)}</button>` : '';
+  $('#openshared')?.addEventListener('click', () => openSharedNote());
   const row = l => {
-    const gone = !items.get(l.noteId) || items.get(l.noteId).deletedAt, expired = l.exp && Date.now() > l.exp;
-    const bits = [`Shared ${day(l.createdAt)}`, l.protected ? 'Password' : 'Anyone with the file', expired ? 'Expired' : l.exp ? `Stops opening ${day(l.exp)}` : 'No expiry'];
-    if (gone) bits.push('Note deleted');
-    return `<button class="row leaf${expired ? ' dim' : ''}" data-leaf="${esc(l.id)}"><div class="t">${ic(l.protected ? 'lock' : 'share', 'var(--ink3)', 13)}<span>${esc(l.title || 'Untitled')}</span></div><div class="m">${bits.map(b => `<span>${esc(b)}</span>`).join('')}</div></button>`;
+    const n = items.get(l.noteId), [st, cls] = shareLabel(l);
+    const bits = [l.owner ? 'Shared by you' : 'Shared with you', st];
+    return `<button class="row leaf" data-leaf="${esc(l.id)}"><div class="t">${ic('share', l.conflict ? 'var(--red)' : 'var(--ink3)', 13)}<span>${esc(n?.title || l.name || 'Untitled')}</span></div><div class="m">${bits.map((b, i) => `<span${i && cls ? ' style="color:var(--red)"' : ''}>${esc(b)}</span>`).join('')}</div></button>`;
   };
-  $('#listbody').innerHTML = ls.length ? ls.map(row).join('') : `<div class="empty">${ic('share', 'currentColor', 36)}<div>No leaflets yet. Open a note and choose Share as Leaflet from the share button or the More menu.</div></div>`;
+  $('#listbody').innerHTML = ls.length ? ls.map(row).join('')
+    : `<div class="empty">${ic('share', 'currentColor', 36)}<div>${shareH() ? 'No shared notes yet. A leaflet is a note you and one other person can both edit. Open a note and choose Share Note, or click + to open one someone shared with you.' : 'A leaflet is a note you and one other person can both edit. Leaflets work in the Folio Mac app.'}</div></div>`;
+}
+async function openLeaflet(id) {
+  const l = items.get(id); if (!l) return;
+  const n = items.get(l.noteId);
+  if (n && !n.deletedAt) { await go({ kind: 'notes' }); select(n.id); shareSoon(300); }
+  else leafletMenu([...document.querySelectorAll('.leaf')].find(e => e.dataset.leaf === id) || $('#listbody'), id);
 }
 function leafletMenu(anchor, id) {
   const l = items.get(id); if (!l) return;
-  const n = items.get(l.noteId);
+  const n = items.get(l.noteId), missing = shareState.get(l.sid)?.state === 'missing';
   menu(anchor, [
-    { label: 'Download Again', act: () => reissueLeaflet(l) },
     ...(n && !n.deletedAt ? [{ label: 'Open Note', act: async () => { await go({ kind: 'notes' }); select(n.id); } }] : []),
+    { label: 'Show Share Code', act: () => shareDetails(l) },
+    ...(shareH() ? [
+      { label: 'Check for Changes', act: async () => { await sharePass(l.id); const [st] = shareLabel(l); toast(st); } },
+      missing ? { label: 'Find File…', act: () => openSharedNote(l.sid) }
+        : { label: 'Show in Finder', act: async () => { if (!(await shareCall('reveal', { sid: l.sid }).catch(() => false))) openSharedNote(l.sid); } }
+    ] : []),
     '-',
-    { label: 'Remove from List', act: async () => { const v = await dialog({ title: 'Remove from list?', text: 'Copies you already sent keep working, because they live in the file. A leaflet can only be taken back once Folio has a sharing server.', ok: 'Remove' }); if (v) { removeItem(id); renderAll(); } } }
+    { label: 'Stop Sharing', danger: true, act: async () => {
+      const v = await dialog({ title: 'Stop sharing this note?', text: 'Your copy stays in Folio, and this Mac stops sending and getting changes. The shared file stays in the iCloud Drive folder, so the other person keeps the last version. To cut them off completely, stop sharing the folder in Finder or delete the file.', ok: 'Stop Sharing', danger: true });
+      if (!v) return;
+      await shareCall('forget', { sid: l.sid }).catch(() => {});
+      shareCiphers.get(l.sid)?.wipe(); shareCiphers.delete(l.sid); shareState.delete(l.sid);
+      removeItem(id); renderAll();
+    } }
   ]);
 }
 async function saveFile(name, data) {
@@ -2943,7 +3140,9 @@ function commandList() {
   add('color', 'Set Note Color…', 'Note', null, { icon: 'palette', when: !!n, sub: () => ({ ph: 'Pick a color', items: [{ name: 'No Color', icon: 'x', run: () => { n.color = null; touch(n); renderAll(); } }, ...COLORS.map(c => ({ name: c.name, dot: c.hex, check: n.color === c.id, run: () => { n.color = c.id; touch(n); renderAll(); } }))] }) });
   add('remind', 'Remind Me About This Note…', 'Note', () => editReminder(null, n.id), { icon: 'bell', when: !!n });
   add('locknote', 'Lock Note in Vault', 'Note', () => lockMenu(null, n), { icon: 'lock', when: !!n && !n.locked });
-  add('leaflet', 'Share Note as Leaflet…', 'Note', () => shareNote(n), { icon: 'share', when: un });
+  add('leaflet', 'Share Note…', 'Note', () => shareNote(n), { icon: 'share', when: un });
+  add('openshared', 'Open Shared Note…', 'Note', () => openSharedNote(), { icon: 'share' });
+  add('webpage', 'Export Note as Web Page…', 'Note', () => exportWebPage(n), { icon: 'dl', when: un });
   add('exportmd', 'Export Note as Markdown', 'Note', () => exportNote(n, 'md'), { icon: 'dl', when: un });
   add('exporthtml', 'Export Note as HTML', 'Note', () => exportNote(n, 'html'), { icon: 'dl', when: un });
   add('exporttxt', 'Export Note as Plain Text', 'Note', () => exportNote(n, 'txt'), { icon: 'dl', when: un });

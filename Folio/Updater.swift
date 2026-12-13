@@ -17,7 +17,7 @@ import CryptoKit
 /// app (minShell), Folio says so and keeps running the version it has.
 final class Updater {
     /// Raise this whenever the Swift side changes in a way the interface depends on.
-    static let shellVersion = 3
+    static let shellVersion = 4
     /// The GitHub repository updates come from, as "owner/name". Empty turns updates off.
     static let repository = "curtmac01/folio"
     /// Ed25519 public key (raw 32 bytes, base64) that every update must be signed with.

@@ -8,6 +8,7 @@ import WebKit
 ///   folioBio    Touch ID unlock (see TouchIDUnlock.swift)
 ///   folioUpdate checks GitHub for a newer interface (see Updater.swift)
 ///   folioSync   iCloud Drive sync: picks the folder, starts and stops it (see SyncEngine.swift)
+///   folioShare  shared notes: one file each in a shared iCloud Drive folder (see SharedNotes.swift)
 final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply {
     static let scheme = "folio"
     static let startURL = URL(string: "folio://app/index.html")!
@@ -18,6 +19,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     private let touchID = TouchIDUnlock()
     let updater: Updater
     let sync: SyncEngine
+    private let shared = SharedNotes()
     private var updateTimer: Timer?
 
     init(database: Database) {
@@ -38,6 +40,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioBio")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioUpdate")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioSync")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioShare")
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
@@ -223,6 +226,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         case "folioBio": touch(body, replyHandler)
         case "folioUpdate": update(body, replyHandler)
         case "folioSync": syncCall(body, replyHandler)
+        case "folioShare": shareCall(body, replyHandler)
         default: replyHandler(nil, "Unknown message")
         }
     }
@@ -297,6 +301,37 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             reply(true, nil)
         default:
             reply(nil, "Unknown sync call")
+        }
+    }
+
+    private func shareCall(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        let sid = body["sid"] as? String ?? ""
+        let answer: (Result<[String: Any]?, Error>) -> Void = { result in
+            switch result {
+            case .success(let info): reply(info.map { $0 as Any } ?? NSNull(), nil)
+            case .failure(let error): reply(nil, error.localizedDescription)
+            }
+        }
+        switch body["op"] as? String ?? "" {
+        case "known":
+            reply(shared.known(), nil)
+        case "create":
+            guard !sid.isEmpty, let text = body["text"] as? String else { reply(nil, "Nothing to share"); return }
+            shared.create(sid: sid, name: body["name"] as? String ?? "Shared Note", text: text, window: webView.window, done: answer)
+        case "open":
+            shared.open(expect: sid.isEmpty ? nil : sid, window: webView.window, done: answer)
+        case "read":
+            shared.read(sid: sid, done: answer)
+        case "write":
+            guard let text = body["text"] as? String else { reply(nil, "Nothing to write"); return }
+            shared.write(sid: sid, text: text, done: answer)
+        case "forget":
+            shared.forget(sid: sid)
+            reply(true, nil)
+        case "reveal":
+            reply(shared.reveal(sid: sid), nil)
+        default:
+            reply(nil, "Unknown share call")
         }
     }
 

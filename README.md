@@ -53,6 +53,21 @@ Folio/
   records/<hex id>.json  {"id", "t", "rec": "<sealed record>"} or {"id", "t", "del": true}
 ```
 
+## Shared notes (Leaflets)
+
+A leaflet is one note that you and one other person can both edit. It travels as a small encrypted file in an iCloud Drive folder you share with them.
+
+1. Open the note and choose **Share Note…** (share button, More menu, or **File > Share Note…**). Pick a folder in iCloud Drive and Folio saves the note there as `<title>.folionote`.
+2. In Finder, share that folder with the other person (**Share > Share Folder…**). Folio shows a 20-character share code; send it to them separately, for example by text.
+3. They choose **File > Open Shared Note…** in Folio (or **+** in Leaflets), pick the file and enter the code. The note appears in their Folio.
+
+- The note in the file is sealed with XChaCha20-Poly1305 under its own key, made with Argon2id from the share code and the file's salt. iCloud and anyone else who can see the folder sees only ciphertext. Each Mac keeps the key inside its own encrypted notes, so the code is needed once.
+- Folio checks the file every 20 seconds, when you open the note, and a moment after each change.
+- Each save writes a new revision along with the revision it was based on. If you both change the note before seeing each other's change, Folio shows **See Theirs / Use Theirs / Keep Both / Keep Mine** above the note instead of merging. Keep Both saves their version as a separate note.
+- **Stop Sharing** (right-click it in Leaflets) keeps your copy and stops this Mac from syncing it. The file stays in the folder, so the other person keeps the last version; stop sharing the folder or delete the file to cut them off.
+- Pictures and attached files stay on your Mac. Locked vault notes can't be shared. Both people need a Mac and iCloud Drive for now.
+- **Export as Web Page…** still makes a one-time web page copy of a note, with an optional password and expiry date.
+
 ## Touch ID
 
 Turn it on in **Settings > Security > Unlock with Touch ID**. Folio asks for your fingerprint once to turn it on. After that, the lock screen offers **Unlock with Touch ID**, and Folio asks for it when it opens. Your password always works too.
@@ -71,6 +86,7 @@ Turn it on in **Settings > Security > Unlock with Touch ID**. Folio asks for you
 | `Folio/Database.swift` | The SQLite database the encrypted records are kept in |
 | `Folio/TouchIDUnlock.swift` | Unlock with Touch ID |
 | `Folio/SyncEngine.swift` | iCloud Drive sync: one encrypted file per record in a folder you pick |
+| `Folio/SharedNotes.swift` | Shared notes: saves, finds and reads each leaflet's file and remembers where it is |
 | `Folio/Updater.swift` | Checks this GitHub repository for a newer, signed interface and installs it |
 | `Folio/web/` | Folio's interface: the same files as the browser version, minus the web font |
 | `Folio/Folio.entitlements` | Sandbox settings: Folio can only touch files and folders you pick in a Save or Open panel, and can remember the sync folder |
@@ -80,7 +96,7 @@ Turn it on in **Settings > Security > Unlock with Touch ID**. Folio asks for you
 
 - It hasn't been built on a Mac yet, so the first build may need small fixes.
 - Automatic updates need this repository to be public, because the app downloads updates without signing in to GitHub.
-- Passwords on Leaflets may not work in the Mac window. If they don't, Folio tells you so, and leaflets without a password still work.
+- Passwords on exported web pages may not work in the Mac window. If they don't, Folio tells you so, and pages without a password still work.
 - If **File > Restore Encrypted Backup…** or **Import Notes…** doesn't open a file picker, use the buttons in **Settings > Data** instead.
 - Copy Note as Markdown may show the text in a box to copy, instead of copying it straight away.
 - An iPhone app is planned for later. Running it for more than 7 days, or sharing it, needs the Apple Developer membership ($99 a year).

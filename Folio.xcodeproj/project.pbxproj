@@ -39,6 +39,10 @@
 			isa = PBXBuildFile;
 			fileRef = 7E3B9D1F2A4C6E8F0A1B3C5D;
 		};
+		6D2B8F0A1C3E5A7B9D1F3E5A = {
+			isa = PBXBuildFile;
+			fileRef = 8F4C0E2A3B5D7F9A1C2E4B6D;
+		};
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -103,6 +107,12 @@
 			path = SyncEngine.swift;
 			sourceTree = "<group>";
 		};
+		8F4C0E2A3B5D7F9A1C2E4B6D = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SharedNotes.swift;
+			sourceTree = "<group>";
+		};
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -125,6 +135,7 @@
 				98F722FD5171808A7524D639,
 				A920869298C3020C79C0DADC,
 				7E3B9D1F2A4C6E8F0A1B3C5D,
+				8F4C0E2A3B5D7F9A1C2E4B6D,
 				56DFB285ABDF95CBF581AA32,
 				DF22E0F9440BE1E8C5E195BE,
 				3EEE24F5B5F86ECFD40C8C9E,
@@ -224,6 +235,7 @@
 				4967A19157A725D80CA82765,
 				A0122FA727205AF6CCC4D07A,
 				5C1A0E7B2D4F6A8B9C0D1E2F,
+				6D2B8F0A1C3E5A7B9D1F3E5A,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
