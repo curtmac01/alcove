@@ -11,7 +11,7 @@ const P = {
   cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
   trash: 'M4 7h16M9.5 7V4h5v3M6 7l1 13h10l1-13',
   hash: 'M5 9h14M5 15h14M10 4L8 20M16 4l-2 16',
-  book: 'M6 3.5h11a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H6zM9 3.5v17',
+  book: 'M7.5 3.5h10a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5h-10a1.5 1.5 0 0 1-1.5-1.5V5a1.5 1.5 0 0 1 1.5-1.5zM10.5 3.5v17M4 7.5h4M4 12h4M4 16.5h4',
   lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
   unlock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 6.8-1.2',
   pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7',
@@ -34,9 +34,11 @@ const P = {
   palette: 'M12 21a9 9 0 1 1 9-9c0 2.5-2 3-3.5 3H15a2 2 0 0 0-1.5 3.3A1.6 1.6 0 0 1 12 21zM7.5 11h.01M10.5 7.5h.01M15 7.5h.01',
   edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   notes: 'M8 3.5h8l3 3V17H8zM16 3.5v3h3M5 7v13.5h11',
-  folder: 'M3.5 6.5A1.5 1.5 0 0 1 5 5h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z',
-  folderOpen: 'M3.5 18V6.5A1.5 1.5 0 0 1 5 5h4l2 2h7a1.5 1.5 0 0 1 1.5 1.5V10M3.5 18l2.8-7.5H21L18.2 18z',
-  newfolder: 'M3.5 6.5A1.5 1.5 0 0 1 5 5h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5zM12 10.5v5M9.5 13h5',
+  folder: 'M7.5 3.5h10a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5h-10a1.5 1.5 0 0 1-1.5-1.5V5a1.5 1.5 0 0 1 1.5-1.5zM10.5 3.5v17M4 7.5h4M4 12h4M4 16.5h4',
+  folderOpen: 'M7.5 3.5h10a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5h-10a1.5 1.5 0 0 1-1.5-1.5V5a1.5 1.5 0 0 1 1.5-1.5zM10.5 3.5v17M4 7.5h4M4 12h4M4 16.5h4',
+  newfolder: 'M7.5 3.5h10a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5h-10a1.5 1.5 0 0 1-1.5-1.5V5a1.5 1.5 0 0 1 1.5-1.5zM4 7.5h4M4 12h4M4 16.5h4M14.5 9.5v5M12 12h5',
+  calcheck: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4',
+  flash: 'M11 20H4V6h16v4.5M4 10h16M8 3v4M16 3v4M17 13a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM17 15.2V17l1.2 1',
   newnote: 'M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M17.5 3.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z',
   today: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M11 14h2v2h-2z',
   collapse: 'M7 4l5 5 5-5M7 20l5-5 5 5',
@@ -322,7 +324,7 @@ function enterApp() {
   for (const n of notes()) if (!n.deletedAt && !n.locked && n.title === 'Welcome to Folio' && (n.html || '').includes(OLD_WELCOME_MARK)) { n.html = WELCOME_HTML; n.text = new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent; save(n); }
   ensureJournal(); ensureDailyNotebook(); ensureTemplates(); applyTheme(settings().theme, settings().mode);
   if (settings().calOpen === undefined) settings().calOpen = innerWidth > 1000;
-  setCal(settings().calOpen);
+  setCal(settings().calOpen); setRtab(settings().rtab || 'cal');
   view = homeView(); sel = null; tabs = []; act = -1; q = ''; $('#q').value = '';
   if (!store.persistent) $('#list').insertAdjacentHTML('afterbegin', '<div id="banner">Storage is blocked in this browser, so notes vanish when you reload. Export an encrypted backup from Settings to keep them.</div>');
   renderAll(); lastActive = Date.now();
@@ -335,7 +337,7 @@ async function lock() {
   await commitBody(); await flush();
   lockVault(true);
   cipher.wipe(); cipher = null; items.clear(); sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
-  $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; calMonth = null;
+  $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; calMonth = null;
   $('#banner')?.remove(); closePop(); document.querySelectorAll('#scrim').forEach(s => s.remove());
   clearInterval(ticker); showLock('unlock');
 }
@@ -455,10 +457,10 @@ function renderSide() {
   document.querySelectorAll('#tabs [data-tab]').forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
   const nbCount = id => live.filter(x => x.notebooks.includes(id)).length;
   const tagCount = id => live.filter(n => n.tags.includes(id)).length;
-  const cnt = n => s.sideCounts && n ? n : '';
+  const cnt = n => s.sideCounts !== false && n ? n : '';
   let h = '';
   if (tab === 'home') {
-    // Counts are off by default: the open list already says how many notes it holds. Reminders that are due get a quiet blue number either way.
+    // Counts show by default and can be hidden in Settings > General. Reminders show only how many are due, in blue.
     const counts = { notes: live.filter(n => !isTpl(n)).length, daily: live.filter(n => n.daily).length, favorites: live.filter(n => n.favorite).length, leaflets: all('leaflet').length, trash: notes().filter(n => n.deletedAt).length };
     const eod = new Date(); eod.setHours(23, 59, 59, 999);
     const due = all('reminder').filter(r => !r.done && r.at <= eod.getTime()).length;
@@ -708,12 +710,12 @@ function weekNo(rowStart, ws) {
   return Math.round((rowStart - first) / 6048e5) + 1;
 }
 function renderCal() {
-  const el = $('#cal'); if (!cipher) { el.innerHTML = ''; return; }
+  const el = $('#cal'); if (!cipher) { el.innerHTML = ''; renderFlash(); return; }
   const today = new Date(); if (!calMonth) calMonth = new Date(today.getFullYear(), today.getMonth(), 1);
   const y = calMonth.getFullYear(), m = calMonth.getMonth(), tk = dayKey(today), loc = calLocale(), ws = weekStart(), showW = ds('showWeek');
   const map = dailyMap(), selN = items.get(sel), selKey = selN?.daily, wOn = pcfg('week').on;
   const first = new Date(y, m, 1), start = new Date(y, m, 1 - ((first.getDay() - ws + 7) % 7));
-  let g = (showW ? `<span class="dh"></span>` : '') + [0, 1, 2, 3, 4, 5, 6].map(i => { const dd = DAYNAMES((i + ws) % 7); return `<span class="dh" title="${esc(dd.toLocaleDateString(loc, { weekday: 'long' }))}">${esc(dd.toLocaleDateString(loc, { weekday: 'narrow' }))}</span>`; }).join('');
+  let g = (showW ? `<span class="dh"></span>` : '') + [0, 1, 2, 3, 4, 5, 6].map(i => { const dd = DAYNAMES((i + ws) % 7); return `<span class="dh" title="${esc(dd.toLocaleDateString(loc, { weekday: 'long' }))}">${esc(dd.toLocaleDateString(loc, { weekday: 'short' }).replace(/\.$/, '').toLocaleUpperCase(loc))}</span>`; }).join('');
   // Show only the weeks this month touches (four to six rows), not a fixed six.
   const rows = Math.ceil(((first.getDay() - ws + 7) % 7 + new Date(y, m + 1, 0).getDate()) / 7);
   for (let r = 0; r < rows; r++) {
@@ -731,7 +733,8 @@ function renderCal() {
   }
   const pb = (p, key, label, cls = '') => pcfg(p).on ? `<button class="cper ${cls}${findPeriodic(p, key) ? ' has' : ''}${selN?.period === p && selN.pkey === key ? ' on' : ''}" data-per="${p}" data-key="${key}" title="Open the ${PERIODS[p].noun} for ${esc(periodTitle(p, key))}">${label}</button>` : (cls ? '' : label);
   const qn = Math.floor(m / 3) + 1;
-  el.innerHTML = `<div class="calhead"><h3>${pb('month', periodKey('month', calMonth), `<b>${esc(calMonth.toLocaleDateString(loc, { month: 'long' }))}</b>`)}${pb('year', String(y), `<span class="yr">${y}</span>`)}${pb('quarter', `${y}-Q${qn}`, `Q${qn}`, 'qchip')}</h3><div class="calnav"><button data-cal="-1" aria-label="Previous month" title="Previous Month">${ic('chevL', 'currentColor', 12)}</button><button data-cal="0" title="Go to Today">Today</button><button data-cal="1" aria-label="Next month" title="Next Month">${ic('chev', 'currentColor', 12)}</button></div></div><div class="calgrid${showW ? '' : ' nowk'}">${g}</div>`;
+  el.innerHTML = `<div class="calhead"><h3>${pb('month', periodKey('month', calMonth), `<b>${esc(calMonth.toLocaleDateString(loc, { month: 'short' }).replace(/\.$/, ''))}</b>`)}${pb('year', String(y), `<span class="yr">${y}</span>`)}${pb('quarter', `${y}-Q${qn}`, `Q${qn}`, 'qchip')}</h3><div class="calnav"><button data-cal="-1" aria-label="Previous month" title="Previous Month">${ic('chevL', 'currentColor', 15)}</button><button data-cal="0" class="tday" title="Go to Today">Today</button><button data-cal="1" aria-label="Next month" title="Next Month">${ic('chev', 'currentColor', 15)}</button></div></div><div class="calgrid${showW ? '' : ' nowk'}">${g}</div>`;
+  renderFlash();
 }
 $('#cal').addEventListener('click', e => {
   const nav = e.target.closest('[data-cal]');
@@ -740,6 +743,103 @@ $('#cal').addEventListener('click', e => {
   const pr = e.target.closest('[data-per]'); if (pr) return openPeriodic(pr.dataset.per, pr.dataset.key, true);
   const d = e.target.closest('[data-day]'); if (d) openDaily(d.dataset.day, true);
 });
+
+// ---------- journal flashback ----------
+// Shows notes from earlier on this day: a month ago, six months ago, every year back, and so on.
+// A time span with "every" on repeats all the way back: every 1 year means 1, 2, 3… years ago, to the oldest note.
+const FB_UNITS = ['day', 'week', 'month', 'year'];
+const FB_DEFAULT = [{ n: 1, unit: 'month', every: false }, { n: 6, unit: 'month', every: false }, { n: 1, unit: 'year', every: true }];
+function fbCfg() {
+  const f = settings()?.flashback || {};
+  return { spans: Array.isArray(f.spans) ? f.spans : FB_DEFAULT.map(x => ({ ...x })), margin: Math.max(0, Math.min(7, +f.margin || 0)), sort: f.sort === 'oldest' ? 'oldest' : 'newest', bySelected: f.bySelected ?? true };
+}
+function setFb(patch) { const s = settings(); s.flashback = { ...fbCfg(), ...patch }; save(s); }
+function shiftBack(d, n, unit) {
+  if (unit === 'day') return new Date(d.getFullYear(), d.getMonth(), d.getDate() - n);
+  if (unit === 'week') return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 7 * n);
+  const b = new Date(d.getFullYear(), d.getMonth() - (unit === 'year' ? 12 * n : n), 1);
+  // Mar 31 one month back is Feb 28 (or 29), not Mar 3.
+  return new Date(b.getFullYear(), b.getMonth(), Math.min(d.getDate(), new Date(b.getFullYear(), b.getMonth() + 1, 0).getDate()));
+}
+const fbAgo = (n, unit) => n === 1 ? (unit === 'day' ? 'yesterday' : `a ${unit} ago`) : `${n} ${unit}s ago`;
+const fbSpanText = sp => `${sp.every ? 'every ' : ''}${sp.n} ${sp.unit}${sp.n === 1 ? '' : 's'}`;
+function fbBase() {
+  const n = items.get(sel);
+  return fbCfg().bySelected && n?.daily && !n.deletedAt ? keyDate(n.daily) : new Date();
+}
+// Day key -> notes written that day. A daily note counts for its own day; other notes for the day they were made.
+function fbIndex() {
+  const m = new Map();
+  for (const n of alive()) {
+    if (isTpl(n) || n.period) continue;
+    const k = n.daily || dayKey(new Date(n.createdAt));
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(n);
+  }
+  return m;
+}
+function flashbackGroups(base = fbBase()) {
+  const cfg = fbCfg(), idx = fbIndex(), b0 = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  let oldest = Infinity;
+  for (const k of idx.keys()) oldest = Math.min(oldest, keyDate(k).getTime());
+  if (oldest === Infinity) return [];
+  const floor = oldest - cfg.margin * 864e5, byKey = new Map();
+  for (const sp of cfg.spans) {
+    const n = Math.max(1, Math.floor(+sp.n) || 1), unit = FB_UNITS.includes(sp.unit) ? sp.unit : 'month';
+    for (let k = 1; k <= 400; k++) {
+      const t = shiftBack(b0, n * k, unit);
+      if (t.getTime() < floor) break;
+      const gk = dayKey(t);
+      if (!byKey.has(gk)) byKey.set(gk, { label: fbAgo(n * k, unit), date: t, notes: [] });
+      if (!sp.every) break;
+    }
+  }
+  // Closest group first, so a note that falls in two groups shows once, in the more recent one.
+  const groups = [...byKey.values()].sort((a, b) => b.date - a.date), seen = new Set();
+  for (const g of groups) {
+    for (let d = -cfg.margin; d <= cfg.margin; d++) {
+      const k = dayKey(new Date(g.date.getFullYear(), g.date.getMonth(), g.date.getDate() + d));
+      for (const n of idx.get(k) || []) if (!seen.has(n.id)) { seen.add(n.id); g.notes.push({ n, k }); }
+    }
+    g.notes.sort((a, b) => b.k.localeCompare(a.k) || (b.n.createdAt - a.n.createdAt));
+  }
+  const out = groups.filter(g => g.notes.length);
+  if (cfg.sort === 'oldest') { out.reverse(); out.forEach(g => g.notes.reverse()); }
+  return out;
+}
+function renderFlash() {
+  const el = $('#flash'); if (!el) return;
+  if (!cipher) { el.innerHTML = ''; return; }
+  if ((settings().rtab || 'cal') !== 'flash') return;
+  const base = fbBase(), isToday = dayKey(base) === dayKey(new Date());
+  const groups = flashbackGroups(base);
+  const card = ({ n, k }) => {
+    const date = dailyTitle(k), title = (n.title || '').trim();
+    const showTitle = title && title !== date;
+    const content = n.locked ? `<p class="fbmuted">${ic('lock', 'currentColor', 12)} Locked note</p>` : clean(n.html || esc(n.text || ''));
+    return `<div class="fbn" role="button" tabindex="0" data-fb="${esc(n.id)}" aria-label="Open ${esc(title || date)}"><div class="fbd">${esc(date)}</div>${showTitle ? `<div class="fbt">${esc(title)}</div>` : ''}<div class="fbc">${content || '<p class="fbmuted">Empty note</p>'}</div></div>`;
+  };
+  const spans = fbCfg().spans;
+  el.innerHTML = `<h2 class="fbh">${isToday ? 'On today…' : `On ${esc(dailyTitle(dayKey(base)))}…`}</h2>`
+    + (groups.length ? groups.map(g => `<section class="fbg"><h3>${esc(g.label)}:</h3>${g.notes.map(card).join('')}</section>`).join('')
+      : `<p class="fbempty">${spans.length ? 'Nothing from earlier on this day yet. As you keep writing, notes from ' + esc(spans.map(fbSpanText).join(', ')) + ' back will show up here.' : 'No time spans are set up yet.'}</p>`)
+    + `<button class="fbset" data-fbset>${ic('gear', 'currentColor', 13)} Flashback Settings</button>`;
+  for (const c of el.querySelectorAll('.fbc')) { hydrate(c); c.querySelectorAll('input,button,a').forEach(x => x.setAttribute('tabindex', '-1')); }
+}
+function fbOpen(id) { const n = items.get(id); if (!n) return; n.daily ? openDaily(n.daily) : openFromTree(id); }
+$('#flash').addEventListener('click', e => {
+  if (e.target.closest('[data-fbset]')) return openSettings('flashback');
+  const c = e.target.closest('[data-fb]'); if (c) { e.preventDefault(); fbOpen(c.dataset.fb); }
+});
+$('#flash').addEventListener('keydown', e => { const c = e.target.closest('[data-fb]'); if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); fbOpen(c.dataset.fb); } });
+function setRtab(t) {
+  const s = settings(); if (s) { s.rtab = t; save(s); }
+  document.querySelectorAll('#rhead [data-rtab]').forEach(b => { const on = b.dataset.rtab === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+  $('#cal').hidden = t !== 'cal'; $('#flash').hidden = t !== 'flash';
+  $('#rside').setAttribute('aria-label', t === 'flash' ? 'Journal Flashback' : 'Calendar');
+  renderFlash();
+}
+$('#rhead').addEventListener('click', e => { const b = e.target.closest('[data-rtab]'); if (!b) return; setRtab(b.dataset.rtab); if (!$('#app').classList.contains('calopen')) setCal(true); });
 
 // ---------- periodic notes ----------
 const PERIODS = {
@@ -1731,7 +1831,7 @@ async function openSettings(pane = 'general') {
     ['general', 'General', 'gear', `
   ${line('Homepage', 'Where Folio opens after you unlock it', opt('s_home', settings().homepage || 'notes', [['notes', 'Notes'], ['daily', 'Daily Notes'], ['favorites', 'Favorites'], ...nbList.map(([v, l]) => [v, l])]))}
   ${line('Default Notebook', 'New notes made outside a notebook go here', opt('s_defnb', defaultNb() || '', [['', 'None'], ...nbList]))}
-  ${line('Show Note Counts', 'Numbers beside each item in the sidebar. Each list shows its own count at the top either way.', sw('s_counts', !!s.sideCounts, 'Show note counts in the sidebar'))}
+  ${line('Show Note Counts', 'Numbers beside each item in the sidebar', sw('s_counts', s.sideCounts !== false, 'Show note counts in the sidebar'))}
   ${upd ? `${line('Updates', `<span id="s_updnote">${upd.ready ? `Version ${upd.ready} is ready.` : `You have version ${upd.version}.`}</span>`, upd.ready ? '<button type="button" class="btn" id="s_upd" data-ready>Reload Now</button>' : '<button type="button" class="btn" id="s_upd">Check Now</button>')}
   ${line('Check Automatically', 'Looks for a new version every few hours. GitHub only sees that a copy of Folio checked, never your notes.', sw('s_updauto', !!upd.auto, 'Check for updates automatically'))}` : ''}`],
     ['appearance', 'Appearance', 'paint', `
@@ -1750,6 +1850,13 @@ async function openSettings(pane = 'general') {
   ${line('Confirm Before Creating', 'Ask before a calendar click creates a note', sw('s_cc', ds('confirmCreate'), 'Confirm before creating a new note'))}
   ${line('Show Week Number', 'Add a column with the week number', sw('s_sw', ds('showWeek'), 'Show week number'))}
   ${line('Override Locale', "Use a language for month and day names other than your system's", opt('s_loc', ds('locale'), [['system', `Same as System (${esc(sysL.toLowerCase())})`], ...LOCALES]))}`],
+    ['flashback', 'Journal Flashback', 'flash', `<p class="pintro">Shows notes from earlier on this day in the right sidebar, under the second tab beside the calendar. Turn on Every to repeat a time span all the way back: every 1 year shows 1 year ago, 2 years ago, and so on.</p>
+  <div class="phead"><span>Time Spans</span><button type="button" class="ib" id="s_fbadd" title="Add Time Span" aria-label="Add time span">${ic('plus', 'currentColor', 15)}</button></div>
+  <div id="s_fbspans"></div>
+  <div class="phead"><span>General</span></div>
+  ${line('Lookup Margin', 'The number of days to include before and after the date being checked', `<span class="rng"><b id="s_fbmv">${fbCfg().margin}</b><input type="range" id="s_fbm" min="0" max="7" step="1" value="${fbCfg().margin}" aria-label="Lookup margin in days"></span>`)}
+  ${line('Sort Order', 'Order time spans and notes either by newest or oldest first', opt('s_fbsort', fbCfg().sort, [['newest', 'Newest First'], ['oldest', 'Oldest First']]))}
+  ${line('Date Based on Selected Note', 'Use the date of the open daily note instead of today', sw('s_fbsel', fbCfg().bySelected, 'Date based on selected note'))}`],
     ['templates', 'Templates', 'tpl', `
   ${line('Template Notebook', 'Notes in this notebook are offered as templates', opt('s_tnb', templatesNb() || '', [['', 'Any Note'], ...all('notebook').sort(byTitle).map(n => [n.id, esc(n.title)])]))}
   ${line('Starter Templates', 'Add back any of the starter templates you deleted', '<button type="button" class="btn" id="s_tadd">Add</button>')}
@@ -1793,6 +1900,33 @@ async function openSettings(pane = 'general') {
     $f('#s_counts').onchange = e => { s.sideCounts = e.target.checked; save(s); renderSide(); };
     if ($f('#s_upd')) $f('#s_upd').onclick = e => 'ready' in e.target.dataset ? updInstall() : updCheck(e.target, $f('#s_updnote'));
     if ($f('#s_updauto')) $f('#s_updauto').onchange = e => updH()?.postMessage({ op: 'setAuto', on: e.target.checked });
+    // journal flashback
+    const fbList = () => {
+      const sp = fbCfg().spans;
+      $f('#s_fbspans').innerHTML = sp.length ? sp.map((x, i) => `<div class="fbrow" data-i="${i}"><div><span>Time Span ${i + 1}</span><small>${esc(fbSpanText(x))}</small></div>
+        <span class="rng"><b>${x.n}</b><input type="range" min="1" max="24" step="1" value="${x.n}" data-fb="n" aria-label="Time span ${i + 1} amount"></span>
+        <select data-fb="unit" aria-label="Time span ${i + 1} unit">${FB_UNITS.map(u => `<option value="${u}"${u === x.unit ? ' selected' : ''}>${u}</option>`).join('')}</select>
+        <span class="every" title="Repeat all the way back">Every ${sw('s_fbe' + i, x.every, `Repeat time span ${i + 1}`)}</span>
+        <button type="button" class="ib" data-fbrm title="Remove" aria-label="Remove time span ${i + 1}">${ic('x', 'currentColor', 14)}</button></div>`).join('') : '<p class="pintro">No time spans. Add one with the plus button.</p>';
+    };
+    fbList();
+    const fbSet = (i, patch) => { const sp = fbCfg().spans.map(x => ({ ...x })); sp[i] = { ...sp[i], ...patch }; setFb({ spans: sp }); renderFlash(); return sp[i]; };
+    $f('#s_fbspans').addEventListener('input', e => {
+      const r = e.target.closest('.fbrow'); if (!r) return; const i = +r.dataset.i;
+      let x;
+      if (e.target.dataset.fb === 'n') { x = fbSet(i, { n: +e.target.value }); e.target.previousElementSibling.textContent = x.n; }
+      else if (e.target.dataset.fb === 'unit') x = fbSet(i, { unit: e.target.value });
+      else if (e.target.type === 'checkbox') x = fbSet(i, { every: e.target.checked });
+      if (x) r.querySelector('small').textContent = fbSpanText(x);
+    });
+    $f('#s_fbspans').addEventListener('click', e => {
+      const b = e.target.closest('[data-fbrm]'); if (!b) return;
+      const i = +b.closest('.fbrow').dataset.i; setFb({ spans: fbCfg().spans.filter((_, j) => j !== i) }); fbList(); renderFlash();
+    });
+    $f('#s_fbadd').onclick = () => { setFb({ spans: [...fbCfg().spans, { n: 1, unit: 'week', every: false }] }); fbList(); renderFlash(); };
+    $f('#s_fbm').oninput = e => { setFb({ margin: +e.target.value }); $f('#s_fbmv').textContent = e.target.value; renderFlash(); };
+    $f('#s_fbsort').onchange = e => { setFb({ sort: e.target.value }); renderFlash(); };
+    $f('#s_fbsel').onchange = e => { setFb({ bySelected: e.target.checked }); renderFlash(); };
     // appearance
     $f('#s_mode').onchange = e => { s.mode = e.target.value; save(s); applyTheme(s.theme, s.mode); };
     $f('.themes').addEventListener('click', e => {
@@ -2470,7 +2604,9 @@ function commandList() {
   add('switcher', 'Open Quick Switcher', 'Go To', () => setTimeout(() => openPalette('notes'), 0), { icon: 'search' });
   add('search', 'Search Notes', 'Go To', () => { $('#q').focus(); $('#q').select(); }, { icon: 'search' });
   // View
-  add('cal', $('#app').classList.contains('calopen') ? 'Hide Calendar' : 'Show Calendar', 'View', () => setCal(!$('#app').classList.contains('calopen')), { icon: 'sidebarR' });
+  add('cal', $('#app').classList.contains('calopen') ? 'Hide Calendar' : 'Show Calendar', 'View', () => { setRtab('cal'); setCal(!$('#app').classList.contains('calopen')); }, { icon: 'sidebarR' });
+  add('flashback', 'Show Journal Flashback', 'View', () => { setRtab('flash'); setCal(true); }, { icon: 'flash' });
+  add('flashset', 'Journal Flashback Settings', 'Settings', () => openSettings('flashback'), { icon: 'flash' });
   add('listmode', listMode() === 'list' ? 'Show Notes as Cards' : 'Show Notes as a List', 'View', () => { s.listMode = listMode() === 'list' ? 'cards' : 'list'; save(s); renderList(); }, { icon: listMode() === 'list' ? 'cards' : 'listv' });
   add('sort', 'Sort Notes By…', 'View', null, { icon: 'sort', sub: () => ({ ph: 'Sort by', items: [['edited', 'Date Edited'], ['created', 'Date Created'], ['title', 'Title']].map(([k, l]) => ({ name: l, check: (s.sort || 'edited') === k, icon: 'sort', run: () => { s.sort = k; save(s); renderList(); } })) }) });
   add('collapse', 'Collapse All Notebooks', 'View', () => { uiState().expanded = []; save(s); renderSide(); }, { icon: 'collapse' });
@@ -2591,6 +2727,7 @@ document.querySelector('[data-tab=home]').innerHTML = ic('home', 'currentColor',
 document.querySelector('[data-tab=notebooks]').innerHTML = ic('book', 'currentColor', 17);
 document.querySelector('[data-tab=tags]').innerHTML = ic('hash', 'currentColor', 17);
 $('#calbtn').innerHTML = ic('sidebarR', 'currentColor', 16); $('#calclose').innerHTML = ic('sidebarR', 'currentColor', 15);
+document.querySelector('[data-rtab=cal]').innerHTML = ic('calcheck', 'currentColor', 17); document.querySelector('[data-rtab=flash]').innerHTML = ic('flash', 'currentColor', 17);
 $('#calbtn').onclick = () => setCal(!$('#app').classList.contains('calopen')); $('#calclose').onclick = () => setCal(false);
 $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
 $('#t_note').onclick = () => newNote();
