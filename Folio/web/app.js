@@ -227,8 +227,7 @@ function showLock(mode) {
   $('#app').classList.add('hidden'); $('#lock').classList.remove('hidden');
   const f = $('#lockform'), fields = $('#lockfields'), msg = $('#lockmsg');
   msg.textContent = '';
-  const spec = keyring ? (keyring.suite === 'xchacha20poly1305' ? 'XChaCha20-Poly1305 · Argon2id' : 'AES-256-GCM · PBKDF2') : (hasSodium ? 'XChaCha20-Poly1305 · Argon2id' : 'AES-256-GCM · PBKDF2');
-  $('#lockfoot').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted on this device · ${esc(spec)}` + (store.persistent ? '' : '<br>This browser blocked storage, so notes last only until you reload.');
+  $('#lockfoot').innerHTML = `${ic('shield', 'currentColor', 12)} Locked with your password, kept on this device` + (store.persistent ? '' : '<br>This browser blocked storage, so notes last only until you reload.');
   if (mode === 'setup') {
     $('#locktitle').textContent = 'Welcome to Folio';
     $('#locktext').textContent = 'Choose a password. It encrypts every note before it is saved, and nobody can recover it for you.';
@@ -321,8 +320,8 @@ function enterApp() {
   const keep = settings().trashDays * 864e5;
   for (const n of notes()) if (n.deletedAt && Date.now() - n.deletedAt > keep) removeItem(n.id);
   for (const n of notes()) if (n.daily && n.title === longDate(n.daily)) { n.title = dailyTitle(n.daily); save(n); }
-  for (const n of notes()) if (!n.deletedAt && !n.locked && n.title === 'Welcome to Folio' && (n.html || '').includes(OLD_WELCOME_MARK)) { n.html = WELCOME_HTML; n.text = new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent; save(n); }
-  ensureJournal(); ensureDailyNotebook(); ensureTemplates(); applyTheme(settings().theme, settings().mode);
+  for (const n of notes()) if (!n.deletedAt && !n.locked && n.title === 'Welcome to Folio' && ((n.html || '').includes(OLD_WELCOME_MARK) || n.html === PREV_WELCOME)) { n.html = WELCOME_HTML; n.text = new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent; save(n); }
+  ensureJournal(); ensureDailyNotebook(); ensureTemplates(); tidyStarter(); applyTheme(settings().theme, settings().mode);
   if (settings().calOpen === undefined) settings().calOpen = innerWidth > 1000;
   setCal(settings().calOpen); setRtab(settings().rtab || 'cal');
   view = homeView(); sel = null; tabs = []; act = -1; q = ''; $('#q').value = '';
@@ -380,29 +379,52 @@ async function ensureVault(reason) {
 }
 
 // ---------- seed ----------
-const WELCOME_HTML = `<p>Folio is a private place for your notes. Everything you write is locked with your password before it's saved, so only you can read it.</p>
+const WELCOME_HTML = `<p>Folio keeps your notes private. Everything is locked with your password before it's saved, and only you can open it.</p>
+<h2>A few things to try</h2><ul class="checklist"><li data-checked="true">Create your password</li><li data-checked="false">Click today in the calendar to start today's note</li><li data-checked="false">Make a note with the pencil button above the note list</li><li data-checked="false">Press ⌘K to find any note or do anything in Folio</li><li data-checked="false">Start a line with <code># </code> for a heading, <code>- </code> for a list or <code>[] </code> for a checklist</li><li data-checked="false">Type <code>[[</code> to link to another note</li><li data-checked="false">Bring in notes from another app with Import Notes in Settings, under Data</li><li data-checked="false">Open Flashback in the right sidebar to see what you wrote on this day in years past</li></ul>
+<h2>Good to know</h2><ul><li>Nobody can reset your password. Keep it somewhere safe, and export a backup from Settings now and then.</li><li>Notes you lock with the lock button go in your vault, which has its own password.</li><li>Delete this note whenever you like.</li></ul>`;
+// Earlier welcome notes, replaced on unlock when they were never edited.
+const OLD_WELCOME_MARK = 'Your password runs through Argon2id (3 passes, 128 MiB)';
+const PREV_WELCOME = `<p>Folio is a private place for your notes. Everything you write is locked with your password before it's saved, so only you can read it.</p>
 <h2>Get started</h2><ul class="checklist"><li data-checked="true">Create your password</li><li data-checked="false">Make a new note with the pencil button above the note list</li><li data-checked="false">Open today's note by clicking today in the calendar</li><li data-checked="false">Press ⌘K to find any note or do anything in Folio</li><li data-checked="false">Start a line with <code># </code> for a heading, <code>- </code> for a list or <code>[] </code> for a checklist</li><li data-checked="false">Type <code>[[</code> to link to another note</li><li data-checked="false">Put a note in your private vault with the lock button</li></ul>
 <h2>Finding your way around</h2><ul><li><b>Home</b> has your notebooks you use most, your favorites and your templates.</li><li><b>Notebooks</b> hold your notes in folders, and you can put notebooks inside notebooks.</li><li><b>Tags</b> group notes across notebooks.</li><li><b>Calendar</b> opens a note for any day, week, month or year. Show or hide it with the button at the top right.</li></ul>
 <h2>Keeping your notes private</h2><ul><li>Your notes are scrambled with your password before they're saved. Without the password, the notes file is unreadable.</li><li>Notes in the vault get a second lock with a separate password.</li><li>Folio locks itself when you step away. Change how long it waits in Settings.</li><li>Nobody can reset your password for you. Export a backup from Settings now and then, and keep your password somewhere safe.</li></ul>`;
-const OLD_WELCOME_MARK = 'Your password runs through Argon2id (3 passes, 128 MiB)';
+// Sample notes from earlier versions, removed on unlock when they were never edited.
+const OLD_IDEAS = `<p>A few things I want to try this month:</p><ul class="checklist"><li data-checked="false">Kettlebell complex, three rounds</li><li data-checked="false">Read the FAIR book chapter on loss magnitude</li><li data-checked="false">Sketch the camper wiring diagram</li></ul><p>Sample note. Delete it whenever you like.</p>`;
+const OLD_DAILY = `<p>This is today's daily note. Click any day in the calendar to open or start that day's note.</p><ul class="checklist"><li data-checked="false">Write three things on my mind</li></ul>`;
 
+// A new notebook starts clean: Daily Notes, Personal, Work and Templates, and one short welcome note.
 function seed() {
   const now = Date.now();
-  const nb = { id: C.uid(), type: 'notebook', title: 'Getting started', parentId: null, createdAt: now };
-  const nb2 = { id: C.uid(), type: 'notebook', title: 'Personal', parentId: null, createdAt: now };
   const nbj = { id: C.uid(), type: 'notebook', title: 'Daily Notes', parentId: null, createdAt: now };
-  const nb3 = { id: C.uid(), type: 'notebook', title: 'Daily', parentId: nbj.id, createdAt: now };
-  const tg = { id: C.uid(), type: 'tag', title: 'welcome' };
-  const tg2 = { id: C.uid(), type: 'tag', title: 'ideas' };
-  [nbj, nb, nb2, nb3, tg, tg2].forEach(save);
-  save({ id: C.uid(), type: 'settings', autolock: 15, vaultTimeout: 10, trashDays: 7, sort: 'edited', expanded: [nb.id, nbj.id], shortcuts: [{ kind: 'notebook', id: nb2.id }], sideTab: 'home', dailyNb: nb3.id, journalNb: nbj.id, listMode: 'cards' });
-  const welcome = WELCOME_HTML;
-  const ideas = `<p>A few things I want to try this month:</p><ul class="checklist"><li data-checked="false">Kettlebell complex, three rounds</li><li data-checked="false">Read the FAIR book chapter on loss magnitude</li><li data-checked="false">Sketch the camper wiring diagram</li></ul><p>Sample note. Delete it whenever you like.</p>`;
-  const mk = (title, html, extra) => ({ id: C.uid(), type: 'note', title, html, text: new DOMParser().parseFromString(html, 'text/html').body.textContent, notebooks: [], tags: [], color: null, favorite: false, pinned: false, locked: false, createdAt: now, updatedAt: now, deletedAt: null, ...extra });
-  save(mk('Welcome to Folio', welcome, { notebooks: [nb.id], tags: [tg.id], color: 'blue', pinned: true }));
-  save(mk('Ideas for this month', ideas, { notebooks: [nb2.id], tags: [tg2.id], favorite: true, updatedAt: now - 3600e3 }));
-  const tk = dayKey(new Date());
-  save(mk(dailyTitle(tk), `<p>This is today's daily note. Click any day in the calendar to open or start that day's note.</p><ul class="checklist"><li data-checked="false">Write three things on my mind</li></ul>`, { daily: tk, notebooks: [nb3.id], updatedAt: now - 60e3 }));
+  const nbd = { id: C.uid(), type: 'notebook', title: 'Daily', parentId: nbj.id, createdAt: now };
+  const nbp = { id: C.uid(), type: 'notebook', title: 'Personal', parentId: null, createdAt: now };
+  const nbw = { id: C.uid(), type: 'notebook', title: 'Work', parentId: null, createdAt: now };
+  [nbj, nbd, nbp, nbw].forEach(save);
+  save({ id: C.uid(), type: 'settings', autolock: 15, vaultTimeout: 10, trashDays: 7, sort: 'edited', expanded: [nbj.id], shortcuts: [], sideTab: 'home', dailyNb: nbd.id, journalNb: nbj.id, listMode: 'cards', tidy: 1 });
+  save({ id: C.uid(), type: 'note', title: 'Welcome to Folio', html: WELCOME_HTML, text: new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent, notebooks: [], tags: [], color: 'blue', favorite: false, pinned: true, locked: false, createdAt: now, updatedAt: now, deletedAt: null });
+}
+
+// One-time tidy for notebooks made by earlier versions: removes the sample notes, tags and the
+// Getting started notebook, but only the parts that were never changed.
+function tidyStarter() {
+  const s = settings(); if (s.tidy) return;
+  const welcome = notes().find(n => !n.deletedAt && n.title === 'Welcome to Folio' && n.html === WELCOME_HTML);
+  for (const n of notes()) {
+    if (n.locked) continue;
+    if ((n.title === 'Ideas for this month' && n.html === OLD_IDEAS) || (n.daily && n.html === OLD_DAILY)) purge(n.id);
+  }
+  const gs = all('notebook').find(n => n.title === 'Getting started' && !n.parentId);
+  if (welcome && gs) { welcome.notebooks = welcome.notebooks.filter(x => x !== gs.id); save(welcome); }
+  for (const t of all('tag').filter(t => t.title === 'welcome' || t.title === 'ideas')) {
+    if (welcome && t.title === 'welcome') { welcome.tags = welcome.tags.filter(x => x !== t.id); save(welcome); }
+    if (!notes().some(n => n.tags.includes(t.id))) { removeItem(t.id); dropShortcut(t.id); }
+  }
+  if (gs && !notes().some(n => n.notebooks.includes(gs.id)) && !all('notebook').some(n => n.parentId === gs.id)) {
+    removeItem(gs.id); dropShortcut(gs.id);
+    s.expanded = (s.expanded || []).filter(x => x !== gs.id);
+    for (const k of ['defaultNb', 'homepage']) if (s[k] === gs.id) s[k] = '';
+  }
+  s.tidy = 1; save(s);
 }
 
 // ---------- sidebar ----------
@@ -836,7 +858,7 @@ function setRtab(t) {
   const s = settings(); if (s) { s.rtab = t; save(s); }
   document.querySelectorAll('#rhead [data-rtab]').forEach(b => { const on = b.dataset.rtab === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
   $('#cal').hidden = t !== 'cal'; $('#flash').hidden = t !== 'flash';
-  $('#rside').setAttribute('aria-label', t === 'flash' ? 'Journal Flashback' : 'Calendar');
+  $('#rside').setAttribute('aria-label', t === 'flash' ? 'Flashback' : 'Calendar');
   renderFlash();
 }
 $('#rhead').addEventListener('click', e => { const b = e.target.closest('[data-rtab]'); if (!b) return; setRtab(b.dataset.rtab); if (!$('#app').classList.contains('calopen')) setCal(true); });
@@ -1429,8 +1451,7 @@ function renderCrumb() {
 function renderFoot() {
   const n = items.get(sel); if (!n) return;
   const words = n.locked ? (openLocked ? (body.innerText.match(/\S+/g) || []).length : null) : ((n.text || '').match(/\S+/g) || []).length;
-  const suite = keyring.suite === 'xchacha20poly1305' ? 'XChaCha20-Poly1305' : 'AES-256-GCM';
-  $('#edfoot').innerHTML = `${words != null ? `<span>${words} word${words === 1 ? '' : 's'}</span>` : ''}<span>Edited ${esc(rel(n.updatedAt))}</span><span class="ok" title="Sealed with ${suite}${n.locked ? ' and your vault key' : ''}">${ic(n.locked ? 'lock' : 'shield', 'var(--green)', 12)}${n.locked ? 'Vault encrypted' : 'Encrypted'}</span><span id="savestate">${dirty.size || bodyTimer ? 'Saving…' : 'Saved'}</span>`;
+  $('#edfoot').innerHTML = `${words != null ? `<span>${words} word${words === 1 ? '' : 's'}</span>` : ''}<span>Edited ${esc(rel(n.updatedAt))}</span><span class="ok" title="${n.locked ? 'Locked with your password and your vault password' : 'Locked with your password'}">${ic(n.locked ? 'lock' : 'shield', 'var(--green)', 12)}${n.locked ? 'Vault encrypted' : 'Encrypted'}</span><span id="savestate">${dirty.size || bodyTimer ? 'Saving…' : 'Saved'}</span>`;
 }
 function renderEditorIcons() {
   const n = items.get(sel); if (!n) return;
@@ -1803,7 +1824,6 @@ async function updCheck(btn, note) {
 async function openSettings(pane = 'general') {
   const s = settings(); const vm = vaultMeta(); const bio = await bioStatus(); const upd = await updStatus();
   const opt = (id, val, list) => `<select id="${id}">${list.map(([v, l]) => `<option value="${v}" ${v == val ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-  const suite = keyring.suite === 'xchacha20poly1305';
   const sw = (id, on, label) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} aria-label="${esc(label || '')}"><span></span></label>`;
   const line = (label, help, ctrl, extra = '') => `<div class="line"${extra}><div>${label}${help ? `<small>${help}</small>` : ''}</div>${ctrl}</div>`;
   const fmt = ds('dailyFormat'), isPreset = DATE_PRESETS.includes(fmt), tk = dayKey(new Date()), now = new Date();
@@ -1850,7 +1870,7 @@ async function openSettings(pane = 'general') {
   ${line('Confirm Before Creating', 'Ask before a calendar click creates a note', sw('s_cc', ds('confirmCreate'), 'Confirm before creating a new note'))}
   ${line('Show Week Number', 'Add a column with the week number', sw('s_sw', ds('showWeek'), 'Show week number'))}
   ${line('Override Locale', "Use a language for month and day names other than your system's", opt('s_loc', ds('locale'), [['system', `Same as System (${esc(sysL.toLowerCase())})`], ...LOCALES]))}`],
-    ['flashback', 'Journal Flashback', 'flash', `<p class="pintro">Shows notes from earlier on this day in the right sidebar, under the second tab beside the calendar. Turn on Every to repeat a time span all the way back: every 1 year shows 1 year ago, 2 years ago, and so on.</p>
+    ['flashback', 'Flashback', 'flash', `<p class="pintro">Shows notes from earlier on this day in the right sidebar, under the second tab beside the calendar. Turn on Every to repeat a time span all the way back: every 1 year shows 1 year ago, 2 years ago, and so on.</p>
   <div class="phead"><span>Time Spans</span><button type="button" class="ib" id="s_fbadd" title="Add Time Span" aria-label="Add time span">${ic('plus', 'currentColor', 15)}</button></div>
   <div id="s_fbspans"></div>
   <div class="phead"><span>General</span></div>
@@ -1862,24 +1882,17 @@ async function openSettings(pane = 'general') {
   ${line('Starter Templates', 'Add back any of the starter templates you deleted', '<button type="button" class="btn" id="s_tadd">Add</button>')}
   <div class="vars"><b>Variables you can use in a template</b><code>{{title}}</code> the note's title<br><code>{{date}}</code> the note's date, or today, in your daily note format<br><code>{{date:YYYY-MM-DD}}</code> the date in any format<br><code>{{time}}</code> the time now, or <code>{{time:HH:mm}}</code><br><code>{{weekstart:MMM D}}</code> and <code>{{weekend:MMM D}}</code> the first and last day of the week<br><code>{{monday:MMM D}}</code> any day of the note's week</div>`],
     ['security', 'Security', 'shield', `
-  ${line('Lock Folio After', 'Keys are wiped from memory when it locks', opt('s_al', s.autolock, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [0, 'Never']]))}
+  ${line('Lock Folio After', 'You type your password again after this', opt('s_al', s.autolock, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [0, 'Never']]))}
   ${bioH() ? line('Unlock with Touch ID', bio.available ? 'Use your fingerprint instead of typing your password. The password still works.' : "Touch ID isn't set up on this Mac", bio.available ? sw('s_bio', bio.enabled, 'Unlock with Touch ID') : '') : ''}
-  ${line('App Password', "Re-wraps your data key; notes aren't re-encrypted", '<button type="button" class="btn" id="s_pw">Change</button>')}
+  ${line('App Password', 'The password that opens Folio', '<button type="button" class="btn" id="s_pw">Change</button>')}
   ${line('Private Vault', vm ? 'A second password for locked notes' : 'Not set up yet', `<button type="button" class="btn" id="s_vault">${vm ? 'Lock now' : 'Set up'}</button>`)}
   ${line('Keep Vault Open For', 'After this, locked notes close again', opt('s_vt', s.vaultTimeout, [[1, '1 minute'], [5, '5 minutes'], [10, '10 minutes'], [30, '30 minutes'], [0, 'Until Folio locks']]))}
-  <h3>How It Is Protected</h3>
-  <ul class="spec">
-    <li>Key derivation: ${suite ? `Argon2id, ${keyring.kdf.ops} passes, ${keyring.kdf.mem / 1048576} MiB` : `PBKDF2-SHA256, ${keyring.kdf.iter.toLocaleString()} iterations`}, random 128-bit salt</li>
-    <li>Data key: random 256-bit key, wrapped by your password key${bio.enabled ? ". With Touch ID on, a second copy is sealed with a key in the Mac's Secure Enclave, which works only after a fingerprint." : ''}</li>
-    <li>Records: ${suite ? 'XChaCha20-Poly1305 (libsodium 0.8.4), 192-bit random nonce' : 'AES-256-GCM (WebCrypto), 96-bit random nonce'}, record id bound as associated data</li>
-    <li>Stored: ${items.size} sealed records. Titles, tags, settings and dates are encrypted too.</li>
-    <li>Not hidden: how many records exist and roughly how large each is. Your theme choice is also kept unencrypted in this browser so the lock screen can use it.</li>
-  </ul>`],
+`],
     ['data', 'Data', 'dl', `
   ${line('Keep Deleted Notes For', 'Then they are removed from Trash', opt('s_td', s.trashDays, [[7, '7 days'], [30, '30 days']]))}
-  ${line('Encrypted Backup', 'Still sealed with your password', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_bk">Export</button><button type="button" class="btn" id="s_rs">Restore</button></span>')}
+  ${line('Encrypted Backup', 'A copy of everything, still locked with your password', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_bk">Export</button><button type="button" class="btn" id="s_rs">Restore</button></span>')}
   ${line('All Notes as Markdown', 'Plain text, readable by anyone with the file', '<button type="button" class="btn" id="s_md">Export</button>')}
-  ${line('Import from Notesnook', 'Markdown, HTML or text exports, a zip of them, or an unencrypted backup', '<button type="button" class="btn" id="s_nn">Import</button>')}
+  ${line('Import Notes', 'From Day One, Journey, Diarium, Daylio, Evernote, Google Keep, Bear, Obsidian, Notesnook and more', '<button type="button" class="btn" id="s_nn">Import</button>')}
   ${line('Storage', store.native ? 'Encrypted records in one database file on this Mac' : store.persistent ? 'Encrypted records in this browser (IndexedDB)' : 'Memory only. Notes vanish on reload.', store.native ? '<button type="button" class="btn" id="s_reveal">Show in Finder</button>' : '')}
   <h3>Danger Zone</h3>
   ${line('Erase Everything', store.native ? 'Deletes all Folio data on this Mac' : 'Deletes all Folio data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`]
@@ -1985,7 +1998,7 @@ async function openSettings(pane = 'general') {
     };
     $f('#s_rs').onclick = () => { f.close(); restoreBackup(); };
     $f('#s_md').onclick = exportAll;
-    $f('#s_nn').onclick = () => { f.close(); importNotesnook(); };
+    $f('#s_nn').onclick = () => { f.close(); importNotes(); };
     f.querySelector('#s_vault').onclick = async () => { if (vm) { await commitBody(); lockVault(); f.close(); } else { f.close(); if (await ensureVault()) toast('Vault ready. Use the lock icon on a note.'); renderEditorIcons(); } };
     f.querySelector('#s_pw').onclick = async () => {
       f.close();
@@ -2292,21 +2305,27 @@ function embedFiles(html) {
 
 // ---------- Notesnook import ----------
 // Reads what Notesnook exports: Markdown (with or without front matter), HTML and text files, a zip of them, and unencrypted backups.
-async function importNotesnook() {
-  const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true;
-  inp.accept = '.md,.markdown,.txt,.html,.htm,.zip,.nnbackup,.nnbackupz,.json';
-  inp.onchange = async () => {
-    const fl = [...inp.files]; if (!fl.length) return;
-    toast('Importing…');
-    let r; try { r = await runImport(fl); } catch (e) { console.error(e); return toast(e.message || "That file couldn't be imported."); }
-    await flush(); renderAll();
-    if (!r.notes) return dialog({ title: 'Nothing Imported', text: r.encrypted ? 'That Notesnook backup is encrypted. In Notesnook, export your notes as Markdown (Settings, then Export all notes) and import that zip here instead.' : "No notes were found in those files. Folio reads Notesnook's Markdown, HTML and text exports, zips of them, and unencrypted backups.", ok: null, cancel: 'Close' });
-    const extra = [r.files ? `${r.files} attachment${r.files === 1 ? '' : 's'}` : '', r.notebooks ? `${r.notebooks} notebook${r.notebooks === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
-    const skipped = [r.locked ? `${r.locked} locked note${r.locked === 1 ? ' was' : 's were'} skipped because Notesnook keeps them encrypted.` : '', r.encrypted ? 'Part of the backup was encrypted and was skipped.' : ''].filter(Boolean).join(' ');
-    const v = await dialog({ title: 'Import Finished', text: `Imported ${r.notes} note${r.notes === 1 ? '' : 's'}${extra ? ' with ' + extra : ''} into “Imported from Notesnook”. ${skipped}`.trim(), ok: 'Show Notes', cancel: 'Close' });
-    if (v && r.root) { uiState().sideTab = 'notebooks'; setOpen(r.root, true); go({ kind: 'notebook', id: r.root }); }
-  };
-  inp.click();
+// Apps Folio can import from, with what to export there.
+const IMPORT_APPS = [['Day One', 'Export as JSON (a zip)'], ['Journey', 'Export as a zip'], ['Diarium', 'Export as JSON'], ['Daylio', 'Export as CSV'],
+  ['Evernote', 'Export notebooks as .enex'], ['Google Keep', 'The zip from Google Takeout'], ['Bear', 'Export as Markdown or TextBundle'], ['Obsidian', 'A zip of your vault folder'],
+  ['Notesnook', 'Export as Markdown, or a backup without a password'], ['Simplenote', 'Export notes (a zip)'], ['Standard Notes', 'A decrypted backup'], ['Anything else', 'Markdown, HTML or text files']];
+function importNotes() {
+  const list = `<div class="implist">${IMPORT_APPS.map(([a, b]) => `<b>${esc(a)}</b><span>${esc(b)}</span>`).join('')}</div>`;
+  dialog({ title: 'Import Notes', text: 'Export your notes from the other app, then choose the file here. Entries keep their original dates, so they show up in the calendar and in Flashback.', html: list + '<label class="btn primary wide pick">Choose Files…<input type="file" multiple hidden accept=".md,.markdown,.txt,.html,.htm,.zip,.json,.enex,.csv,.nnbackup,.nnbackupz"></label>', ok: null, cancel: 'Cancel', wide: true, onOpen: f => {
+    const inp = f.querySelector('input[type=file]');
+    inp.onchange = () => { const fl = [...inp.files]; f.close(); if (fl.length) importFiles(fl); };
+  } });
+}
+async function importFiles(fl) {
+  toast('Importing…');
+  let r; try { r = await runImport(fl); } catch (e) { console.error(e); return toast(e.message || "That file couldn't be imported."); }
+  await flush(); renderAll();
+  if (!r.notes) return dialog({ title: 'Nothing Imported', text: r.encrypted ? "That export is locked with the other app's password. Export it again without a password, or as Markdown, and import that instead." : 'No notes were found in those files. Choose Import Notes again to see which files each app makes.', ok: 'OK', cancel: null });
+  const extra = [r.files ? `${r.files} attachment${r.files === 1 ? '' : 's'}` : '', r.notebooks ? `${r.notebooks} notebook${r.notebooks === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+  const skipped = [r.locked ? `${r.locked} locked note${r.locked === 1 ? ' was' : 's were'} skipped because the other app keeps them encrypted.` : '', r.encrypted ? 'Part of the export was locked with a password and was skipped.' : ''].filter(Boolean).join(' ');
+  const where = r.rootTitles.length === 1 ? `“${r.rootTitles[0]}”` : r.rootTitles.length === 2 ? r.rootTitles.map(t => `“${t}”`).join(' and ') : `${r.rootTitles.length} new notebooks`;
+  const v = await dialog({ title: 'Import Finished', text: `Imported ${r.notes} note${r.notes === 1 ? '' : 's'}${extra ? ' with ' + extra : ''} into ${where}. ${skipped}`.trim(), ok: 'Show Notes', cancel: 'Close' });
+  if (v && r.root) { uiState().sideTab = 'notebooks'; setOpen(r.root, true); go({ kind: 'notebook', id: r.root }); }
 }
 const isZip = u8 => u8.length > 4 && u8[0] === 0x50 && u8[1] === 0x4b && u8[2] === 0x03 && u8[3] === 0x04;
 async function inflateRaw(raw) {
@@ -2349,6 +2368,7 @@ function mdToHTML(md, imgFor) {
   const fmt = s => {
     const ph = [], hold = h => `\u0000${ph.push(h) - 1}\u0000`;
     s = s.replace(/`([^`]+)`/g, (m, c) => hold(`<code>${esc(c)}</code>`));
+    s = s.replace(/\\([\\`*_{}[\]()#+\-.!~|>=<])/g, (m, c) => hold(esc(c)));
     s = s.replace(/!\[([^\]]*)\]\(<?([^)>\s]+)>?(?:\s+"[^"]*")?\)/g, (m, alt, src) => hold(imgFor ? imgFor(alt, src) : esc(alt)));
     s = s.replace(/!\[\[([^\]]+)\]\]/g, (m, src) => hold(imgFor ? imgFor('', src) : esc(src)));
     s = s.replace(/\[([^\]]+)\]\(<?([^)>\s]+)>?(?:\s+"[^"]*")?\)/g, (m, t, u) => hold(/^(https?:|mailto:)/i.test(u) ? `<a href="${esc(u)}">${esc(t)}</a>` : esc(t)));
@@ -2412,7 +2432,28 @@ function frontMatter(src) {
 }
 const COLOR_NAMES = { red: 'red', orange: 'orange', yellow: 'yellow', green: 'green', blue: 'blue', purple: 'purple', gray: 'gray', grey: 'gray' };
 const colorFrom = v => { const k = String(v || '').toLowerCase().trim(); return COLORS.some(c => c.id === COLOR_NAMES[k]) ? COLOR_NAMES[k] : null; };
-const dateFrom = v => { const t = Date.parse(String(v || '')); return Number.isFinite(t) ? t : null; };
+const dateFrom = v => {
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? (v < 1e11 ? v * 1000 : v) : null;
+  const str = String(v || '').trim().replace(/^(\d{4}-\d\d-\d\d) (\d)/, '$1T$2').replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/, '$1-$2-$3T$4:$5:$6Z');
+  if (/^\d{9,13}$/.test(str)) return dateFrom(+str);
+  const t = Date.parse(str); return Number.isFinite(t) ? t : null;
+};
+function parseCSV(t) {
+  const rows = []; let row = [], f = '', q = false;
+  t = String(t).replace(/^﻿/, '');
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+    else f += c;
+  }
+  if (f || row.length) { row.push(f); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+const textToHTML = t => String(t || '').replace(/\r\n?/g, '\n').trim().split(/\n{2,}/).filter(Boolean).map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
+const looksHTML = t => /<\/?(p|div|br|h[1-6]|ul|ol|li|b|i|u|strong|em|span|blockquote)\b[^>]*>/i.test(String(t || ''));
 // Notesnook checklists use their own class names; turn them into Folio's checklist markup before sanitizing.
 function nnChecklists(html) {
   const d = new DOMParser().parseFromString(html, 'text/html');
@@ -2427,33 +2468,193 @@ function nnChecklists(html) {
   return d.body.innerHTML;
 }
 async function importEntries(entries) {
-  const td = new TextDecoder(), now = Date.now(), r = { notes: 0, files: 0, notebooks: 0, locked: 0, encrypted: false, root: null };
+  const td = new TextDecoder(), now = Date.now(), r = { notes: 0, files: 0, notebooks: 0, locked: 0, encrypted: false, root: null, rootTitles: [] };
   const norm = p => p.replace(/\\/g, '/').replace(/^\.?\//, '');
   const byPath = new Map(entries.map(e => [norm(e.path).toLowerCase(), e]));
   const nbCache = new Map();
-  const rootNb = () => { if (!r.root) { const nb = { id: C.uid(), type: 'notebook', title: 'Imported from Notesnook', parentId: null, createdAt: now }; save(nb); r.root = nb.id; } return r.root; };
+  // Each app's notes go into their own notebook, such as “Imported from Day One”.
+  const roots = new Map();
+  const rootNb = (src = '') => {
+    if (!roots.has(src)) { const title = src ? `Imported from ${src}` : 'Imported Notes', nb = { id: C.uid(), type: 'notebook', title, parentId: null, createdAt: now }; save(nb); roots.set(src, nb.id); r.rootTitles.push(title); r.root ||= nb.id; }
+    return roots.get(src);
+  };
   const nbUnder = (parent, title, key) => { if (!nbCache.has(key)) { const nb = { id: C.uid(), type: 'notebook', title: String(title).slice(0, 120) || 'Untitled', parentId: parent, createdAt: now }; save(nb); nbCache.set(key, nb.id); r.notebooks++; } return nbCache.get(key); };
-  const nbForDirs = dirs => { let parent = rootNb(), key = ''; for (const d of dirs) { key += '/' + d; parent = nbUnder(parent, d, key); } return parent; };
+  const nbForDirs = (dirs, src = '') => { let parent = rootNb(src), key = src; for (const d of dirs) { key += '/' + d; parent = nbUnder(parent, d, key); } return parent; };
   const SKIPDIR = /^(attachments?|_attachments|assets|media|images|files|resources)$/i;
+  const fileOf = e => {
+    if (!e || e.u8.length > MAX_FILE) return null;
+    if (!e.rec) { e.rec = addFileRecord(e.path.split('/').pop(), mimeOf(e.path), e.u8); r.files++; } e.used = true;
+    return e.rec;
+  };
+  const fileNamed = (name, near = '') => { const n = String(name).toLowerCase(); const l = entries.filter(x => norm(x.path).split('/').pop().toLowerCase() === n); return fileOf(l.find(x => norm(x.path).startsWith(near)) || l[0]); };
   const fileFromPath = (base, src) => {
     if (/^(https?:|data:|mailto:)/i.test(src)) return null;
     let p = decodeURIComponent(src.split(/[?#]/)[0]); const parts = (base ? base + '/' + p : p).split('/'), st = [];
     for (const x of parts) { if (x === '..') st.pop(); else if (x && x !== '.') st.push(x); }
     const e = byPath.get(st.join('/').toLowerCase()) || [...byPath.values()].find(e => norm(e.path).toLowerCase().endsWith('/' + p.toLowerCase().replace(/^\.?\//, '')));
-    if (!e || e.u8.length > MAX_FILE) return null;
-    if (!e.rec) { e.rec = addFileRecord(e.path.split('/').pop(), mimeOf(e.path), e.u8); r.files++; } e.used = true;
-    return e.rec;
+    return fileOf(e);
   };
   const addNote = (o, html, nbId) => {
     html = clean(nnChecklists(html));
     const n = { id: C.uid(), type: 'note', title: String(o.title || 'Untitled').slice(0, 300), html, text: htmlText(html), notebooks: [nbId || rootNb()], tags: (o.tags || []).map(t => tagByName(String(t)).id), color: colorFrom(o.color), favorite: !!o.favorite, pinned: !!o.pinned, locked: false, createdAt: o.created || now, updatedAt: o.updated || o.created || now, deletedAt: null };
-    n.tags = [...new Set(n.tags)]; save(n); r.notes++;
+    n.tags = [...new Set(n.tags)]; save(n); r.notes++; return n;
   };
+  // A journal entry: the first heading becomes the title, otherwise the entry's date does.
+  const entryNote = (o, { md, html }, nbId, imgFor, after = '') => {
+    let title = String(o.title || '').trim();
+    if (md != null) {
+      let body = String(md).replace(/\r\n?/g, '\n').trim();
+      if (!title) { const h = body.match(/^#{1,3}\s+(.+?)\s*(?:\n|$)/); if (h) { title = h[1].replace(/\\(.)/g, '$1').trim(); body = body.slice(h[0].length); } }
+      html = mdToHTML(body, imgFor);
+    }
+    if (!title) title = longDate(dayKey(new Date(o.created || now)));
+    const place = (o.place || '').trim();
+    return addNote({ ...o, title }, (html || '') + after + (place ? `<p><i>${esc(place)}</i></p>` : ''), nbId);
+  };
+  const json = e => {
+    if (e.used || !/\.json$/i.test(e.path)) return undefined;
+    if (e.obj === undefined) { try { e.obj = JSON.parse(td.decode(e.u8).replace(/^\uFEFF/, '')); } catch { e.obj = null; } }
+    return e.obj;
+  };
+  const stemOf = path => norm(path).split('/').pop().replace(/\.[^.]+$/, '');
+  const dirOf = path => norm(path).split('/').slice(0, -1).join('/');
+  const tagNames = l => (Array.isArray(l) ? l : []).map(t => typeof t === 'string' ? t : t?.name || t?.title || t?.label).filter(Boolean);
+
+  // 1. Day One: one JSON file per journal, with photos named by their checksum.
+  const dayOne = entries.filter(e => { const o = json(e); return o && Array.isArray(o.entries) && o.entries.some(x => x && x.creationDate && ('text' in x || 'richText' in x)); });
+  for (const e of dayOne) {
+    const nb = dayOne.length > 1 ? nbUnder(rootNb('Day One'), stemOf(e.path), 'do:' + e.path) : rootNb('Day One'), base = dirOf(e.path), media = new Map();
+    for (const x of e.obj.entries) for (const p of [...(x.photos || []), ...(x.videos || []), ...(x.audios || []), ...(x.pdfAttachments || [])]) if (p?.identifier && p.md5) media.set(p.identifier, p);
+    const imgFor = (alt, src) => {
+      const m = String(src).match(/^dayone-moment:\/*(?:[a-z]+\/)?([^/?#)]+)/i);
+      if (!m) { const f = fileFromPath(base, src); return f ? fileTag(f) : esc(alt || ''); }
+      const p = media.get(m[1]); if (!p) return '';
+      const hit = entries.find(x => norm(x.path).split('/').pop().toLowerCase().startsWith(String(p.md5).toLowerCase() + '.'));
+      const f = fileOf(hit); return f ? fileTag(f) : '';
+    };
+    for (const x of e.obj.entries) {
+      if (!x || typeof x !== 'object') continue;
+      const loc = x.location || {}, place = [loc.placeName, loc.localityName].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', ');
+      entryNote({ created: dateFrom(x.creationDate), updated: dateFrom(x.modifiedDate), tags: tagNames(x.tags), favorite: x.starred, pinned: x.isPinned, place }, { md: x.text || '' }, nb, imgFor);
+    }
+    e.used = true;
+  }
+  // 2. Journey: one JSON file per entry, with photos listed by file name.
+  for (const e of entries) {
+    const o = json(e), l = Array.isArray(o) ? o : o ? [o] : [];
+    if (!l.length || !l.every(x => x && typeof x === 'object' && 'date_journal' in x)) continue;
+    for (const x of l) {
+      const t = String(x.text ?? x.preview_text ?? ''), pics = (x.photos || []).map(n => fileNamed(n, dirOf(e.path))).filter(Boolean).map(fileTag).join('');
+      entryNote({ title: x.title, created: dateFrom(x.date_journal), updated: dateFrom(x.date_modified), tags: tagNames(x.tags), favorite: x.favourite || x.favorite, place: x.address }, looksHTML(t) ? { html: t } : { md: t }, rootNb('Journey'), (a, src) => { const f = fileNamed(src, dirOf(e.path)); return f ? fileTag(f) : esc(a || ''); }, pics);
+    }
+    e.used = true;
+  }
+  // 3. Google Keep from Google Takeout: a JSON file per note, next to an HTML copy of the same note.
+  const KEEP_COLORS = { RED: 'red', ORANGE: 'orange', YELLOW: 'yellow', GREEN: 'green', TEAL: 'green', BLUE: 'blue', CERULEAN: 'blue', PURPLE: 'purple', PINK: 'purple', GRAY: 'gray', BROWN: 'gray' };
+  for (const e of entries) {
+    const x = json(e);
+    if (!x || Array.isArray(x) || typeof x !== 'object' || !('userEditedTimestampUsec' in x || 'createdTimestampUsec' in x) || !('textContent' in x || 'listContent' in x || 'title' in x)) continue;
+    e.used = true;
+    const twin = norm(e.path).replace(/\.json$/i, '.html').toLowerCase();
+    for (const y of entries) if (norm(y.path).toLowerCase() === twin) y.used = true;
+    if (x.isTrashed) continue;
+    let html = textToHTML(x.textContent);
+    if (Array.isArray(x.listContent) && x.listContent.length) html += `<ul class="checklist">${x.listContent.map(i => `<li data-checked="${!!i.isChecked}">${esc(i.text || '') || '<br>'}</li>`).join('')}</ul>`;
+    html += (x.attachments || []).map(a => fileNamed(String(a.filePath || '').split('/').pop(), dirOf(e.path))).filter(Boolean).map(fileTag).join('');
+    const first = String(x.textContent || x.listContent?.[0]?.text || '').trim().split('\n')[0].slice(0, 80);
+    addNote({ title: x.title || first || 'Untitled', tags: tagNames(x.labels), color: KEEP_COLORS[x.color], pinned: x.isPinned, created: x.createdTimestampUsec ? Math.round(x.createdTimestampUsec / 1000) : null, updated: x.userEditedTimestampUsec ? Math.round(x.userEditedTimestampUsec / 1000) : null }, html, rootNb('Google Keep'));
+  }
+  // 4. Simplenote: notes.json with active and trashed notes. The first line is the title.
+  for (const e of entries) {
+    const o = json(e); if (!o || !Array.isArray(o.activeNotes)) continue;
+    for (const x of o.activeNotes) {
+      const c = String(x.content || '').replace(/\r\n?/g, '\n'), nl = c.indexOf('\n'), title = (nl < 0 ? c : c.slice(0, nl)).replace(/^#+\s*/, '').trim(), rest = nl < 0 ? '' : c.slice(nl + 1);
+      addNote({ title: title.slice(0, 120) || 'Untitled', tags: x.tags, pinned: x.pinned || (x.systemTags || []).includes('pinned'), created: dateFrom(x.creationDate), updated: dateFrom(x.lastModified) }, mdToHTML(rest), rootNb('Simplenote'));
+    }
+    e.used = true;
+  }
+  // 5. Standard Notes: a decrypted backup. Encrypted backups can't be read.
+  for (const e of entries) {
+    const o = json(e); if (!o || !Array.isArray(o.items) || !o.items.some(x => x?.content_type)) continue;
+    e.used = true;
+    const its = o.items.filter(x => x && typeof x === 'object');
+    if (its.some(x => typeof x.content === 'string')) r.encrypted = true;
+    const tagsOf = new Map();
+    for (const t of its.filter(x => x.content_type === 'Tag' && x.content && typeof x.content === 'object')) for (const ref of t.content.references || []) { if (!tagsOf.has(ref.uuid)) tagsOf.set(ref.uuid, []); tagsOf.get(ref.uuid).push(t.content.title); }
+    for (const x of its.filter(x => x.content_type === 'Note' && x.content && typeof x.content === 'object' && !x.content.trashed && !x.deleted)) {
+      const t = String(x.content.text || '');
+      addNote({ title: x.content.title || 'Untitled', tags: tagsOf.get(x.uuid) || [], pinned: x.content.pinned, favorite: x.content.starred, created: dateFrom(x.created_at), updated: dateFrom(x.updated_at) }, looksHTML(t) ? t : mdToHTML(t), rootNb('Standard Notes'));
+    }
+  }
+  // 6. Diarium and other journal apps that export a JSON list of dated entries.
+  const pick = (x, ks) => { for (const k of ks) if (x[k] != null && x[k] !== '') return x[k]; };
+  const DATE_KEYS = ['date', 'datetime', 'created', 'created_at', 'createdAt', 'creationDate', 'timestamp', 'time'], TEXT_KEYS = ['html', 'text', 'content', 'body', 'entry', 'note', 'markdown'];
+  for (const e of entries) {
+    const o = json(e), l = Array.isArray(o) ? o : Array.isArray(o?.entries) ? o.entries : null;
+    if (!l?.length || !l.every(x => x && typeof x === 'object' && !x.type && pick(x, DATE_KEYS) != null && typeof pick(x, TEXT_KEYS) === 'string')) continue;
+    const src = /diarium/i.test(e.path) || l.some(x => 'heading' in x || 'rating' in x) ? 'Diarium' : '';
+    for (const x of l) {
+      const t = pick(x, TEXT_KEYS), place = typeof x.location === 'string' ? x.location : x.location?.name || x.location?.address || '';
+      entryNote({ title: x.heading || x.title, created: dateFrom(pick(x, DATE_KEYS)), updated: dateFrom(x.modified || x.updated || x.updated_at), tags: tagNames(x.tags), favorite: x.favorite || x.starred, place }, looksHTML(t) ? { html: t } : { md: t }, rootNb(src));
+    }
+    e.used = true;
+  }
+  // 7. Daylio: a CSV of moods, activities and notes.
+  for (const e of entries) {
+    if (e.used || !/\.csv$/i.test(e.path)) continue;
+    const rows = parseCSV(td.decode(e.u8)), head = (rows[0] || []).map(h => h.trim().toLowerCase()), col = k => head.indexOf(k);
+    if (col('mood') < 0 || (col('full_date') < 0 && col('date') < 0)) continue;
+    e.used = true;
+    for (const row of rows.slice(1)) {
+      const v = k => (col(k) < 0 ? '' : row[col(k)] || '').trim();
+      const dm = (v('full_date') || v('date')).match(/(\d{4})-(\d\d?)-(\d\d?)/); if (!dm) continue;
+      const tm = v('time').match(/(\d{1,2}):(\d\d)\s*([ap])?/i); let hh = tm ? +tm[1] % (tm[3] ? 12 : 24) : 12; if (tm?.[3] && /p/i.test(tm[3])) hh += 12;
+      const when = new Date(+dm[1], +dm[2] - 1, +dm[3], hh, tm ? +tm[2] : 0).getTime();
+      const acts = v('activities').split('|').map(a => a.trim()).filter(Boolean), note = v('note').replace(/<br\s*\/?>/gi, '\n');
+      const html = `<p><b>Mood:</b> ${esc(v('mood'))}</p>` + (acts.length ? `<p><b>Activities:</b> ${esc(acts.join(', '))}</p>` : '') + textToHTML(note);
+      entryNote({ title: v('note_title'), created: when, updated: when }, { html }, rootNb('Daylio'));
+    }
+  }
+  // 8. Evernote: one .enex file per notebook, with pictures and files inside.
+  const enex = entries.filter(e => !e.used && /\.enex$/i.test(e.path));
+  for (const e of enex) {
+    const doc = new DOMParser().parseFromString(td.decode(e.u8), 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) continue;
+    e.used = true;
+    const nb = enex.length > 1 ? nbUnder(rootNb('Evernote'), stemOf(e.path), 'en:' + e.path) : rootNb('Evernote');
+    const kid = (el, tag) => [...el.children].find(c => c.tagName === tag), kids = (el, tag) => [...el.children].filter(c => c.tagName === tag);
+    for (const nt of doc.getElementsByTagName('note')) {
+      const res = kids(nt, 'resource').map(rs => { const ra = kid(rs, 'resource-attributes'); return { mime: (kid(rs, 'mime')?.textContent || '').trim() || 'application/octet-stream', name: (ra && kid(ra, 'file-name')?.textContent || '').trim(), data: kid(rs, 'data')?.textContent || '' }; });
+      const fileFor = x => {
+        if (x.rec !== undefined) return x.rec; x.rec = null;
+        try { const bin = atob(x.data.replace(/\s+/g, '')); if (bin.length > MAX_FILE) return null; const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); x.rec = addFileRecord(x.name || 'file', x.mime, u8); r.files++; } catch { /* skip damaged data */ }
+        return x.rec;
+      };
+      const d = new DOMParser().parseFromString((kid(nt, 'content')?.textContent || '').replace(/<(en-todo|en-media)\b([^>]*?)\/>/g, '<$1$2></$1>'), 'text/html');
+      d.querySelectorAll('ul').forEach(ul => { if (/--en-todo:\s*true/.test(ul.getAttribute('style') || '')) { ul.className = 'checklist'; ul.querySelectorAll(':scope > li').forEach(li => li.setAttribute('data-checked', /--en-checked:\s*true/.test(li.getAttribute('style') || '') ? 'true' : 'false')); } });
+      d.querySelectorAll('en-todo').forEach(t => {
+        const on = t.getAttribute('checked') === 'true', blk = t.closest('div,p'); t.replaceWith(...t.childNodes);
+        if (!blk || blk.querySelector('en-todo')) return;
+        const ul = d.createElement('ul'), li = d.createElement('li'); ul.className = 'checklist'; li.setAttribute('data-checked', on ? 'true' : 'false'); li.innerHTML = blk.innerHTML || '<br>'; ul.append(li); blk.replaceWith(ul);
+      });
+      d.querySelectorAll('ul.checklist + ul.checklist').forEach(ul => { ul.previousElementSibling.append(...ul.children); ul.remove(); });
+      // Evernote links pictures by checksum; they come in the same order as the files, so match them by order and type.
+      d.querySelectorAll('en-media').forEach(m => {
+        const x = res.find(y => !y.taken && y.mime === m.getAttribute('type')) || res.find(y => !y.taken); if (!x) return m.remove();
+        x.taken = true; const f = fileFor(x);
+        if (f) { const w = d.createElement('span'); w.innerHTML = fileTag(f); m.replaceWith(...w.childNodes); } else m.remove();
+      });
+      let html = (d.querySelector('en-note') || d.body).innerHTML;
+      html += res.filter(y => !y.taken).map(fileFor).filter(Boolean).map(fileTag).join('');
+      const ts = (kid(nt, 'title')?.textContent || '').trim();
+      addNote({ title: ts || 'Untitled', tags: kids(nt, 'tag').map(t => t.textContent.trim()).filter(Boolean), created: dateFrom(kid(nt, 'created')?.textContent), updated: dateFrom(kid(nt, 'updated')?.textContent) }, html, nb);
+    }
+  }
   const truthy = v => v === true || /^(true|yes|1)$/i.test(String(v));
-  // 1. Backups: JSON from Notesnook, plain or inside an .nnbackupz zip.
+  // 9. Backups: JSON from Notesnook, plain or inside an .nnbackupz zip.
   const nn = [];
   for (const e of entries) {
-    if (!/\.(json|nnbackup)$/i.test(e.path) && !(e.zip && /\.nnbackupz$/i.test(e.zip))) continue;
+    if (e.used || (!/\.(json|nnbackup)$/i.test(e.path) && !(e.zip && /\.nnbackupz$/i.test(e.zip)))) continue;
     let o; try { o = JSON.parse(td.decode(e.u8)); } catch { continue; }
     if (o && typeof o === 'object' && (o.cipher || o.iv && o.salt || o.encrypted === true)) { r.encrypted = true; continue; }
     const list = Array.isArray(o) ? o : o?.data && typeof o.data === 'object' ? (Array.isArray(o.data) ? o.data : (o.data.cipher ? (r.encrypted = true, []) : Object.values(o.data))) : [];
@@ -2468,7 +2669,7 @@ async function importEntries(entries) {
     const mkNb = (x, depth = 0) => {
       if (nbMap.has(x.id)) return nbMap.get(x.id);
       const pid = depth < 20 && parentOf(x.id), p = pid && by.get(pid);
-      const parent = p ? mkNb(p, depth + 1) : rootNb();
+      const parent = p ? mkNb(p, depth + 1) : rootNb('Notesnook');
       const id = nbUnder(parent, x.title, 'nn:' + x.id); nbMap.set(x.id, id);
       for (const t of x.topics || []) if (t?.id) nbMap.set(t.id, nbUnder(id, t.title, 'nn:' + t.id));
       return id;
@@ -2485,18 +2686,20 @@ async function importEntries(entries) {
       const colorRel = mine.find(y => y.fromType === 'color'), col = colorRel ? by.get(colorRel.fromId)?.title : x.color;
       let html = c?.data || '';
       if (c?.type && !/tiptap|content/.test(c.type) && !/<\w/.test(html)) html = mdToHTML(html);
-      addNote({ title: x.title, tags, color: col, favorite: x.favorite, pinned: x.pinned, created: x.dateCreated, updated: x.dateEdited || x.dateModified }, html, null);
+      addNote({ title: x.title, tags, color: col, favorite: x.favorite, pinned: x.pinned, created: x.dateCreated, updated: x.dateEdited || x.dateModified }, html, rootNb('Notesnook'));
       const n = [...items.values()].filter(y => y.type === 'note').pop();
       if (n && nbIds.length) { n.notebooks = [...new Set(nbIds)]; save(n); }
     }
   }
-  // 2. Markdown, HTML and text files. Folders become notebooks under the import notebook.
+  // 10. Markdown, HTML and text files, including Bear's TextBundles. Folders become notebooks under the import notebook.
   for (const e of entries) {
-    if (e.used || !/\.(md|markdown|txt|html?)$/i.test(e.path)) continue;
+    if (e.used || !/\.(md|markdown|txt|html?)$/i.test(e.path) || /(^|\/)\.(obsidian|trash)\//.test(norm(e.path))) continue;
     const path = norm(e.path), parts = path.split('/'), file = parts.pop(), base = parts.join('/');
-    let dirs = parts.filter(d => !SKIPDIR.test(d));
+    let stemOver = null;
+    if (parts.length && /\.(textbundle|textpack|bearnote)$/i.test(parts[parts.length - 1])) { if (!/^text\.(md|markdown|txt)$/i.test(file)) continue; stemOver = parts[parts.length - 1].replace(/\.[^.]+$/, ''); }
+    let dirs = parts.filter(d => !SKIPDIR.test(d) && !/\.(textbundle|textpack|bearnote)$/i.test(d));
     if (e.zip && dirs.length && entries.filter(x => x.zip === e.zip).every(x => norm(x.path).startsWith(parts[0] + '/'))) dirs = dirs.slice(1);
-    const stem = file.replace(/\.[^.]+$/, ''), src = td.decode(e.u8);
+    const stem = stemOver || file.replace(/\.[^.]+$/, ''), src = td.decode(e.u8);
     const imgFor = (alt, s) => { const f = fileFromPath(base, s); return f ? fileTag(f) : esc(alt || ''); };
     let o = { title: stem }, html;
     if (/\.(md|markdown)$/i.test(file)) {
@@ -2517,7 +2720,7 @@ async function importEntries(entries) {
       html = d.body.innerHTML;
     } else html = src.replace(/\r\n?/g, '\n').split(/\n{2,}/).map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
     e.used = true;
-    addNote(o, html, dirs.length ? nbForDirs(dirs) : rootNb());
+    addNote(o, html, dirs.length ? nbForDirs(dirs, stemOver ? 'Bear' : '') : rootNb(stemOver ? 'Bear' : ''));
   }
   return r;
 }
@@ -2605,8 +2808,8 @@ function commandList() {
   add('search', 'Search Notes', 'Go To', () => { $('#q').focus(); $('#q').select(); }, { icon: 'search' });
   // View
   add('cal', $('#app').classList.contains('calopen') ? 'Hide Calendar' : 'Show Calendar', 'View', () => { setRtab('cal'); setCal(!$('#app').classList.contains('calopen')); }, { icon: 'sidebarR' });
-  add('flashback', 'Show Journal Flashback', 'View', () => { setRtab('flash'); setCal(true); }, { icon: 'flash' });
-  add('flashset', 'Journal Flashback Settings', 'Settings', () => openSettings('flashback'), { icon: 'flash' });
+  add('flashback', 'Show Flashback', 'View', () => { setRtab('flash'); setCal(true); }, { icon: 'flash' });
+  add('flashset', 'Flashback Settings', 'Settings', () => openSettings('flashback'), { icon: 'flash' });
   add('listmode', listMode() === 'list' ? 'Show Notes as Cards' : 'Show Notes as a List', 'View', () => { s.listMode = listMode() === 'list' ? 'cards' : 'list'; save(s); renderList(); }, { icon: listMode() === 'list' ? 'cards' : 'listv' });
   add('sort', 'Sort Notes By…', 'View', null, { icon: 'sort', sub: () => ({ ph: 'Sort by', items: [['edited', 'Date Edited'], ['created', 'Date Created'], ['title', 'Title']].map(([k, l]) => ({ name: l, check: (s.sort || 'edited') === k, icon: 'sort', run: () => { s.sort = k; save(s); renderList(); } })) }) });
   add('collapse', 'Collapse All Notebooks', 'View', () => { uiState().expanded = []; save(s); renderSide(); }, { icon: 'collapse' });
@@ -2631,7 +2834,7 @@ function commandList() {
   add('backup', 'Export Encrypted Backup', 'Data', exportBackup, { icon: 'dl' });
   add('restore', 'Restore Encrypted Backup…', 'Data', restoreBackup, { icon: 'restore' });
   add('exportall', 'Export All Notes as Markdown', 'Data', exportAll, { icon: 'dl' });
-  add('import', 'Import from Notesnook…', 'Data', importNotesnook, { icon: 'import' });
+  add('import', 'Import Notes…', 'Data', importNotes, { icon: 'import' });
   add('emptytrash', 'Empty Trash', 'Data', emptyTrash, { icon: 'trash', when: notes().some(x => x.deletedAt) });
   // Settings and help
   add('settings', 'Open Settings', 'Settings', () => openSettings(), { icon: 'gear' });

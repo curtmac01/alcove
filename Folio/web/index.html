@@ -339,7 +339,7 @@ body.dnd-nb .dropspace.drop{border-color:var(--blue);background:var(--sel);box-s
 @media(max-width:680px){.setwrap{grid-template-columns:1fr;height:auto;max-height:none}.setnav{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px 0}.setnav button{width:auto}.setwrap .set{padding:10px 2px}.themes{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .set h3{font-size:11px;color:var(--ink3);margin:18px 0 4px;font-weight:600}
 .set .line{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}
-.set .line div{flex:1}.set .line small{display:block;color:var(--ink3);font-size:11.5px}
+.implist{display:grid;grid-template-columns:auto 1fr;gap:5px 16px;font-size:12.5px;margin:2px 0 16px}.implist b{font-weight:600;color:var(--ink)}.implist span{color:var(--ink3)}.dlg .pick{display:flex;justify-content:center;cursor:pointer;margin-bottom:4px}.set .line div{flex:1}.set .line small{display:block;color:var(--ink3);font-size:11.5px}
 .set select{height:26px;border-radius:6px;border:1px solid var(--line);background:var(--bg);padding:0 6px;max-width:210px}
 .set .field.sm{width:170px;height:26px;margin:0;font-size:13px;font-family:ui-monospace,Menlo,monospace}
 .set .field.num{width:80px;font-family:inherit;text-align:right}
@@ -494,7 +494,7 @@ html.native #body,html.native input,html.native textarea,html.native [contentedi
     </div>
   </section>
   <aside id="rside" aria-label="Calendar">
-    <div id="rhead"><span role="tablist" class="rtabs" aria-label="Right sidebar"><button class="rt on" data-rtab="cal" role="tab" aria-selected="true" title="Calendar: click a day, a week number, the month or the year to open its note" aria-label="Calendar"></button><button class="rt" data-rtab="flash" role="tab" aria-selected="false" title="Journal Flashback: notes from earlier on this day" aria-label="Journal Flashback"></button></span><span class="lbl"></span><button class="ib" id="calclose" title="Hide Sidebar" aria-label="Hide right sidebar"></button></div>
+    <div id="rhead"><span role="tablist" class="rtabs" aria-label="Right sidebar"><button class="rt on" data-rtab="cal" role="tab" aria-selected="true" title="Calendar: click a day, a week number, the month or the year to open its note" aria-label="Calendar"></button><button class="rt" data-rtab="flash" role="tab" aria-selected="false" title="Flashback: notes from earlier on this day" aria-label="Flashback"></button></span><span class="lbl"></span><button class="ib" id="calclose" title="Hide Sidebar" aria-label="Hide right sidebar"></button></div>
     <div id="rbody"><div id="cal"></div><div id="flash" hidden></div></div>
   </aside>
 </div>
