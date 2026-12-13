@@ -3402,7 +3402,10 @@ if (PHONE) {
   addEventListener('touchstart', e => {
     dropHold();
     const t = e.touches[0], el = e.target.closest?.('#listbody .row, #sidescroll .nav');
-    swipe = e.touches.length === 1 && t.clientX < 28 ? { x: t.clientX, y: t.clientY } : null;
+    // A swipe starts at either edge, or anywhere while a sidebar is open (to close it).
+    const app = $('#app'), open = app.classList.contains('sideopen') || app.classList.contains('calopen');
+    const edge = t.clientX < 28 ? 'left' : t.clientX > innerWidth - 28 ? 'right' : open ? 'any' : null;
+    swipe = e.touches.length === 1 && edge ? { x: t.clientX, y: t.clientY, edge } : null;
     if (!el || e.touches.length > 1) return;
     hold = { x: t.clientX, y: t.clientY, t: setTimeout(() => {
       hold = null; held = Date.now();
@@ -3415,9 +3418,15 @@ if (PHONE) {
     dropHold();
     // Swipe in from the left edge: back to the list from a note, or open the sidebar from the list.
     const t = e.changedTouches[0], sw = swipe; swipe = null;
-    if (!sw || !cipher || t.clientX - sw.x < 70 || Math.abs(t.clientY - sw.y) > 60 || document.querySelector('#scrim, #palscrim, .pop')) return;
-    const app = $('#app');
-    if (app.classList.contains('editing')) $('#back').click(); else app.classList.add('sideopen');
+    if (!sw || !cipher || Math.abs(t.clientY - sw.y) > 60 || document.querySelector('#scrim, #palscrim, .pop')) return;
+    const app = $('#app'), dx = t.clientX - sw.x;
+    if (Math.abs(dx) < 70) return;
+    // Swipe a sidebar back the way it came to close it.
+    if (app.classList.contains('calopen')) { if (dx > 0) setCal(false); return; }
+    if (app.classList.contains('sideopen')) { if (dx < 0) app.classList.remove('sideopen'); return; }
+    // From the right edge: the calendar and Flashback. From the left edge: back to the list, or the notebooks.
+    if (sw.edge === 'right' && dx < 0) setCal(true);
+    else if (sw.edge === 'left' && dx > 0) { if (app.classList.contains('editing')) $('#back').click(); else app.classList.add('sideopen'); }
   }, { passive: true });
   document.addEventListener('click', e => {
     // The finger lifting after a press and hold isn't a tap.
