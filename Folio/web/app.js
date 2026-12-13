@@ -1699,6 +1699,9 @@ const EXPIRES = [['0', 'Never'], ['1', 'In 1 Day'], ['7', 'In 7 Days'], ['30', '
 // Every save writes a new revision id along with the revision it was based on. When both people change the note
 // before seeing the other's change, Folio keeps both versions and asks which to keep; it never merges silently.
 const shareH = () => window.webkit?.messageHandlers?.folioShare;
+// A Mac app built before shared notes existed: it has the page update but not the file side.
+const shareOldApp = () => !!window.webkit?.messageHandlers?.folioStore && !shareH();
+const SHARE_OLD = 'Shared notes need the newest Folio Mac app. Download Folio-mac.zip again and build it in Xcode, and they turn on.';
 async function shareCall(op, args = {}) { const h = shareH(); if (!h) throw new Error('Shared notes work in the Folio Mac app.'); return h.postMessage({ op, ...args }); }
 const shares = () => all('leaflet').filter(l => l.v === 2);
 const shareOf = id => shares().find(l => l.noteId === id);
@@ -1820,7 +1823,7 @@ async function shareDetails(l, fresh) {
 async function shareNote(n) {
   if (!n || n.deletedAt) return;
   if (!shareH()) {
-    const v = await dialog({ title: 'Share Note', text: 'Shared notes, which you and another person can both edit, work in the Folio Mac app. Here you can export this note as a web page instead.', ok: 'Export as Web Page…' });
+    const v = await dialog({ title: 'Share Note', text: shareOldApp() ? `${SHARE_OLD} Until then you can export this note as a web page.` : 'Shared notes, which you and another person can both edit, work in the Folio Mac app. Here you can export this note as a web page instead.', ok: 'Export as Web Page…' });
     if (v) exportWebPage(n); return;
   }
   const have = shareOf(n.id); if (have) return shareDetails(have);
@@ -1843,7 +1846,7 @@ async function shareNote(n) {
 }
 // Opens a note someone shared, or finds the file again for one this Mac already knows.
 async function openSharedNote(expect) {
-  if (!shareH()) return dialog({ title: 'Open Shared Note', text: 'Shared notes open in the Folio Mac app.', ok: 'OK', cancel: null });
+  if (!shareH()) return dialog({ title: 'Open Shared Note', text: shareOldApp() ? SHARE_OLD : 'Shared notes open in the Folio Mac app.', ok: 'OK', cancel: null });
   let r; try { r = await shareCall('open', expect ? { sid: expect } : {}); } catch (e) { return toast(e?.message || String(e)); }
   if (!r) return;
   const f = parseShare(r.text); if (!f) return toast('That file isn’t a Folio shared note.');
@@ -1898,7 +1901,7 @@ function renderLeaflets() {
     return `<button class="row leaf" data-leaf="${esc(l.id)}"><div class="t">${ic('share', l.conflict ? 'var(--red)' : 'var(--ink3)', 13)}<span>${esc(n?.title || l.name || 'Untitled')}</span></div><div class="m">${bits.map((b, i) => `<span${i && cls ? ' style="color:var(--red)"' : ''}>${esc(b)}</span>`).join('')}</div></button>`;
   };
   $('#listbody').innerHTML = ls.length ? ls.map(row).join('')
-    : `<div class="empty">${ic('share', 'currentColor', 36)}<div>${shareH() ? 'No shared notes yet. A leaflet is a note you and one other person can both edit. Open a note and choose Share Note, or click + to open one someone shared with you.' : 'A leaflet is a note you and one other person can both edit. Leaflets work in the Folio Mac app.'}</div></div>`;
+    : `<div class="empty">${ic('share', 'currentColor', 36)}<div>${shareH() ? 'No shared notes yet. A leaflet is a note you and one other person can both edit. Open a note and choose Share Note, or click + to open one someone shared with you.' : `A leaflet is a note you and one other person can both edit. ${shareOldApp() ? SHARE_OLD : 'Leaflets work in the Folio Mac app.'}`}</div></div>`;
 }
 async function openLeaflet(id) {
   const l = items.get(id); if (!l) return;
