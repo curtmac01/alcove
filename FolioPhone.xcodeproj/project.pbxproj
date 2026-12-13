@@ -1,0 +1,415 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+		36056DE0BA9F49FD3700B378 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = App.swift;
+			sourceTree = "<group>";
+		};
+		B4D86D44E657176A843FB48F = {
+			isa = PBXBuildFile;
+			fileRef = 36056DE0BA9F49FD3700B378;
+		};
+		2531EA4BA25731D150841B31 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = WebController.swift;
+			sourceTree = "<group>";
+		};
+		EEBE603E94D6897B935B9815 = {
+			isa = PBXBuildFile;
+			fileRef = 2531EA4BA25731D150841B31;
+		};
+		28E6AF6BDC0461B8EB7622D8 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = BiometricUnlock.swift;
+			sourceTree = "<group>";
+		};
+		B80AF731CCDDFDBDE307D812 = {
+			isa = PBXBuildFile;
+			fileRef = 28E6AF6BDC0461B8EB7622D8;
+		};
+		CF488FD783EB28A744DD6204 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SyncEngine.swift;
+			sourceTree = "<group>";
+		};
+		63D583A4FDBCC77D942A7DEA = {
+			isa = PBXBuildFile;
+			fileRef = CF488FD783EB28A744DD6204;
+		};
+		D45C6A2AF1AEF1C9617AF88B = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SharedNotes.swift;
+			sourceTree = "<group>";
+		};
+		94D2257B1EE5472FE7B8C77A = {
+			isa = PBXBuildFile;
+			fileRef = D45C6A2AF1AEF1C9617AF88B;
+		};
+		4FB4AAB4DC5CD04DAE91ED07 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Database.swift;
+			sourceTree = "<group>";
+		};
+		2A66F23BD550CB18E3874E33 = {
+			isa = PBXBuildFile;
+			fileRef = 4FB4AAB4DC5CD04DAE91ED07;
+		};
+		DE719CE803CA7C96DD542AAA = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Updater.swift;
+			sourceTree = "<group>";
+		};
+		19D4BAAA45E28DABC3AA6D7F = {
+			isa = PBXBuildFile;
+			fileRef = DE719CE803CA7C96DD542AAA;
+		};
+		9066BA378E2B652AA9066269 = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder.assetcatalog;
+			path = Assets.xcassets;
+			sourceTree = "<group>";
+		};
+		C9E89CD477CB31F8AFB642F1 = {
+			isa = PBXBuildFile;
+			fileRef = 9066BA378E2B652AA9066269;
+		};
+		B88192968DDFA54C1EA10844 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Info.plist;
+			sourceTree = "<group>";
+		};
+		2D8F923CF8C759B34A7F7415 = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = web;
+			sourceTree = "<group>";
+		};
+		B942A3DE16FF8766AF930108 = {
+			isa = PBXBuildFile;
+			fileRef = 2D8F923CF8C759B34A7F7415;
+		};
+		531EC30050187CAE4D145F6C = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = Folio.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		3A963617F0F4CF42825D8829 = {
+			isa = PBXGroup;
+			children = (
+				36056DE0BA9F49FD3700B378,
+				2531EA4BA25731D150841B31,
+				28E6AF6BDC0461B8EB7622D8,
+				CF488FD783EB28A744DD6204,
+				D45C6A2AF1AEF1C9617AF88B,
+				9066BA378E2B652AA9066269,
+				B88192968DDFA54C1EA10844,
+			);
+			path = FolioPhone;
+			sourceTree = "<group>";
+		};
+		7A8EF533D47218515255DAF4 = {
+			isa = PBXGroup;
+			children = (
+				4FB4AAB4DC5CD04DAE91ED07,
+				DE719CE803CA7C96DD542AAA,
+				2D8F923CF8C759B34A7F7415,
+			);
+			name = "Shared with the Mac app";
+			path = Folio;
+			sourceTree = "<group>";
+		};
+		E5E3F5EA53B6BFC72EFF4AEA = {
+			isa = PBXGroup;
+			children = (
+				531EC30050187CAE4D145F6C,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		9D6B33B9E56BA6F6544A85CC = {
+			isa = PBXGroup;
+			children = (
+				3A963617F0F4CF42825D8829,
+				7A8EF533D47218515255DAF4,
+				E5E3F5EA53B6BFC72EFF4AEA,
+			);
+			sourceTree = "<group>";
+		};
+		122E73036B27FE0763D31206 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B4D86D44E657176A843FB48F,
+				EEBE603E94D6897B935B9815,
+				B80AF731CCDDFDBDE307D812,
+				63D583A4FDBCC77D942A7DEA,
+				94D2257B1EE5472FE7B8C77A,
+				2A66F23BD550CB18E3874E33,
+				19D4BAAA45E28DABC3AA6D7F,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2116ABE54457E9F2E32D8D70 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		02616D6B89DEDFC797A1BCE2 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C9E89CD477CB31F8AFB642F1,
+				B942A3DE16FF8766AF930108,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CB61EB69340D472643B9552E = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		78D826240AB142BE86F65C50 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		AB5DA0B400302EF90E1C0ADA = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = FolioPhone/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Folio;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Folio uses Face ID to unlock your notes instead of your password, when you turn it on in Settings.";
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.9;
+				PRODUCT_BUNDLE_IDENTIFIER = app.folionotes.FolioPhone;
+				PRODUCT_NAME = Folio;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		38EB60EC96E25937E400D3CD = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = FolioPhone/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Folio;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Folio uses Face ID to unlock your notes instead of your password, when you turn it on in Settings.";
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.9;
+				PRODUCT_BUNDLE_IDENTIFIER = app.folionotes.FolioPhone;
+				PRODUCT_NAME = Folio;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		4B9C60B0AE92A2AB08C94326 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CB61EB69340D472643B9552E,
+				78D826240AB142BE86F65C50,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		11A6105097906216CAA43F70 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AB5DA0B400302EF90E1C0ADA,
+				38EB60EC96E25937E400D3CD,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		67CAB59D58687A4C23D59205 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 11A6105097906216CAA43F70;
+			buildPhases = (
+				122E73036B27FE0763D31206,
+				2116ABE54457E9F2E32D8D70,
+				02616D6B89DEDFC797A1BCE2,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FolioPhone;
+			productName = Folio;
+			productReference = 531EC30050187CAE4D145F6C;
+			productType = "com.apple.product-type.application";
+		};
+		91A20F0F21623C4D21E942ED = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2600;
+				LastUpgradeCheck = 2600;
+				TargetAttributes = {
+					67CAB59D58687A4C23D59205 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = 4B9C60B0AE92A2AB08C94326;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 9D6B33B9E56BA6F6544A85CC;
+			productRefGroup = E5E3F5EA53B6BFC72EFF4AEA;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				67CAB59D58687A4C23D59205,
+			);
+		};
+
+	};
+	rootObject = 91A20F0F21623C4D21E942ED;
+}

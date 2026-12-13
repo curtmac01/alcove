@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Folio</title>
 <meta name="claude:search" content="Folio is a private, encrypted notes app prototype styled as a minimal Mac app: a folder-tree sidebar of notebooks and tags, a calendar sidebar for daily, weekly, monthly, quarterly and yearly notes with Obsidian-style settings, note templates, several color themes, drag and drop for notebooks and notes, a default notebook and homepage, links between notes with backlinks, encrypted picture and file attachments, version history, a command palette, import from Notesnook, sharing a note as a self-contained leaflet file with an optional password, a note list with card and list views, tabs for open notes and a rich text editor. Notes are encrypted on the device with a password before they are saved. It works like Notesnook, with a sidebar and daily-note calendar in the manner of Obsidian.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -437,6 +437,83 @@ html.native #side,html.native #list,html.native #ed,html.native #rside{padding-t
 html.native.fullscreen #side,html.native.fullscreen #list,html.native.fullscreen #ed,html.native.fullscreen #rside{padding-top:0}
 html.native body{-webkit-user-select:none}
 html.native #body,html.native input,html.native textarea,html.native [contenteditable]{-webkit-user-select:text}
+/* iPhone app (html.phone is set by app.js when the iPhone app hosts the page) */
+html.phone{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none}
+html.phone body{-webkit-user-select:none;overscroll-behavior:none;font-size:15px}
+html.phone #body,html.phone input,html.phone textarea,html.phone [contenteditable]{-webkit-user-select:text;-webkit-touch-callout:default}
+html.phone #lock{padding:calc(env(safe-area-inset-top) + 20px) 20px calc(env(safe-area-inset-bottom) + 20px)}
+html.phone .field{height:44px;font-size:17px;border-radius:10px}
+html.phone .btn{height:40px;padding:0 16px;font-size:15px;border-radius:10px}
+html.phone .btn.wide{height:46px}
+html.phone .ib{width:38px;height:38px;border-radius:9px}
+html.phone #side{width:min(84vw,320px);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left)}
+html.phone #app.sideopen::after{content:"";position:fixed;inset:0;background:rgba(0,0,0,.28);z-index:39}
+html.phone #sidetop{padding:10px 10px 8px 16px}
+html.phone #sidetop .brand{font-size:17px}
+html.phone #tabs{padding:2px 12px 10px;gap:6px}
+html.phone #tabs button{width:48px;height:36px}
+html.phone #sidescroll{padding:4px 10px 16px}
+html.phone .nav{height:42px;font-size:15.5px;gap:8px;border-radius:9px}
+html.phone .nav .cnt{font-size:13px}
+html.phone .nav .more,html.phone .sec .add{opacity:1}
+html.phone .nav .more{width:30px;height:30px}
+html.phone .nav .chev{width:22px;height:30px}
+html.phone .sec{height:34px;font-size:12.5px}
+html.phone .sec .add{width:30px;height:30px}
+html.phone .spacehead{height:38px;font-size:13px}
+html.phone .spacehead .ib{width:32px;height:32px}
+html.phone #sidefoot{padding:6px 12px 10px}
+html.phone #listhead{padding:calc(env(safe-area-inset-top) + 6px) calc(env(safe-area-inset-right) + 12px) 10px calc(env(safe-area-inset-left) + 12px)}
+html.phone .lhrow{min-height:44px}
+html.phone #listtitle{font-size:26px;font-weight:700;letter-spacing:-.02em}
+html.phone #listsub{font-size:13px;margin:0 0 10px 4px}
+html.phone .search{height:38px;border-radius:10px;padding:0 10px}
+html.phone .search input{font-size:17px}
+html.phone #listbody{padding:0 calc(env(safe-area-inset-right) + 10px) calc(env(safe-area-inset-bottom) + 30px) calc(env(safe-area-inset-left) + 10px)}
+html.phone .row{padding:12px;border-radius:10px}
+html.phone .row .t{font-size:16px}
+html.phone .row .p{font-size:14.5px}
+html.phone .row .m{font-size:12.5px}
+html.phone .empty{font-size:15px}
+html.phone #tabbar{display:none!important}
+html.phone #edbar{padding:calc(env(safe-area-inset-top) + 4px) calc(env(safe-area-inset-right) + 8px) 6px calc(env(safe-area-inset-left) + 6px);min-height:50px}
+html.phone #edbar .crumb{font-size:13px}
+html.phone #edwrap{padding:6px calc(env(safe-area-inset-right) + 18px) calc(env(safe-area-inset-bottom) + 120px) calc(env(safe-area-inset-left) + 18px)}
+html.phone #title{font-size:26px}
+html.phone #body{font-size:17px;line-height:1.6}
+html.phone #body h1{font-size:25px}html.phone #body h2{font-size:21px}html.phone #body h3{font-size:18px}
+html.phone #body ul.checklist li{padding-left:28px}
+html.phone #body ul.checklist li::before{width:18px;height:18px;top:.2em}
+html.phone #tb{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -18px 12px;padding:4px 14px}
+html.phone #tb::-webkit-scrollbar{display:none}
+html.phone #tb button{height:36px;min-width:36px;font-size:14px;flex:none}
+html.phone #edfoot{padding:6px 16px calc(env(safe-area-inset-bottom) + 6px);font-size:12px}
+html.phone #rside{width:min(88vw,320px);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0}
+html.phone #rbody{width:auto}
+html.phone #rhead{min-height:50px}
+html.phone .rt{width:42px;height:34px}
+html.phone #toasts{left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);align-items:center}
+html.phone .toast{font-size:14px;max-width:100%;padding:10px 14px;border-radius:12px}
+/* menus come up from the bottom, like an iPhone action sheet */
+html.phone .pop{left:calc(env(safe-area-inset-left) + 8px)!important;right:calc(env(safe-area-inset-right) + 8px)!important;top:auto!important;bottom:calc(env(safe-area-inset-bottom) + 8px)!important;max-width:none;max-height:70vh;border-radius:14px;padding:6px;z-index:75}
+html.phone .pop button{height:46px;font-size:16.5px;padding:0 12px;border-radius:9px}
+html.phone .pop button:hover{background:none;color:inherit}
+html.phone .pop button.danger:hover{color:var(--red)}
+html.phone .pop button:active{background:var(--fill)}
+html.phone .pop .colors{gap:14px;padding:10px 12px}
+html.phone .pop .colors button{width:28px;height:28px}
+html.phone #scrim{padding:calc(env(safe-area-inset-top) + 12px) 12px calc(env(safe-area-inset-bottom) + 12px)}
+html.phone .dlg{border-radius:16px;padding:20px 18px;max-height:100%}
+html.phone .dlg h2{font-size:18px}
+html.phone .dlg p{font-size:15px}
+html.phone .dlg label{font-size:13.5px}
+html.phone .dlg .acts .btn{flex:1}
+html.phone .dlg.wide,html.phone .dlg.xwide{width:100%}
+html.phone #palscrim{padding:calc(env(safe-area-inset-top) + 10px) 10px 10px}
+html.phone .pal{max-height:calc(100vh - env(safe-area-inset-top) - 40px)}
+html.phone .pallist button{height:46px;font-size:16px}
+html.phone .pallist button kbd,html.phone .palfoot{display:none}
+html.phone .switch{transform:scale(1.25);transform-origin:right center}
 </style>
 </head>
 <body>

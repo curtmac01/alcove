@@ -3,6 +3,12 @@ import * as C from './crypto.js';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+// The iPhone app sets folioPlatform and folioBioName before this runs (see FolioPhone/WebController.swift).
+const PHONE = window.folioPlatform === 'ios';
+const DEV = PHONE ? 'iPhone' : 'Mac';
+const BIO = window.folioBioName || 'Touch ID';
+const OTHER = PHONE ? 'Mac or iPhone' : 'Mac';
+if (PHONE) document.documentElement.classList.add('phone');
 
 // ---------- icons ----------
 const P = {
@@ -23,6 +29,7 @@ const P = {
   back: 'M15 5l-7 7 7 7',
   menu: 'M4 7h16M4 12h16M4 17h16',
   shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
+  face: 'M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 9.5v1M15 9.5v1M12 9.5v3.5h-1M9.5 15.5c1.4 1 3.6 1 5 0',
   fingerprint: 'M6.5 6.5A7.5 7.5 0 0 1 19.5 11v1.5M4.5 10.5a7.5 7.5 0 0 0-.3 2M8 18.5c.8-1.5 1-3.2 1-5a3 3 0 0 1 6 0v1.5M12 13.5c0 3-1 5.5-2.5 7M15 18c-.3 1-.7 2-1.2 2.8M18.5 16.5c-.2.8-.4 1.6-.7 2.3',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   sort: 'M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3',
@@ -234,7 +241,7 @@ function showLock(mode) {
     fields.innerHTML = `<input class="field" id="pw1" type="password" placeholder="Password (8+ characters)" autocomplete="new-password" aria-label="Password">
       <div class="meter"><i id="meter"></i></div>
       <input class="field" id="pw2" type="password" placeholder="Confirm password" autocomplete="new-password" aria-label="Confirm password">
-      <button class="btn primary wide" id="go">Create my notebook</button>${syncH() ? `<button type="button" class="btn" id="joinsync" style="margin-top:14px;background:none;color:var(--ink3);font-weight:500;font-size:13px">Have notes on another Mac? Use your iCloud Drive folder</button>` : ''}`;
+      <button class="btn primary wide" id="go">Create my notebook</button>${syncH() ? `<button type="button" class="btn" id="joinsync" style="margin-top:14px;background:none;color:var(--ink3);font-weight:500;font-size:13px">Have notes on ${PHONE ? 'your Mac' : 'another Mac'}? Use your iCloud Drive folder</button>` : ''}`;
     if ($('#joinsync')) $('#joinsync').onclick = () => syncJoinFromLock();
     $('#pw1').oninput = e => { const s = strength(e.target.value); const m = $('#meter'); m.style.width = (s + 1) * 20 + '%'; m.style.background = ['#f2455f', '#ff8a3d', '#f5b80c', '#46b85a', '#2fb3a3'][s]; };
     f.onsubmit = async e => {
@@ -261,8 +268,8 @@ function showLock(mode) {
     };
     bioStatus().then(st => {
       if (!st.enabled || !keyring || cipher || $('#bio') || !$('#pw1')) return;
-      $('#locktext').textContent = 'Use Touch ID, or enter your password.';
-      $('#pw1').insertAdjacentHTML('beforebegin', `<button type="button" class="btn primary wide" id="bio" style="margin:0 0 12px">${ic('fingerprint', 'currentColor', 15)} Unlock with Touch ID</button>`);
+      $('#locktext').textContent = `Use ${BIO}, or enter your password.`;
+      $('#pw1').insertAdjacentHTML('beforebegin', `<button type="button" class="btn primary wide" id="bio" style="margin:0 0 12px">${ic(BIO === 'Face ID' ? 'face' : 'fingerprint', 'currentColor', 15)} Unlock with ${BIO}</button>`);
       $('#go').classList.remove('primary');
       $('#bio').onclick = () => bioUnlock();
       if (bioAuto) { bioAuto = false; bioUnlock(); }
@@ -297,7 +304,7 @@ async function bioUnlock() {
     const raw = C.b64d(b); const c = await C.makeCipher(keyring.suite, raw); raw.fill(0);
     const recs = await store.all(); let ok = !recs.length;
     for (const r of recs.slice(0, 8)) { try { await C.openJSON(c, r, C.itemAD(r.id)); ok = true; break; } catch { /* try the next one */ } }
-    if (!ok) { c.wipe(); await bioOff(); $('#bio')?.remove(); if (msg) msg.textContent = "Touch ID didn't match these notes, so it's turned off. Enter your password."; return; }
+    if (!ok) { c.wipe(); await bioOff(); $('#bio')?.remove(); if (msg) msg.textContent = `${BIO} didn't match these notes, so it's turned off. Enter your password.`; return; }
     cipher = c; await loadAll(); enterApp();
   } catch (e) { $('#bio')?.remove(); if (msg) msg.textContent = e?.message || String(e); }
   finally { bioBusy = false; }
@@ -325,7 +332,7 @@ function enterApp() {
   for (const l of all('leaflet')) if (l.v !== 2) removeItem(l.id);
   ensureJournal(); ensureDailyNotebook(); ensureTemplates(); tidyStarter(); applyTheme(settings().theme, settings().mode);
   if (settings().calOpen === undefined) settings().calOpen = innerWidth > 1000;
-  setCal(settings().calOpen); setRtab(settings().rtab || 'cal');
+  setCal(PHONE ? false : settings().calOpen); setRtab(settings().rtab || 'cal');
   view = homeView(); sel = null; tabs = []; act = -1; q = ''; $('#q').value = '';
   if (!store.persistent) $('#list').insertAdjacentHTML('afterbegin', '<div id="banner">Storage is blocked in this browser, so notes vanish when you reload. Export an encrypted backup from Settings to keep them.</div>');
   renderAll(); lastActive = Date.now();
@@ -383,7 +390,7 @@ async function ensureVault(reason) {
 
 // ---------- seed ----------
 const WELCOME_HTML = `<p>Folio keeps your notes private. Everything is locked with your password before it's saved, and only you can open it.</p>
-<h2>A few things to try</h2><ul class="checklist"><li data-checked="true">Create your password</li><li data-checked="false">Click today in the calendar to start today's note</li><li data-checked="false">Make a note with the pencil button above the note list</li><li data-checked="false">Press ⌘K to find any note or do anything in Folio</li><li data-checked="false">Start a line with <code># </code> for a heading, <code>- </code> for a list or <code>[] </code> for a checklist</li><li data-checked="false">Type <code>[[</code> to link to another note</li><li data-checked="false">Bring in notes from another app with Import Notes in Settings, under Data</li><li data-checked="false">Open Flashback in the right sidebar to see what you wrote on this day in years past</li></ul>
+<h2>A few things to try</h2><ul class="checklist"><li data-checked="true">Create your password</li><li data-checked="false">${PHONE ? 'Tap' : 'Click'} today in the calendar to start today's note</li><li data-checked="false">Make a note with the pencil button above the note list</li><li data-checked="false">${PHONE ? 'Press and hold a note for its menu' : 'Press ⌘K to find any note or do anything in Folio'}</li><li data-checked="false">Start a line with <code># </code> for a heading, <code>- </code> for a list or <code>[] </code> for a checklist</li><li data-checked="false">Type <code>[[</code> to link to another note</li><li data-checked="false">Bring in notes from another app with Import Notes in Settings, under Data</li><li data-checked="false">Open Flashback in the right sidebar to see what you wrote on this day in years past</li></ul>
 <h2>Good to know</h2><ul><li>Nobody can reset your password. Keep it somewhere safe, and export a backup from Settings now and then.</li><li>Notes you lock with the lock button go in your vault, which has its own password.</li><li>Delete this note whenever you like.</li></ul>`;
 // Earlier welcome notes, replaced on unlock when they were never edited.
 const OLD_WELCOME_MARK = 'Your password runs through Argon2id (3 passes, 128 MiB)';
@@ -473,7 +480,7 @@ const pad = d => 6 + d * 14;
 function navRow({ kind, id, icon, label, count, depth = 0, chev, more, file, sc, drag, badge }) {
   const on = file ? sel === id : view.kind === kind && (id == null || view.id === id);
   const ch = chev === undefined ? '' : `<span class="chev${chev === 'open' ? ' open' : chev ? '' : ' none'}" data-chev>${ic('chev', 'currentColor', 12)}</span>`;
-  return `<button class="nav${file ? ' file' : ''}${on ? ' on' : ''}" data-kind="${kind}" ${id ? `data-id="${esc(id)}"` : ''}${sc ? ' data-sc' : ''} style="padding-left:${pad(depth)}px"${drag ? ' draggable="true"' : ''}>${ch}${icon ? `<span class="ico">${icon}</span>` : ''}<span class="lbl">${esc(label)}</span>${badge ? `<span class="badge" title="${esc(badge[1])}">${badge[0]}</span>` : ''}${count !== undefined && count !== '' ? `<span class="cnt">${count}</span>` : ''}${more ? `<span class="more" data-more role="button" aria-label="Options for ${esc(label)}">${ic('more', 'currentColor', 14)}</span>` : ''}</button>`;
+  return `<button class="nav${file ? ' file' : ''}${on ? ' on' : ''}" data-kind="${kind}" ${id ? `data-id="${esc(id)}"` : ''}${sc ? ' data-sc' : ''} style="padding-left:${pad(depth)}px"${drag && !PHONE ? ' draggable="true"' : ''}>${ch}${icon ? `<span class="ico">${icon}</span>` : ''}<span class="lbl">${esc(label)}</span>${badge ? `<span class="badge" title="${esc(badge[1])}">${badge[0]}</span>` : ''}${count !== undefined && count !== '' ? `<span class="cnt">${count}</span>` : ''}${more ? `<span class="more" data-more role="button" aria-label="Options for ${esc(label)}">${ic('more', 'currentColor', 14)}</span>` : ''}</button>`;
 }
 const head = (label, btns = '') => `<div class="spacehead"><span class="lbl">${label}</span>${btns}</div>`;
 const hb = (act, icon, label) => `<button class="ib" data-act="${act}" title="${label}" aria-label="${label}">${ic(icon, 'currentColor', 15)}</button>`;
@@ -606,7 +613,7 @@ async function openFromTree(noteId, nbId) {
   $('#app').classList.remove('sideopen'); renderAll(); $('#app').classList.add('editing');
 }
 function setCal(open) {
-  const s = settings(); if (s) { s.calOpen = open; save(s); }
+  const s = settings(); if (s && !PHONE) { s.calOpen = open; save(s); }
   $('#app').classList.toggle('calopen', open); $('#calbtn').classList.toggle('on', open);
 }
 
@@ -1247,7 +1254,7 @@ function rowHTML(n) {
   if (view.kind !== 'notebook') nbs.slice(0, 1).forEach(b => meta.push(`<span class="chip">${ic('folder', 'currentColor', 11)}${esc(b)}</span>`));
   tags.slice(0, 3).forEach(t => meta.push(`<span class="chip">#${esc(t)}</span>`));
   const marks = (n.favorite ? ic('star', 'var(--yellow)', 12, true) : '') + (n.locked ? ic('lock', 'var(--ink3)', 12) : '') + (all('reminder').some(r => r.noteId === n.id && !r.done) ? ic('bell', 'var(--ink3)', 13) : '');
-  const dg = view.kind === 'trash' ? '' : ' draggable="true"';
+  const dg = view.kind === 'trash' || PHONE ? '' : ' draggable="true"';
   if (listMode() === 'list') return `<button class="row compact${n.id === sel ? ' on' : ''}" data-id="${esc(n.id)}"${dg}><div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}<time>${esc(rel(view.kind === 'trash' ? n.deletedAt : n.updatedAt))}</time></div></button>`;
   return `<button class="row${n.id === sel ? ' on' : ''}" data-id="${esc(n.id)}"${dg}><div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}</div><div class="p">${hl(snippet(n))}</div><div class="m">${meta.join('')}</div></button>`;
 }
@@ -1300,7 +1307,7 @@ $('#listbody').addEventListener('click', e => {
   editReminder(r2);
 });
 $('#listbody').addEventListener('auxclick', e => { const r = e.target.closest('.row'); if (r && e.button === 1) { e.preventDefault(); openInNewTab(r.dataset.id); } });
-$('#listbody').addEventListener('contextmenu', e => { const lf = e.target.closest('.leaf'); if (lf) { e.preventDefault(); return leafletMenu(lf, lf.dataset.leaf); } const r = e.target.closest('.row'); if (!r) return; e.preventDefault(); const prev = sel; select(r.dataset.id).then(() => noteMenu(r, prev)); });
+$('#listbody').addEventListener('contextmenu', e => { const lf = e.target.closest('.leaf'); if (lf) { e.preventDefault(); return leafletMenu(lf, lf.dataset.leaf); } const r = e.target.closest('.row'); if (!r) return; e.preventDefault(); const prev = sel; select(r.dataset.id).then(() => { if (PHONE) $('#app').classList.remove('editing'); noteMenu(r, prev); }); });
 $('#q').addEventListener('input', e => { q = e.target.value.trim(); renderList(); });
 
 function renderReminders() {
@@ -1318,7 +1325,7 @@ async function editReminder(r, noteId) {
   const at = r?.at || (Date.now() + 3600e3 - (Date.now() % 900e3));
   const fields = [{ id: 'title', label: 'Remind Me To', value: r?.title || (noteId ? items.get(noteId)?.title : '') || '' }, { id: 'at', label: 'When', type: 'datetime-local', value: toLocalInput(at) }, { id: 'repeat', label: 'Repeat', type: 'select', value: r?.repeat || 'none', options: [{ value: 'none', label: 'Never' }, { value: 'daily', label: 'Every day' }, { value: 'weekly', label: 'Every week' }, { value: 'monthly', label: 'Every month' }] }];
   fields.validate = v => !v.at ? 'Pick a date and time.' : null;
-  const v = await dialog({ title: isNew ? 'New Reminder' : 'Edit Reminder', text: 'Reminders show here while Folio is open and unlocked. The Mac app will use system notifications.', fields, ok: 'Save', cancel: 'Cancel' });
+  const v = await dialog({ title: isNew ? 'New Reminder' : 'Edit Reminder', text: 'Reminders show here while Folio is open and unlocked.', fields, ok: 'Save', cancel: 'Cancel' });
   if (!v) return;
   r = r || { id: C.uid(), type: 'reminder', done: false, noteId: noteId || null, createdAt: Date.now() };
   Object.assign(r, { title: v.title.trim(), at: new Date(v.at).getTime(), repeat: v.repeat }); if (r.at > Date.now()) r.done = false;
@@ -1730,7 +1737,7 @@ const shareH = () => window.webkit?.messageHandlers?.folioShare;
 // A Mac app built before shared notes existed: it has the page update but not the file side.
 const shareOldApp = () => !!window.webkit?.messageHandlers?.folioStore && !shareH();
 const SHARE_OLD = 'Shared notes need the newest Folio Mac app. Download Folio-mac.zip again and build it in Xcode, and they turn on.';
-async function shareCall(op, args = {}) { const h = shareH(); if (!h) throw new Error('Shared notes work in the Folio Mac app.'); return h.postMessage({ op, ...args }); }
+async function shareCall(op, args = {}) { const h = shareH(); if (!h) throw new Error('Shared notes work in the Folio Mac and iPhone apps.'); return h.postMessage({ op, ...args }); }
 const shares = () => all('leaflet').filter(l => l.v === 2);
 const shareOf = id => shares().find(l => l.noteId === id);
 const CODE_ABC = 'ABCDEFGHJKMNPQRSTVWXYZ23456789'; // no 0/O, 1/I/L or U/V look-alikes
@@ -1838,7 +1845,7 @@ async function shareDetails(l, fresh) {
   const where = l.folder ? ` It’s saved in ${l.folder}.` : '';
   await dialog({
     title: fresh ? 'Note Shared' : 'Share Code',
-    text: `${fresh ? `Folio saved this note as an encrypted file.${where} ` : ''}To let someone edit it, share that folder with them in Finder (Share > Share Folder…). They open Folio, choose File > Open Shared Note…, pick the file and enter this code. Send the code separately from the folder invite, for example by text.`,
+    text: `${fresh ? `Folio saved this note as an encrypted file.${where} ` : ''}To let someone edit it, share that folder with them ${PHONE ? 'in the Files app (press and hold the folder, then Share)' : 'in Finder (Share > Share Folder…)'}. They open Folio, choose ${PHONE ? 'Open Shared Note in the Leaflets list' : 'File > Open Shared Note…'}, pick the file and enter this code. Send the code separately from the folder invite, for example by text.`,
     html: `<input class="field sharecode" readonly value="${esc(showCode(l.code))}" aria-label="Share code">`,
     ok: 'Done', cancel: null,
     onOpen: f => {
@@ -1851,13 +1858,13 @@ async function shareDetails(l, fresh) {
 async function shareNote(n) {
   if (!n || n.deletedAt) return;
   if (!shareH()) {
-    const v = await dialog({ title: 'Share Note', text: shareOldApp() ? `${SHARE_OLD} Until then you can export this note as a web page.` : 'Shared notes, which you and another person can both edit, work in the Folio Mac app. Here you can export this note as a web page instead.', ok: 'Export as Web Page…' });
+    const v = await dialog({ title: 'Share Note', text: shareOldApp() ? `${SHARE_OLD} Until then you can export this note as a web page.` : 'Shared notes, which you and another person can both edit, work in the Folio Mac and iPhone apps. Here you can export this note as a web page instead.', ok: 'Export as Web Page…' });
     if (v) exportWebPage(n); return;
   }
   const have = shareOf(n.id); if (have) return shareDetails(have);
   if (n.locked) return toast('Locked notes can’t be shared. Unlock the note first.');
   await commitBody();
-  const ok = await dialog({ title: 'Share Note', text: 'You and one other person will both be able to edit this note. Folio saves it as a small encrypted file in an iCloud Drive folder that you share with them. Pick that folder next, then send them the share code Folio shows you. Pictures and attached files stay on your Mac.', ok: 'Choose Folder…' });
+  const ok = await dialog({ title: 'Share Note', text: `You and one other person will both be able to edit this note. Folio saves it as a small encrypted file in an iCloud Drive folder that you share with them. Pick that folder next, then send them the share code Folio shows you. Pictures and attached files stay on your ${DEV}.`, ok: 'Choose Folder…' });
   if (!ok) return;
   const { suite, kdf } = C.sharePrefs(), salt = C.b64e(C.rand(16)), code = newCode(), now = Date.now();
   const raw = await C.codeKey(code, salt, kdf);
@@ -1874,7 +1881,7 @@ async function shareNote(n) {
 }
 // Opens a note someone shared, or finds the file again for one this Mac already knows.
 async function openSharedNote(expect) {
-  if (!shareH()) return dialog({ title: 'Open Shared Note', text: shareOldApp() ? SHARE_OLD : 'Shared notes open in the Folio Mac app.', ok: 'OK', cancel: null });
+  if (!shareH()) return dialog({ title: 'Open Shared Note', text: shareOldApp() ? SHARE_OLD : 'Shared notes open in the Folio Mac and iPhone apps.', ok: 'OK', cancel: null });
   let r; try { r = await shareCall('open', expect ? { sid: expect } : {}); } catch (e) { return toast(e?.message || String(e)); }
   if (!r) return;
   const f = parseShare(r.text); if (!f) return toast('That file isn’t a Folio shared note.');
@@ -1883,7 +1890,7 @@ async function openSharedNote(expect) {
   if (have) {
     shareState.delete(have.sid); await sharePass(have.id);
     const n = items.get(have.noteId); if (n && !n.deletedAt) { await go({ kind: 'notes' }); select(n.id); }
-    return toast('Found it. This Mac will keep the note up to date.');
+    return toast(`Found it. This ${DEV} will keep the note up to date.`);
   }
   let got = null, form = null;
   const fields = [{ id: 'code', label: 'Share Code', placeholder: 'XXXXX-XXXXX-XXXXX-XXXXX' }];
@@ -1910,11 +1917,11 @@ async function openSharedNote(expect) {
 function shareLabel(l) {
   const s = shareState.get(l.sid)?.state;
   if (l.conflict) return ['Needs a choice', 'bad'];
-  if (s === 'missing') return ['Can’t find the file on this Mac', 'bad'];
+  if (s === 'missing') return [`Can’t find the file on this ${DEV}`, 'bad'];
   if (s === 'bad') return ['The file can’t be read', 'bad'];
   if (s === 'error') return [`Couldn’t check: ${shareState.get(l.sid).err}`, 'bad'];
   if (s === 'gone') return ['Note is in the trash or deleted', 'bad'];
-  if (!shareH()) return ['Updates in the Mac app', ''];
+  if (!shareH()) return ['Updates in the Mac and iPhone apps', ''];
   return [l.syncedAt ? `Last change ${rel(l.syncedAt)}` : 'Up to date', ''];
 }
 function renderLeaflets() {
@@ -1929,7 +1936,7 @@ function renderLeaflets() {
     return `<button class="row leaf" data-leaf="${esc(l.id)}"><div class="t">${ic('share', l.conflict ? 'var(--red)' : 'var(--ink3)', 13)}<span>${esc(n?.title || l.name || 'Untitled')}</span></div><div class="m">${bits.map((b, i) => `<span${i && cls ? ' style="color:var(--red)"' : ''}>${esc(b)}</span>`).join('')}</div></button>`;
   };
   $('#listbody').innerHTML = ls.length ? ls.map(row).join('')
-    : `<div class="empty">${ic('share', 'currentColor', 36)}<div>${shareH() ? 'No shared notes yet. A leaflet is a note you and one other person can both edit. Open a note and choose Share Note, or click + to open one someone shared with you.' : `A leaflet is a note you and one other person can both edit. ${shareOldApp() ? SHARE_OLD : 'Leaflets work in the Folio Mac app.'}`}</div></div>`;
+    : `<div class="empty">${ic('share', 'currentColor', 36)}<div>${shareH() ? `No shared notes yet. A leaflet is a note you and one other person can both edit. Open a note and choose Share Note, or ${PHONE ? 'tap' : 'click'} + to open one someone shared with you.` : `A leaflet is a note you and one other person can both edit. ${shareOldApp() ? SHARE_OLD : 'Leaflets work in the Folio Mac and iPhone apps.'}`}</div></div>`;
 }
 async function openLeaflet(id) {
   const l = items.get(id); if (!l) return;
@@ -1946,11 +1953,11 @@ function leafletMenu(anchor, id) {
     ...(shareH() ? [
       { label: 'Check for Changes', act: async () => { await sharePass(l.id); const [st] = shareLabel(l); toast(st); } },
       missing ? { label: 'Find File…', act: () => openSharedNote(l.sid) }
-        : { label: 'Show in Finder', act: async () => { if (!(await shareCall('reveal', { sid: l.sid }).catch(() => false))) openSharedNote(l.sid); } }
+        : PHONE ? { label: 'Find the File Again…', act: () => openSharedNote(l.sid) } : { label: 'Show in Finder', act: async () => { if (!(await shareCall('reveal', { sid: l.sid }).catch(() => false))) openSharedNote(l.sid); } }
     ] : []),
     '-',
     { label: 'Stop Sharing', danger: true, act: async () => {
-      const v = await dialog({ title: 'Stop sharing this note?', text: 'Your copy stays in Folio, and this Mac stops sending and getting changes. The shared file stays in the iCloud Drive folder, so the other person keeps the last version. To cut them off completely, stop sharing the folder in Finder or delete the file.', ok: 'Stop Sharing', danger: true });
+      const v = await dialog({ title: 'Stop sharing this note?', text: `Your copy stays in Folio, and this ${DEV} stops sending and getting changes. The shared file stays in the iCloud Drive folder, so the other person keeps the last version. To cut them off completely, stop sharing the folder in ${PHONE ? 'the Files app' : 'Finder'} or delete the file.`, ok: 'Stop Sharing', danger: true });
       if (!v) return;
       await shareCall('forget', { sid: l.sid }).catch(() => {});
       shareCiphers.get(l.sid)?.wipe(); shareCiphers.delete(l.sid); shareState.delete(l.sid);
@@ -2056,7 +2063,7 @@ const syncH = () => window.webkit?.messageHandlers?.folioSync;
 async function syncCall(op) { const h = syncH(); if (!h) return null; return h.postMessage({ op }); }
 async function syncStatus() { try { return await syncCall('status'); } catch { return null; } }
 function syncLine(st) {
-  if (!st?.on) return 'Keep your notes the same on your Macs, and on iPhone later. Notes stay encrypted in iCloud.';
+  if (!st?.on) return 'Keep your notes the same on your Mac and iPhone. Notes stay encrypted in iCloud.';
   if (st.error) return `Couldn't sync: ${st.error}`;
   const when = st.last ? (Date.now() - st.last < 60000 ? 'just now' : rel(st.last).toLowerCase()) : '';
   return `On, in ${st.folder}${when ? `. Last synced ${when}` : ''}`;
@@ -2075,12 +2082,12 @@ async function syncSetup() {
   try { info = await syncCall('choose'); } catch (e) { return dialog({ title: "Couldn't Use That Folder", text: e?.message || String(e), ok: 'OK', cancel: null }); }
   if (!info) return false;
   if (info.state === 'empty') {
-    const v = await dialog({ title: 'Turn On iCloud Drive Sync?', text: `Folio will keep an encrypted copy of your notes in ${info.folder}. Turn on sync on your other Mac and pick the same folder to see your notes there too.`, ok: 'Turn On' });
+    const v = await dialog({ title: 'Turn On iCloud Drive Sync?', text: `Folio will keep an encrypted copy of your notes in ${info.folder}. Turn on sync on your ${OTHER} and pick the same folder to see your notes there too.`, ok: 'Turn On' });
     if (!v) return false;
     await commitBody(); await flush();
     return syncStart();
   }
-  if (!info.keyring) return dialog({ title: "Couldn't Use That Folder", text: "That Folio folder is missing its password file. Pick another folder, or turn on sync from your other Mac first.", ok: 'OK', cancel: null });
+  if (!info.keyring) return dialog({ title: "Couldn't Use That Folder", text: "That Folio folder is missing its password file. Pick another folder, or turn on sync from your Mac first.", ok: 'OK', cancel: null });
   const remoteKeyring = JSON.parse(info.keyring);
   await commitBody(); await flush();
   let recs; try { recs = (await syncCall('peek')).map(s => JSON.parse(s)); } catch (e) { return dialog({ title: "Couldn't Read That Folder", text: e?.message || String(e), ok: 'OK', cancel: null }); }
@@ -2092,7 +2099,7 @@ async function syncSetup() {
 async function syncJoin(remoteKeyring, recs, info) {
   if (notes().some(n => n.locked)) return dialog({ title: 'Unlock Your Vault Notes First', text: 'That folder already has notes from another device. Before combining them with the notes here, move the notes in your private vault out of it (Unlock Note), then turn on sync again.', ok: 'OK', cancel: null });
   let rc = null;
-  const v = await dialog({ title: 'Combine With Your Other Notes?', text: `${recs.length ? `${info.folder} already has ${recs.length} encrypted item${recs.length === 1 ? '' : 's'} from another device.` : `${info.folder} was set up by another device.`} Enter the password you use there. Folio adds the notes from this Mac to them, and from then on both devices use that password.`,
+  const v = await dialog({ title: 'Combine With Your Other Notes?', text: `${recs.length ? `${info.folder} already has ${recs.length} encrypted item${recs.length === 1 ? '' : 's'} from another device.` : `${info.folder} was set up by another device.`} Enter the password you use there. Folio adds the notes from this ${DEV} to them, and from then on both devices use that password.`,
     fields: Object.assign([{ id: 'pw', label: 'Password on Your Other Device', type: 'password' }], { validate: async v => { try { rc = await C.openKeyring(remoteKeyring, v.pw); return null; } catch (e) { return e.message === 'Wrong password' ? "That password didn't open those notes." : e.message; } } }), ok: 'Combine' });
   if (!v || !rc) return false;
   const theirs = new Map();
@@ -2110,7 +2117,7 @@ async function syncJoin(remoteKeyring, recs, info) {
   sel = null; tabs = []; act = -1; loadedId = null; $('#tabbar').innerHTML = '';
   enterApp();
   const ok = await syncStart(true);
-  if (ok) toast(`Notes combined. Use your other device's password from now on${(await bioStatus()).available ? ', and turn Touch ID on again in Settings' : ''}.`);
+  if (ok) toast(`Notes combined. Use your other device's password from now on${(await bioStatus()).available ? `, and turn ${BIO} on again in Settings` : ''}.`);
   return ok;
 }
 
@@ -2199,7 +2206,7 @@ window.folioSyncChanged = async (ids, keyChanged) => {
 };
 
 async function syncOff() {
-  const v = await dialog({ title: 'Turn Off iCloud Drive Sync?', text: 'Your notes stay on this Mac and in the folder. Changes stop going between your devices.', ok: 'Turn Off' });
+  const v = await dialog({ title: 'Turn Off iCloud Drive Sync?', text: `Your notes stay on this ${DEV} and in the folder. Changes stop going between your devices.`, ok: 'Turn Off' });
   if (!v) return false;
   await syncCall('off'); return true;
 }
@@ -2239,7 +2246,7 @@ async function openSettings(pane = 'general') {
   ${upd ? `${line('Updates', `<span id="s_updnote">${upd.ready ? `Version ${upd.ready} is ready.` : `You have version ${upd.version}.`}</span>`, upd.ready ? '<button type="button" class="btn" id="s_upd" data-ready>Reload Now</button>' : '<button type="button" class="btn" id="s_upd">Check Now</button>')}
   ${line('Check Automatically', 'Looks for a new version every few hours. GitHub only sees that a copy of Folio checked, never your notes.', sw('s_updauto', !!upd.auto, 'Check for updates automatically'))}` : ''}`],
     ['appearance', 'Appearance', 'paint', `
-  ${line('Mode', 'Match your Mac, or keep it light or dark', opt('s_mode', mode, [['system', 'Match System'], ['light', 'Light'], ['dark', 'Dark']]))}
+  ${line('Mode', `Match your ${DEV}, or keep it light or dark`, opt('s_mode', mode, [['system', 'Match System'], ['light', 'Light'], ['dark', 'Dark']]))}
   <div class="line col"><div>Theme<small>Colors for the whole app</small></div>
   <div class="themes" role="radiogroup" aria-label="Theme">${THEMES.map(([id, name]) => `<button type="button" class="thm${id === look ? ' on' : ''}" data-tp="${id}" role="radio" aria-checked="${id === look}"><span class="tprev"><i class="ts"></i><i class="tl"><b></b><b></b><b></b></i><i class="te"><b></b><b></b></i></span><span class="tn">${name}</span></button>`).join('')}</div></div>`],
     ['daily', 'Daily Notes', 'cal', `<p class="pintro">Open these from the calendar: a day, the week number, the month name, the year or the quarter label. They live together in the Daily Notes notebook at the top of your notebooks.</p>
@@ -2267,7 +2274,7 @@ async function openSettings(pane = 'general') {
   <div class="vars"><b>Variables you can use in a template</b><code>{{title}}</code> the note's title<br><code>{{date}}</code> the note's date, or today, in your daily note format<br><code>{{date:YYYY-MM-DD}}</code> the date in any format<br><code>{{time}}</code> the time now, or <code>{{time:HH:mm}}</code><br><code>{{weekstart:MMM D}}</code> and <code>{{weekend:MMM D}}</code> the first and last day of the week<br><code>{{monday:MMM D}}</code> any day of the note's week</div>`],
     ['security', 'Security', 'shield', `
   ${line('Lock Folio After', 'You type your password again after this', opt('s_al', s.autolock, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [0, 'Never']]))}
-  ${bioH() ? line('Unlock with Touch ID', bio.available ? 'Use your fingerprint instead of typing your password. The password still works.' : "Touch ID isn't set up on this Mac", bio.available ? sw('s_bio', bio.enabled, 'Unlock with Touch ID') : '') : ''}
+  ${bioH() ? line(`Unlock with ${BIO}`, bio.available ? `Use ${BIO === 'Face ID' ? 'your face' : 'your fingerprint'} instead of typing your password. The password still works.` : `${BIO} isn't set up on this ${DEV}`, bio.available ? sw('s_bio', bio.enabled, `Unlock with ${BIO}`) : '') : ''}
   ${line('App Password', 'The password that opens Folio', '<button type="button" class="btn" id="s_pw">Change</button>')}
   ${line('Private Vault', vm ? 'A second password for locked notes' : 'Not set up yet', `<button type="button" class="btn" id="s_vault">${vm ? 'Lock now' : 'Set up'}</button>`)}
   ${line('Keep Vault Open For', 'After this, locked notes close again', opt('s_vt', s.vaultTimeout, [[1, '1 minute'], [5, '5 minutes'], [10, '10 minutes'], [30, '30 minutes'], [0, 'Until Folio locks']]))}
@@ -2278,9 +2285,9 @@ async function openSettings(pane = 'general') {
   ${line('Encrypted Backup', 'A copy of everything, still locked with your password', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_bk">Export</button><button type="button" class="btn" id="s_rs">Restore</button></span>')}
   ${line('All Notes as Markdown', 'Plain text, readable by anyone with the file', '<button type="button" class="btn" id="s_md">Export</button>')}
   ${line('Import Notes', 'From Day One, Journey, Diarium, Daylio, Evernote, Google Keep, Bear, Obsidian, Notesnook and more', '<button type="button" class="btn" id="s_nn">Import</button>')}
-  ${line('Storage', store.native ? 'Encrypted records in one database file on this Mac' : store.persistent ? 'Encrypted records in this browser (IndexedDB)' : 'Memory only. Notes vanish on reload.', store.native ? '<button type="button" class="btn" id="s_reveal">Show in Finder</button>' : '')}
+  ${line('Storage', store.native ? `Encrypted records in one database file on this ${DEV}` : store.persistent ? 'Encrypted records in this browser (IndexedDB)' : 'Memory only. Notes vanish on reload.', store.native && !PHONE ? '<button type="button" class="btn" id="s_reveal">Show in Finder</button>' : '')}
   <h3>Danger Zone</h3>
-  ${line('Erase Everything', store.native ? 'Deletes all Folio data on this Mac' : 'Deletes all Folio data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`]
+  ${line('Erase Everything', store.native ? `Deletes all Folio data on this ${DEV}` : 'Deletes all Folio data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`]
   ];
   const html = `<div class="setwrap"><nav class="setnav" role="tablist" aria-label="Settings sections">${panes.map(([id, label, icon]) => `<button type="button" role="tab" data-pane="${id}" aria-selected="${id === pane}" class="${id === pane ? 'on' : ''}">${ic(icon, 'currentColor', 14)}<span>${label}</span></button>`).join('')}</nav>
   <div class="set">${panes.map(([id, label, , h]) => `<section data-pane="${id}"${id === pane ? '' : ' hidden'}><h4>${label}</h4>${h}</section>`).join('')}</div></div>`;
@@ -2383,9 +2390,9 @@ async function openSettings(pane = 'general') {
         if (box.checked) {
           const raw = cipher.exportRaw(); const key = C.b64e(raw); raw.fill(0);
           const ok = await bioH().postMessage({ op: 'enable', key });
-          if (!ok) box.checked = false; else toast('Touch ID is on. Use it next time Folio is locked.');
-        } else { await bioOff(); toast('Touch ID is off. Use your password to unlock.'); }
-      } catch (err) { box.checked = false; toast(err?.message || "Touch ID couldn't be turned on."); }
+          if (!ok) box.checked = false; else toast(`${BIO} is on. Use it next time Folio is locked.`);
+        } else { await bioOff(); toast(`${BIO} is off. Use your password to unlock.`); }
+      } catch (err) { box.checked = false; toast(err?.message || `${BIO} couldn't be turned on.`); }
       finally { box.disabled = false; }
     };
     $f('#s_rs').onclick = () => { f.close(); restoreBackup(); };
@@ -3365,6 +3372,47 @@ window.folioRun = id => {
 window.folioFlush = async () => { if (cipher) { await commitBody(); await flush(); } return true; };
 addEventListener('pagehide', () => { if (cipher) { commitBody(); flush(); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden && cipher) { commitBody().then(flush); } });
+
+// ---------- iPhone ----------
+// The iPhone app calls folioWake when Folio comes back to the screen: lock if it was away too long, or offer Face ID.
+window.folioWake = () => {
+  if (cipher) { const s = settings(); if (s?.autolock && Date.now() - lastActive > s.autolock * 60000) lock(); return true; }
+  if (keyring && $('#bio') && !document.querySelector('#scrim')) bioUnlock();
+  return true;
+};
+if (PHONE) {
+  // Press and hold a note, notebook or tag for its menu: iPhone sends no right-click.
+  let hold = null, held = 0, swipe = null;
+  const dropHold = () => { if (hold) { clearTimeout(hold.t); hold = null; } };
+  addEventListener('touchstart', e => {
+    dropHold();
+    const t = e.touches[0], el = e.target.closest?.('#listbody .row, #sidescroll .nav');
+    swipe = e.touches.length === 1 && t.clientX < 28 ? { x: t.clientX, y: t.clientY } : null;
+    if (!el || e.touches.length > 1) return;
+    hold = { x: t.clientX, y: t.clientY, t: setTimeout(() => {
+      hold = null; held = Date.now();
+      el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: t.clientX, clientY: t.clientY }));
+    }, 480) };
+  }, { passive: true });
+  addEventListener('touchmove', e => { const t = e.touches[0]; if (hold && Math.hypot(t.clientX - hold.x, t.clientY - hold.y) > 10) dropHold(); }, { passive: true });
+  addEventListener('touchcancel', () => { dropHold(); swipe = null; }, { passive: true });
+  addEventListener('touchend', e => {
+    dropHold();
+    // Swipe in from the left edge: back to the list from a note, or open the sidebar from the list.
+    const t = e.changedTouches[0], sw = swipe; swipe = null;
+    if (!sw || !cipher || t.clientX - sw.x < 70 || Math.abs(t.clientY - sw.y) > 60 || document.querySelector('#scrim, #palscrim, .pop')) return;
+    const app = $('#app');
+    if (app.classList.contains('editing')) $('#back').click(); else app.classList.add('sideopen');
+  }, { passive: true });
+  document.addEventListener('click', e => {
+    // The finger lifting after a press and hold isn't a tap.
+    if (Date.now() - held < 700) { e.preventDefault(); e.stopPropagation(); return; }
+    // A tap outside the sidebar or the calendar closes it.
+    const app = $('#app');
+    if (app.classList.contains('sideopen') && !e.target.closest('#side, #menu')) { app.classList.remove('sideopen'); e.preventDefault(); e.stopPropagation(); return; }
+    if (app.classList.contains('calopen') && !e.target.closest('#rside, #calbtn, .pop, #scrim')) { setCal(false); e.preventDefault(); e.stopPropagation(); }
+  }, true);
+}
 
 (async function boot() {
   store = await C.Store.open();

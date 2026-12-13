@@ -1,6 +1,6 @@
-# Folio for Mac
+# Folio for Mac and iPhone
 
-A native Mac app for Folio. It shows the same Folio interface you've been using, in a proper Mac window with a menu bar. Your notes are kept in an encrypted database file on your Mac.
+A native Mac app for Folio, and an iPhone app (see [iPhone app](#iphone-app)). It shows the same Folio interface you've been using, in a proper Mac window with a menu bar. Your notes are kept in an encrypted database file on your Mac.
 
 ## What you need
 
@@ -41,7 +41,7 @@ This build is for Macs with Apple silicon (M1 or later), the same kind of Mac it
 Turn it on in **Settings > Data > iCloud Drive Sync > Turn On** and pick a folder in iCloud Drive. Folio makes a folder named `Folio` inside it.
 
 - Each note, notebook, tag and setting goes into that folder as its own small file, still encrypted. iCloud only ever sees ciphertext. Your password file (wrapped with Argon2id, the same as on this Mac) goes there too, so another Mac can open the notes with your password.
-- On a second Mac, open Folio and choose **Have notes on another Mac? Use your iCloud Drive folder** on the first screen, pick the same folder, and unlock with your usual password.
+- On a second Mac, open Folio and choose **Have notes on another Mac? Use your iCloud Drive folder** (on iPhone: **Have notes on your Mac?**) on the first screen, pick the same folder, and unlock with your usual password.
 - If the second Mac already has notes with a different password, turning on sync there offers to combine them. You enter the password from the first Mac, and both Macs use it from then on. Matching notebooks and tags are merged, and the starter notes aren't doubled. Touch ID turns off on that Mac; turn it on again in Settings.
 - Folio syncs every 30 seconds, a moment after each change, when it comes to the front, and when it quits. When the same note changes on two Macs, the newer change wins.
 - No Apple Developer membership is needed, because you pick the folder yourself. The file layout is meant to be shared with an iPhone app later:
@@ -77,6 +77,33 @@ Turn it on in **Settings > Security > Unlock with Touch ID**. Folio asks for you
 - Builds from before December 13 kept the key in the login keychain, which made macOS ask for your Mac password. The new build stops using it and asks you to turn Touch ID on again. You can delete the old "Folio Touch ID key" in Keychain Access.
 - If the fingerprints on your Mac change, Folio turns Touch ID off and asks for your password once.
 
+## iPhone app
+
+`FolioPhone.xcodeproj` builds Folio for iPhone. It's the same interface, laid out for a phone, with your notes in an encrypted database on the phone and Face ID or Touch ID to unlock. It reads and writes the same iCloud Drive folder as the Mac, so your notes show up on both.
+
+### Put it on your iPhone with a free Apple ID
+
+You need a Mac with Xcode and a cable for your iPhone (iPhone on iOS 16 or later).
+
+1. Open `FolioPhone.xcodeproj` in Xcode.
+2. Click the blue **FolioPhone** project at the top of the file list, choose the **FolioPhone** target, then **Signing & Capabilities**. Under **Team**, pick your name (Personal Team). If you don't see it, choose **Add an Account…** and sign in with your Apple ID.
+3. If Xcode says the bundle identifier isn't available, change `app.folionotes.FolioPhone` to something only you'd use, such as `com.yourname.folio`.
+4. Plug in your iPhone, unlock it and tap **Trust** if it asks. Pick your iPhone in the device menu at the top of Xcode.
+5. On the iPhone, turn on **Settings > Privacy & Security > Developer Mode** and restart when asked. (The switch only shows up after the phone has been plugged into Xcode once.)
+6. Press **Run** (the ▶ button) in Xcode.
+7. The first time, the iPhone won't open the app until you trust it: **Settings > General > VPN & Device Management**, tap your Apple ID under Developer App, then **Trust**. Open Folio again.
+
+To get the notes from your Mac: on the iPhone's first screen choose **Have notes on your Mac? Use your iCloud Drive folder**, pick the `Folio` folder in iCloud Drive, or the folder it sits in, and unlock with your usual password. If you already made notes on the phone, turn sync on in **Settings > Data > iCloud Drive Sync** and choose to combine.
+
+### What the free install allows
+
+- Folio runs on your own iPhone, with every feature: encryption, Face ID, iCloud Drive sync, shared notes, updates.
+- After 7 days the app stops opening. Your notes stay on the phone. Plug the phone into the Mac and press **Run** in Xcode again to renew it for another 7 days.
+- A free Apple ID can have up to 3 of these apps on one phone at a time.
+- You can't send it to friends or use TestFlight. Those need the Apple Developer membership ($99 a year), which also removes the 7-day limit.
+
+Interface updates from this repository reach the iPhone app too, the same way as on the Mac.
+
 ## What's in the project
 
 | File | What it does |
@@ -91,6 +118,11 @@ Turn it on in **Settings > Security > Unlock with Touch ID**. Folio asks for you
 | `Folio/web/` | Folio's interface: the same files as the browser version, minus the web font |
 | `Folio/Folio.entitlements` | Sandbox settings: Folio can only touch files and folders you pick in a Save or Open panel, and can remember the sync folder |
 | `Folio/Assets.xcassets` | A placeholder app icon |
+| `FolioPhone.xcodeproj` | The iPhone app's project. It uses `Folio/Database.swift`, `Folio/Updater.swift` and `Folio/web/` from the Mac app |
+| `FolioPhone/App.swift` | Starts the iPhone app, keeps the page above the keyboard, and hides your notes in the app switcher |
+| `FolioPhone/WebController.swift` | The iPhone version of the Mac's WebController, with the Files app in place of Save and Open panels |
+| `FolioPhone/BiometricUnlock.swift` | Unlock with Face ID or Touch ID |
+| `FolioPhone/SyncEngine.swift`, `FolioPhone/SharedNotes.swift` | iCloud Drive sync and shared notes, the same file format as the Mac |
 
 ## Known limits in this first build
 
@@ -99,7 +131,7 @@ Turn it on in **Settings > Security > Unlock with Touch ID**. Folio asks for you
 - Passwords on exported web pages may not work in the Mac window. If they don't, Folio tells you so, and pages without a password still work.
 - If **File > Restore Encrypted Backup…** or **Import Notes…** doesn't open a file picker, use the buttons in **Settings > Data** instead.
 - Copy Note as Markdown may show the text in a box to copy, instead of copying it straight away.
-- An iPhone app is planned for later. Running it for more than 7 days, or sharing it, needs the Apple Developer membership ($99 a year).
+- The iPhone app hasn't been built on an iPhone yet either. With a free Apple ID it has to be renewed from Xcode every 7 days (see [iPhone app](#iphone-app)).
 - Sync uses a folder you pick, so it works without the membership. A locked vault note can't be combined from a second Mac; move it out of the vault first.
 - The interface is the web version in a native window. Rebuilding every screen in SwiftUI is a possible later step.
 

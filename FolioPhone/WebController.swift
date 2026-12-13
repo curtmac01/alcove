@@ -1,0 +1,459 @@
+import UIKit
+import WebKit
+
+/// Hosts Folio's interface (the shared "web" folder) on iPhone and answers the page's native calls,
+/// the same ones the Mac app answers:
+///   folioStore  reads and writes sealed records in the SQLite database
+///   folioSave   saves an export or backup through the Files app
+///   folioBio    Face ID or Touch ID unlock (see BiometricUnlock.swift)
+///   folioUpdate checks GitHub for a newer interface (see Updater.swift, shared with the Mac app)
+///   folioSync   iCloud Drive sync: picks the folder, starts and stops it (see SyncEngine.swift)
+///   folioShare  shared notes: one file each in a shared iCloud Drive folder (see SharedNotes.swift)
+final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply {
+    static let scheme = "folio"
+    static let startURL = URL(string: "folio://app/index.html")!
+
+    let webView: WKWebView
+    /// The screen that shows pickers and the Files app's save sheet.
+    weak var presenter: UIViewController?
+    private let database: Database
+    private let files: BundleSchemeHandler
+    private let bio = BiometricUnlock()
+    let updater: Updater
+    let sync: SyncEngine
+    private let shared = SharedNotes()
+    private var updateTimer: Timer?
+
+    init(database: Database) {
+        self.database = database
+        sync = SyncEngine(database: database)
+        let webFolder = Bundle.main.resourceURL!.appendingPathComponent("web", isDirectory: true)
+        updater = Updater(bundled: webFolder)
+        files = BundleSchemeHandler(root: updater.prepareAtLaunch())
+
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(files, forURLScheme: WebController.scheme)
+        config.userContentController = WKUserContentController()
+        config.dataDetectorTypes = []
+        // Tells the page it is in the iPhone app, and what the phone's unlock is called, before app.js runs.
+        let name = bio.displayName
+        let platform = "window.folioPlatform = 'ios'; window.folioBioName = '\(name)';"
+        config.userContentController.addUserScript(WKUserScript(source: platform, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        webView = WKWebView(frame: .zero, configuration: config)
+        super.init()
+
+        for handler in ["folioStore", "folioSave", "folioBio", "folioUpdate", "folioSync", "folioShare"] {
+            config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: handler)
+        }
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = false
+        webView.allowsLinkPreview = false
+        webView.isOpaque = false
+        webView.backgroundColor = .systemBackground
+        sync.onRemoteChange = { [weak self] ids, keyringChanged in
+            guard let self = self,
+                  let data = try? JSONSerialization.data(withJSONObject: ids),
+                  let list = String(data: data, encoding: .utf8) else { return }
+            self.webView.evaluateJavaScript("window.folioSyncChanged && window.folioSyncChanged(\(list), \(keyringChanged ? "true" : "false"))", completionHandler: nil)
+        }
+        #if DEBUG
+        // In builds run from Xcode: Safari on the Mac > Develop > (your iPhone) shows this page.
+        if #available(iOS 16.4, *) { webView.isInspectable = true }
+        #endif
+    }
+
+    func load() {
+        webView.load(URLRequest(url: WebController.startURL))
+    }
+
+    /// Folio is back on screen: the page locks if it was away longer than the lock setting, or offers Face ID.
+    func wake() {
+        webView.evaluateJavaScript("window.folioWake && window.folioWake()", completionHandler: nil)
+        sync.syncSoon(after: 0.5)
+    }
+
+    // MARK: Updates
+
+    /// Checks shortly after launch, then every few hours while Folio is open, if updates are on.
+    func startUpdateChecks() {
+        updateTimer?.invalidate()
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] _ in self?.autoCheck() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.autoCheck() }
+    }
+
+    private func autoCheck() {
+        guard updater.due else { return }
+        Task { @MainActor in
+            let outcome = await updater.check()
+            switch outcome {
+            case .ready(let version):
+                notifyPage("folioUpdateReady", version)
+            case .needsNewApp(let version):
+                let key = "newAppNotice"
+                if UserDefaults.standard.integer(forKey: key) != version {
+                    UserDefaults.standard.set(version, forKey: key)
+                    notifyPage("folioUpdateNeedsApp", version)
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    private func notifyPage(_ function: String, _ version: Int) {
+        webView.evaluateJavaScript("window.\(function) && window.\(function)(\(version))", completionHandler: nil)
+    }
+
+    /// Saves the open note, swaps in the staged update and reloads (Folio opens on the lock screen).
+    func installUpdate() {
+        flush { [weak self] in
+            guard let self = self else { return }
+            self.files.root = self.updater.applyNow()
+            self.load()
+        }
+    }
+
+    private func update(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        func state() -> [String: Any] {
+            ["version": updater.servingVersion, "ready": updater.readyVersion.map { $0 as Any } ?? NSNull(),
+             "auto": updater.automatic, "configured": updater.configured, "shell": Updater.shellVersion]
+        }
+        switch body["op"] as? String ?? "" {
+        case "status":
+            reply(state(), nil)
+        case "setAuto":
+            updater.automatic = body["on"] as? Bool ?? true
+            reply(state(), nil)
+        case "check":
+            Task { @MainActor in
+                var result = state()
+                switch await updater.check() {
+                case .upToDate(let v): result["result"] = "current"; result["version"] = v
+                case .ready(let v): result["result"] = "ready"; result["ready"] = v
+                case .needsNewApp(let v): result["result"] = "newapp"; result["available"] = v
+                case .notConfigured: result["result"] = "off"
+                case .failed(let message): result["result"] = "error"; result["message"] = message
+                }
+                reply(result, nil)
+            }
+        case "install":
+            reply(true, nil)
+            DispatchQueue.main.async { [weak self] in self?.installUpdate() }
+        case "openRepo":
+            if updater.configured, let url = URL(string: "https://github.com/\(Updater.repository)") { UIApplication.shared.open(url) }
+            reply(true, nil)
+        default:
+            reply(nil, "Unknown update call")
+        }
+    }
+
+    /// Asks the page to save the note being edited, then calls done (after 3 seconds at most).
+    func flush(then done: @escaping () -> Void) {
+        var finished = false
+        let finish = {
+            if finished { return }
+            finished = true
+            done()
+        }
+        webView.callAsyncJavaScript("if (window.folioFlush) { await window.folioFlush(); } return true;", arguments: [:], in: nil, in: .page) { _ in finish() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { finish() }
+    }
+
+    /// Saves the open note and, when sync is on, sends the last changes to the sync folder (5 seconds at most).
+    func flushAndSync(then done: @escaping () -> Void) {
+        flush { [weak self] in
+            guard let self = self, self.sync.isOn else { done(); return }
+            var finished = false
+            let finish = {
+                if finished { return }
+                finished = true
+                done()
+            }
+            self.sync.syncNow { _ in finish() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { finish() }
+        }
+    }
+
+    // MARK: Messages from the page
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        // Only Folio's own page may use the database or the Files app.
+        guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.protocol == WebController.scheme else {
+            replyHandler(nil, "Not allowed")
+            return
+        }
+        guard let body = message.body as? [String: Any] else {
+            replyHandler(nil, "Unreadable message")
+            return
+        }
+        switch message.name {
+        case "folioStore": store(body, replyHandler)
+        case "folioSave": save(body, replyHandler)
+        case "folioBio": biometric(body, replyHandler)
+        case "folioUpdate": update(body, replyHandler)
+        case "folioSync": syncCall(body, replyHandler)
+        case "folioShare": shareCall(body, replyHandler)
+        default: replyHandler(nil, "Unknown message")
+        }
+    }
+
+    private func store(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        let op = body["op"] as? String ?? ""
+        func string(_ key: String) throws -> String {
+            guard let value = body[key] as? String else { throw Database.Failure(message: "Missing \(key)") }
+            return value
+        }
+        do {
+            switch op {
+            case "getMeta":
+                let value = try database.getMeta(try string("k"))
+                reply(value.map { $0 as Any } ?? NSNull(), nil)
+            case "setMeta":
+                try database.setMeta(try string("k"), try string("v"))
+                reply(NSNull(), nil)
+            case "all":
+                reply(try database.allRecords(), nil)
+            case "put":
+                try database.put(id: try string("id"), record: try string("rec"))
+                reply(NSNull(), nil)
+            case "del":
+                try database.delete(id: try string("id"))
+                reply(NSNull(), nil)
+            case "wipe":
+                sync.turnOff()
+                try database.wipe()
+                reply(NSNull(), nil)
+            case "reveal":
+                // There's no Finder on iPhone; the database lives inside Folio.
+                reply(false, nil)
+            default:
+                reply(nil, "Unknown store call: \(op)")
+            }
+        } catch {
+            reply(nil, error.localizedDescription)
+        }
+    }
+
+    private func syncCall(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        switch body["op"] as? String ?? "" {
+        case "status":
+            reply(sync.status(), nil)
+        case "choose":
+            sync.choose(presenter: presenter) { result in
+                switch result {
+                case .success(let info): reply(info.map { $0 as Any } ?? NSNull(), nil)
+                case .failure(let error): reply(nil, error.localizedDescription)
+                }
+            }
+        case "peek":
+            sync.peek { result in
+                switch result {
+                case .success(let records): reply(records, nil)
+                case .failure(let error): reply(nil, error.localizedDescription)
+                }
+            }
+        case "start":
+            sync.start { [weak self] ok, message in
+                guard let self = self else { return }
+                if ok { reply(self.sync.status(), nil) } else { reply(nil, message ?? "Sync couldn't start.") }
+            }
+        case "now":
+            sync.syncNow { [weak self] _ in reply(self?.sync.status() ?? [:], nil) }
+        case "off":
+            sync.turnOff()
+            reply(sync.status(), nil)
+        case "reveal":
+            reply(false, nil)
+        default:
+            reply(nil, "Unknown sync call")
+        }
+    }
+
+    private func shareCall(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        let sid = body["sid"] as? String ?? ""
+        let answer: (Result<[String: Any]?, Error>) -> Void = { result in
+            switch result {
+            case .success(let info): reply(info.map { $0 as Any } ?? NSNull(), nil)
+            case .failure(let error): reply(nil, error.localizedDescription)
+            }
+        }
+        switch body["op"] as? String ?? "" {
+        case "known":
+            reply(shared.known(), nil)
+        case "create":
+            guard !sid.isEmpty, let text = body["text"] as? String else { reply(nil, "Nothing to share"); return }
+            shared.create(sid: sid, name: body["name"] as? String ?? "Shared Note", text: text, presenter: presenter, done: answer)
+        case "open":
+            shared.open(expect: sid.isEmpty ? nil : sid, presenter: presenter, done: answer)
+        case "read":
+            shared.read(sid: sid, done: answer)
+        case "write":
+            guard let text = body["text"] as? String else { reply(nil, "Nothing to write"); return }
+            shared.write(sid: sid, text: text, done: answer)
+        case "forget":
+            shared.forget(sid: sid)
+            reply(true, nil)
+        case "reveal":
+            reply(false, nil)
+        default:
+            reply(nil, "Unknown share call")
+        }
+    }
+
+    private func biometric(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        switch body["op"] as? String ?? "" {
+        case "status":
+            reply(bio.status(), nil)
+        case "enable":
+            guard let base64 = body["key"] as? String, let key = Data(base64Encoded: base64), key.count == 32 else {
+                reply(nil, "\(bio.displayName) couldn't be turned on: the key was missing.")
+                return
+            }
+            bio.enable(key: key) { result in
+                switch result {
+                case .success(let on): reply(on, nil)
+                case .failure(let error): reply(nil, error.localizedDescription)
+                }
+            }
+        case "unlock":
+            bio.unlock { result in
+                switch result {
+                case .success(let key):
+                    if let key = key { reply(key.base64EncodedString(), nil) } else { reply(NSNull(), nil) }
+                case .failure(let error):
+                    reply(nil, error.localizedDescription)
+                }
+            }
+        case "disable":
+            bio.disable()
+            reply(true, nil)
+        default:
+            reply(nil, "Unknown unlock call")
+        }
+    }
+
+    /// Writes an export or backup to a temporary file, then lets the person save it with the Files app.
+    private func save(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        let data: Data
+        if let text = body["text"] as? String {
+            data = Data(text.utf8)
+        } else if let base64 = body["b64"] as? String, let decoded = Data(base64Encoded: base64) {
+            data = decoded
+        } else {
+            reply(nil, "Nothing to save")
+            return
+        }
+        var name = (body["name"] as? String ?? "Folio export")
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty || name.hasPrefix(".") { name = "Folio export" + name }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("Export-" + UUID().uuidString, isDirectory: true)
+        let file = folder.appendingPathComponent(name)
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: file, options: [.atomic, .completeFileProtection])
+        } catch {
+            reply(nil, error.localizedDescription)
+            return
+        }
+        let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+        Picker.present(picker, from: presenter) { urls in
+            try? fm.removeItem(at: folder)
+            reply(urls?.isEmpty == false, nil)
+        }
+    }
+
+    // MARK: Links
+
+    /// Links that would open a new window go to Safari instead.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = navigationAction.request.url, WebController.opensOutside(url) {
+            UIApplication.shared.open(url)
+        }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.cancel)
+            return
+        }
+        let scheme = url.scheme?.lowercased() ?? ""
+        let mainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        if scheme == WebController.scheme || scheme == "about" || (!mainFrame && (scheme == "blob" || scheme == "data")) {
+            decisionHandler(.allow)
+            return
+        }
+        if navigationAction.navigationType == .linkActivated, WebController.opensOutside(url) {
+            UIApplication.shared.open(url)
+        }
+        decisionHandler(.cancel)
+    }
+
+    /// If WebKit's page process stops (iPhone can end it while Folio is in the background), load Folio again.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        load()
+    }
+
+    private static func opensOutside(_ url: URL) -> Bool {
+        ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "")
+    }
+}
+
+/// Serves the interface folder at folio://app/…, so the page and its
+/// modules load from inside the app with no network.
+final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
+    /// The folder being served: the app's own copy, or a verified update (see Updater.swift).
+    var root: URL
+
+    init(root: URL) {
+        self.root = root.standardizedFileURL
+    }
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        guard let url = urlSchemeTask.request.url else {
+            urlSchemeTask.didFailWithError(URLError(.badURL))
+            return
+        }
+        var path = url.path
+        if path.isEmpty || path == "/" { path = "/index.html" }
+        let file = root.appendingPathComponent(String(path.dropFirst())).standardizedFileURL
+
+        guard file.path.hasPrefix(root.path + "/"), let data = try? Data(contentsOf: file) else {
+            let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
+            urlSchemeTask.didReceive(response)
+            urlSchemeTask.didReceive(Data("Not found".utf8))
+            urlSchemeTask.didFinish()
+            return
+        }
+        let headers = [
+            "Content-Type": BundleSchemeHandler.mimeType(for: file.pathExtension),
+            "Content-Length": String(data.count),
+            "Cache-Control": "no-store",
+        ]
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
+        urlSchemeTask.didReceive(response)
+        urlSchemeTask.didReceive(data)
+        urlSchemeTask.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+
+    private static func mimeType(for ext: String) -> String {
+        switch ext.lowercased() {
+        case "html", "htm": return "text/html; charset=utf-8"
+        case "js", "mjs": return "text/javascript; charset=utf-8"
+        case "css": return "text/css; charset=utf-8"
+        case "json": return "application/json"
+        case "wasm": return "application/wasm"
+        case "svg": return "image/svg+xml"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "woff2": return "font/woff2"
+        default: return "application/octet-stream"
+        }
+    }
+}

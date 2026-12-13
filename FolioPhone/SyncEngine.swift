@@ -1,0 +1,397 @@
+import UIKit
+import UniformTypeIdentifiers
+
+/// iCloud Drive sync, iPhone version: the same folder format and passes as the Mac app's SyncEngine.swift.
+/// Folio keeps a copy of every sealed record as its own small file in a folder
+/// the person picks (usually in iCloud Drive), and takes in the files that other devices write there.
+///
+/// The files hold the same ciphertext as the database, so iCloud only ever sees sealed records.
+/// Inside the picked folder, everything lives in a folder named "Folio":
+///
+///   folio-sync.json          marks the folder as Folio's: {"app": "Folio", "format": 1}
+///   keyring.json             {"t": ms, "v": "<wrapped keyring JSON>"}
+///   records/<hex id>.json    {"id": "...", "t": ms, "rec": "<sealed record JSON>"}
+///                            or {"id": "...", "t": ms, "del": true} for a deleted record
+///
+/// One file per record means two devices editing different notes never write the same file, and a
+/// note changed on both keeps the newer copy (by change time, "t"). File names are the record id in
+/// hex, because iCloud Drive folders don't tell upper and lower case apart. The Mac app reads and
+/// writes the same files.
+///
+/// No iCloud entitlement or paid developer membership is needed: the person picks the folder in the
+/// Files app's picker, and a bookmark lets Folio use it again after a restart.
+final class SyncEngine {
+    struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    static let format = 1
+    private static let bookmarkKey = "syncBookmark"
+
+    private let db: Database
+    private let queue = DispatchQueue(label: "app.folio.sync", qos: .utility)
+    private let defaults = UserDefaults.standard
+    /// The folder the person picked. Folio's own folder is inside it (see folioFolder).
+    private var root: URL?
+    /// A folder picked in the Files app that sync hasn't started with yet.
+    private var candidate: URL?
+    private var timer: Timer?
+    private var soon: DispatchWorkItem?
+    private var running = false
+    private var again = false
+    private var waiters: [(Bool) -> Void] = []
+    private var activeObserver: NSObjectProtocol?
+    private(set) var lastSync: Date?
+    private(set) var lastError: String?
+
+    /// Called on the main thread with the ids of records that changed from the folder, and whether the keyring changed.
+    var onRemoteChange: (([String], Bool) -> Void)?
+
+    init(database: Database) {
+        db = database
+        if let data = defaults.data(forKey: SyncEngine.bookmarkKey) {
+            var stale = false
+            if let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
+                root = url
+                if stale {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    if let fresh = try? SyncEngine.bookmark(url) { defaults.set(fresh, forKey: SyncEngine.bookmarkKey) }
+                    if scoped { url.stopAccessingSecurityScopedResource() }
+                }
+            } else {
+                lastError = "Folio lost access to the sync folder. Turn sync off and on again to pick it."
+            }
+        }
+        db.onLocalChange = { [weak self] in
+            DispatchQueue.main.async { self?.syncSoon() }
+        }
+        activeObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.syncSoon(after: 0.5)
+        }
+        if root != nil {
+            startTimer()
+            syncSoon(after: 1)
+        }
+    }
+
+    deinit {
+        if let o = activeObserver { NotificationCenter.default.removeObserver(o) }
+    }
+
+    var isOn: Bool { root != nil }
+
+    func status() -> [String: Any] {
+        var out: [String: Any] = ["on": root != nil, "busy": running]
+        if let root = root { out["folder"] = SyncEngine.displayPath(SyncEngine.folioFolder(in: root)) }
+        if let d = lastSync { out["last"] = Int64(d.timeIntervalSince1970 * 1000) }
+        if let e = lastError { out["error"] = e }
+        return out
+    }
+
+    // MARK: Choosing, starting and stopping
+
+    /// Shows the Files app's folder picker for the sync folder and says what is already in it.
+    /// Returns nil when the picker is cancelled. On a Mac you picked a folder in iCloud Drive; pick the
+    /// same one here (or the Folio folder inside it).
+    func choose(presenter: UIViewController?, done: @escaping (Result<[String: Any]?, Error>) -> Void) {
+        Picker.present(Picker.folder(), from: presenter) { [weak self] urls in
+            guard let self = self, let url = urls?.first else { done(.success(nil)); return }
+            self.candidate = url
+            self.queue.async {
+                let result = Result { try self.inspect(url) }
+                DispatchQueue.main.async { done(result.map { Optional($0) }) }
+            }
+        }
+    }
+
+    /// What a picked folder holds: nothing of Folio's yet, or notes from another device.
+    private func inspect(_ picked: URL) throws -> [String: Any] {
+        let scoped = picked.startAccessingSecurityScopedResource()
+        defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
+        let folder = SyncEngine.folioFolder(in: picked)
+        let marker = folder.appendingPathComponent("folio-sync.json")
+        guard SyncEngine.exists(marker) else {
+            return ["state": "empty", "folder": SyncEngine.displayPath(folder)]
+        }
+        if let info = try? readJSON(marker), let f = (info["format"] as? NSNumber)?.intValue, f > SyncEngine.format {
+            throw Failure(message: "That folder was made by a newer version of Folio. Update Folio on this iPhone first.")
+        }
+        var out: [String: Any] = ["state": "existing", "folder": SyncEngine.displayPath(folder)]
+        let keyURL = folder.appendingPathComponent("keyring.json")
+        if SyncEngine.exists(keyURL) {
+            let key = try readJSON(keyURL)
+            if let v = key["v"] as? String { out["keyring"] = v }
+        }
+        let records = folder.appendingPathComponent("records", isDirectory: true)
+        out["count"] = ((try? FileManager.default.contentsOfDirectory(atPath: records.path)) ?? []).filter { $0.hasSuffix(".json") || $0.hasSuffix(".icloud") }.count
+        return out
+    }
+
+    /// Every record in the picked folder, as sealed JSON, so the page can combine them with this iPhone's notes.
+    func peek(done: @escaping (Result<[String], Error>) -> Void) {
+        guard let picked = candidate ?? root else { done(.failure(Failure(message: "Choose a folder first."))); return }
+        queue.async {
+            let result = Result { () -> [String] in
+                let scoped = picked.startAccessingSecurityScopedResource()
+                defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
+                let records = SyncEngine.folioFolder(in: picked).appendingPathComponent("records", isDirectory: true)
+                var out: [String] = []
+                for url in try self.recordFiles(records) {
+                    if let obj = try? self.readJSON(url), let rec = obj["rec"] as? String { out.append(rec) }
+                }
+                return out
+            }
+            DispatchQueue.main.async { done(result) }
+        }
+    }
+
+    /// Starts syncing with the picked folder (or the current one) and reports after the first pass.
+    func start(done: @escaping (Bool, String?) -> Void) {
+        guard let url = candidate ?? root else { done(false, "Choose a folder first."); return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let mark = try SyncEngine.bookmark(url)
+            if root != url { try db.forgetRemote() }
+            defaults.set(mark, forKey: SyncEngine.bookmarkKey)
+            root = url
+            candidate = nil
+            lastError = nil
+            startTimer()
+            // Sync is on from here; a first pass that fails shows its error in the status and tries again later.
+            syncNow { _ in done(true, nil) }
+        } catch {
+            done(false, error.localizedDescription)
+        }
+    }
+
+    /// Stops syncing. Notes stay on this iPhone and in the folder.
+    func turnOff() {
+        timer?.invalidate()
+        timer = nil
+        soon?.cancel()
+        root = nil
+        candidate = nil
+        lastError = nil
+        lastSync = nil
+        defaults.removeObject(forKey: SyncEngine.bookmarkKey)
+        try? db.forgetRemote()
+    }
+
+    // MARK: Running a pass
+
+    private func startTimer() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.syncNow(nil) }
+    }
+
+    /// Syncs a moment after a change, so a burst of edits goes out together.
+    func syncSoon(after delay: Double = 2) {
+        guard root != nil else { return }
+        soon?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.syncNow(nil) }
+        soon = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Runs one pass now. Call on the main thread; done runs on the main thread.
+    func syncNow(_ done: ((Bool) -> Void)?) {
+        guard let picked = root else { done?(false); return }
+        if running {
+            // A pass is already going: run another right after it, for changes made since it began.
+            again = true
+            if let done = done { waiters.append(done) }
+            return
+        }
+        running = true
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            var changed: [String] = []
+            var keyringChanged = false
+            var failure: String?
+            do {
+                (changed, keyringChanged) = try self.pass(picked)
+            } catch {
+                failure = error.localizedDescription
+            }
+            DispatchQueue.main.async {
+                self.running = false
+                self.lastError = failure
+                if failure == nil { self.lastSync = Date() }
+                if !changed.isEmpty || keyringChanged { self.onRemoteChange?(changed, keyringChanged) }
+                done?(failure == nil)
+                if self.again {
+                    self.again = false
+                    let next = self.waiters
+                    self.waiters = []
+                    self.syncNow { ok in next.forEach { $0(ok) } }
+                }
+            }
+        }
+    }
+
+    /// One sync pass: the keyring, then records from the folder, then this iPhone's changes to the folder.
+    private func pass(_ picked: URL) throws -> ([String], Bool) {
+        let scoped = picked.startAccessingSecurityScopedResource()
+        defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
+        let fm = FileManager.default
+        let folder = SyncEngine.folioFolder(in: picked)
+        let records = folder.appendingPathComponent("records", isDirectory: true)
+        try fm.createDirectory(at: records, withIntermediateDirectories: true)
+        let marker = folder.appendingPathComponent("folio-sync.json")
+        if !SyncEngine.exists(marker) { try writeJSON(["app": "Folio", "format": SyncEngine.format], to: marker) }
+
+        // 1. The keyring: the newer copy wins. It changes only when the password changes, and the data key inside stays the same.
+        var keyringChanged = false
+        let keyURL = folder.appendingPathComponent("keyring.json")
+        let localKey = try db.getMeta("keyring")
+        let localT = Int64(try db.getMeta("sync.keyring.t") ?? "0") ?? 0
+        if SyncEngine.exists(keyURL) {
+            let remote = try readJSON(keyURL)
+            if let v = remote["v"] as? String, let t = (remote["t"] as? NSNumber)?.int64Value {
+                if localKey == nil || t > localT {
+                    if localKey != v { keyringChanged = true }
+                    try db.setSyncedKeyring(v, time: t)
+                } else if t < localT, let k = localKey {
+                    try writeJSON(["t": localT, "v": k], to: keyURL)
+                }
+            }
+        } else if let k = localKey {
+            try writeJSON(["t": max(localT, 1), "v": k], to: keyURL)
+        }
+
+        // 2. Records from the folder that changed since the last pass.
+        let known = try db.remoteStamps()
+        var seen = Set<String>()
+        var unreadable = Set<String>()
+        var changed: [String] = []
+        for url in try recordFiles(records) {
+            guard let id = SyncEngine.id(fromFileName: url.lastPathComponent) else { continue }
+            seen.insert(id)
+            let stamp = SyncEngine.stamp(url)
+            if let k = known[id], k.stamp == stamp { continue }
+            guard let obj = try? readJSON(url), (obj["id"] as? String) == id, let t = (obj["t"] as? NSNumber)?.int64Value else {
+                unreadable.insert(id)
+                continue
+            }
+            let rec = obj["rec"] as? String
+            if rec == nil && (obj["del"] as? Bool) != true { unreadable.insert(id); continue }
+            if try db.applyRemote(id: id, record: rec, time: t) { changed.append(id) }
+            try db.setRemote(id: id, time: t, stamp: SyncEngine.stamp(url))
+        }
+        // A record file that disappeared from the folder is sent again from this iPhone, if it still has the record.
+        for id in known.keys where !seen.contains(id) { try db.forgetRemote(id: id) }
+
+        // 3. This iPhone's changes. A file that couldn't be read is left alone, so a newer copy there is never overwritten.
+        for up in try db.pendingUploads() where !unreadable.contains(up.id) {
+            let url = records.appendingPathComponent(SyncEngine.fileName(for: up.id))
+            var obj: [String: Any] = ["id": up.id, "t": up.t]
+            if let rec = up.record { obj["rec"] = rec } else { obj["del"] = true }
+            try writeJSON(obj, to: url)
+            try db.setRemote(id: up.id, time: up.t, stamp: SyncEngine.stamp(url))
+        }
+        return (changed, keyringChanged)
+    }
+
+    /// The record files in the folder, using real names. Files iCloud hasn't downloaded yet are
+    /// asked for; reading them through a file coordinator waits for the download.
+    private func recordFiles(_ records: URL) throws -> [URL] {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: records.path) else { return [] }
+        var out: [URL] = []
+        for url in try fm.contentsOfDirectory(at: records, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey], options: []) {
+            let name = url.lastPathComponent
+            if name.hasPrefix("."), name.hasSuffix(".icloud") {
+                // A file that isn't downloaded yet can show as a placeholder named .<name>.icloud.
+                let real = records.appendingPathComponent(String(name.dropFirst().dropLast(7)))
+                try? fm.startDownloadingUbiquitousItem(at: real)
+                out.append(real)
+            } else if name.hasSuffix(".json") {
+                out.append(url)
+            }
+        }
+        return out
+    }
+
+    // MARK: Files
+
+    private func readJSON(_ url: URL) throws -> [String: Any] {
+        var coordError: NSError?
+        var result: Result<Data, Error> = .failure(Failure(message: "Couldn't read \(url.lastPathComponent)"))
+        NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &coordError) { u in
+            result = Result { try Data(contentsOf: u) }
+        }
+        if let e = coordError { throw e }
+        guard let obj = try JSONSerialization.jsonObject(with: try result.get()) as? [String: Any] else {
+            throw Failure(message: "\(url.lastPathComponent) isn't a Folio sync file.")
+        }
+        return obj
+    }
+
+    private func writeJSON(_ obj: [String: Any], to url: URL) throws {
+        let data = try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
+        var coordError: NSError?
+        var failure: Error?
+        NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: url, options: .forReplacing, error: &coordError) { u in
+            do { try data.write(to: u, options: .atomic) } catch { failure = error }
+        }
+        if let e = coordError { throw e }
+        if let f = failure { throw f }
+    }
+
+    // MARK: Helpers
+
+    /// On iPhone a bookmark of a URL from the Files app's picker keeps the permission to use it.
+    static func bookmark(_ url: URL) throws -> Data {
+        try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+
+    /// Folio's folder inside the picked one, unless the picked folder already is Folio's.
+    static func folioFolder(in picked: URL) -> URL {
+        if exists(picked.appendingPathComponent("folio-sync.json")) { return picked }
+        return picked.appendingPathComponent("Folio", isDirectory: true)
+    }
+
+    /// True for a file that is here, or in iCloud and not downloaded yet.
+    static func exists(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.path) { return true }
+        let placeholder = url.deletingLastPathComponent().appendingPathComponent("." + url.lastPathComponent + ".icloud")
+        return fm.fileExists(atPath: placeholder.path)
+    }
+
+    /// A short name for a folder: "iCloud Drive/Notes/Folio" for one in iCloud Drive.
+    static func displayPath(_ url: URL) -> String {
+        let path = url.path
+        if let r = path.range(of: "/Library/Mobile Documents/com~apple~CloudDocs") {
+            return "iCloud Drive" + path[r.upperBound...]
+        }
+        let parent = url.deletingLastPathComponent().lastPathComponent
+        return parent.isEmpty ? url.lastPathComponent : parent + "/" + url.lastPathComponent
+    }
+
+    static func fileName(for id: String) -> String {
+        id.utf8.map { String(format: "%02x", $0) }.joined() + ".json"
+    }
+
+    static func id(fromFileName name: String) -> String? {
+        guard name.hasSuffix(".json") else { return nil }
+        let hex = Array(name.dropLast(5).utf8)
+        guard !hex.isEmpty, hex.count % 2 == 0, hex.count <= 256 else { return nil }
+        var bytes: [UInt8] = []
+        var i = 0
+        while i < hex.count {
+            guard let pair = String(bytes: hex[i..<(i + 2)], encoding: .ascii), let b = UInt8(pair, radix: 16) else { return nil }
+            bytes.append(b)
+            i += 2
+        }
+        return String(bytes: bytes, encoding: .utf8)
+    }
+
+    /// When a file last changed and its size: a cheap way to tell whether it needs reading again.
+    static func stamp(_ url: URL) -> String {
+        let v = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        return "\(v?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(v?.fileSize ?? -1)"
+    }
+}
