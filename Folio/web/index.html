@@ -62,6 +62,8 @@ svg{flex:none}
 
 /* shell */
 #app{--rw:0px;display:grid;grid-template-columns:248px 300px minmax(0,1fr) var(--rw);height:100vh;height:100dvh}
+#side{grid-column:1;grid-row:1}#list{grid-column:2;grid-row:1}#ed{grid-column:3;grid-row:1}#rside{grid-column:4;grid-row:1}
+#phed{display:none}
 #app.calopen{--rw:272px}
 #side{background:var(--side);display:flex;flex-direction:column;border-right:1px solid var(--line);overflow:hidden}
 #sidetop{display:flex;align-items:center;gap:8px;padding:12px 10px 8px 14px}
@@ -211,6 +213,11 @@ body.dnd-nb .dropspace.drop{border-color:var(--blue);background:var(--sel);box-s
 .row .p{color:var(--ink2);font-size:12px;margin-top:2px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.4}
 .row .m{display:flex;flex-wrap:wrap;gap:8px;align-items:center;color:var(--ink3);font-size:11px;margin-top:4px}
 .row.compact{padding:6px 10px}
+.row .rmore{position:absolute;right:6px;top:7px;width:26px;height:24px;display:grid;place-items:center;border-radius:6px;color:var(--ink3);background:inherit;opacity:0;z-index:1}
+.row.compact .rmore{top:3px}
+.row:hover .rmore,.row:focus-within .rmore{opacity:1}
+.row .rmore:hover{color:var(--ink);background:var(--fill)}
+.row:not(.compact) .t{padding-right:24px}
 .row.compact .t{font-weight:500}
 .row.compact time{color:var(--ink3);font-size:11px;font-weight:400;flex:none;font-variant-numeric:tabular-nums;margin-left:4px}
 .row mark{background:light-dark(#fff0a0,#5c4d00);color:inherit;border-radius:2px}
@@ -514,6 +521,51 @@ html.phone .pal{max-height:calc(100vh - env(safe-area-inset-top) - 40px)}
 html.phone .pallist button{height:46px;font-size:16px}
 html.phone .pallist button kbd,html.phone .palfoot{display:none}
 html.phone .switch{transform:scale(1.25);transform-origin:right center}
+
+/* iPhone, round 2: the list is home, with a search bar holding ☰ and ⋮, and a + button; a note has Back, Undo, Redo, tabs and ⋮ */
+html.phone #listhead{padding:calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 14px) 0 calc(env(safe-area-inset-left) + 14px)}
+html.phone .lhrow.phtop{min-height:50px;background:var(--fill);border:1px solid var(--line);border-radius:16px;padding:0 4px;gap:0}
+html.phone .phtop .search{flex:1;background:none;height:46px;padding:0 4px;justify-content:center}
+html.phone .phtop #searchico{display:none!important}
+html.phone .phtop .search input{text-align:center;font-size:16.5px}
+html.phone .phtop .search input:focus{text-align:left}
+html.phone .phtop .ib{width:44px;height:44px;color:var(--ink2)}
+html.phone .phead{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:18px 4px 2px}
+html.phone #phico{color:var(--ink3);display:grid}
+html.phone #phico:empty{display:none}
+html.phone .phead #listtitle{font-size:28px;line-height:1.15;white-space:normal}
+html.phone .psub{display:flex;align-items:center;gap:6px;padding:4px 0 8px 4px;border-bottom:1px solid var(--line)}
+html.phone .psub #listsub{flex:1;margin:0;font-size:13.5px}
+html.phone .psub #tools{gap:4px!important}
+html.phone .psub #tools .ib{width:38px;height:38px;color:var(--blue)}
+html.phone #tools #newnote,html.phone #tools #tplnew,html.phone #tools #newrem,html.phone #tools #openshared{display:none}
+html.phone #listbody{padding-bottom:calc(env(safe-area-inset-bottom) + 170px)}
+html.phone .row .rmore{opacity:1;width:34px;height:32px;right:4px;top:8px}
+html.phone .row.compact .rmore{top:5px}
+html.phone .row .t{padding-right:34px}
+html.phone .row.compact{padding:12px}
+html.phone .row.compact time{margin-right:4px}
+html.phone #fabs{position:fixed;right:calc(env(safe-area-inset-right) + 18px);bottom:calc(env(safe-area-inset-bottom) + 20px);display:flex;flex-direction:column;align-items:center;gap:14px;z-index:30}
+html.phone .fab{width:62px;height:62px;border-radius:20px;background:var(--blue);color:#fff;display:grid;place-items:center;box-shadow:0 6px 18px rgba(0,0,0,.28)}
+html.phone .fab.small{width:48px;height:48px;border-radius:15px;background:var(--bg);color:var(--blue);border:1px solid var(--line)}
+html.phone .fab:active{transform:scale(.94)}
+html.phone .fab[hidden]{display:none}
+html.phone #app.sideopen #fabs,html.phone #app.calopen #fabs{display:none}
+html.phone #edbar .crumb,html.phone #edicons,html.phone #edbar .vsep,html.phone #calbtn{display:none!important}
+html.phone #edbar{border-bottom:1px solid var(--line)}
+html.phone #back{width:44px;height:44px}
+html.phone #phed{display:flex;align-items:center;gap:6px;margin-left:auto}
+html.phone #phed .ib{width:42px;height:42px;color:var(--ink2)}
+html.phone #phed .ib.off{opacity:.3}
+html.phone #phtabs b{display:grid;place-items:center;min-width:24px;height:24px;padding:0 4px;border:1.6px solid currentColor;border-radius:6px;font-size:13px;font-weight:600}
+html.phone #edmain{position:relative}
+html.phone #tb{position:static;margin:0;flex:none;border-top:1px solid var(--line);border-bottom:0;background:var(--side);padding:5px calc(env(safe-area-inset-right) + 8px) calc(env(safe-area-inset-bottom) + 5px) calc(env(safe-area-inset-left) + 8px)}
+html.phone #tb.hidden{display:none}
+html.phone #tb button{height:40px;min-width:40px;font-size:15px}
+html.phone #edfoot{padding:5px 16px}
+html.phone #edwrap{padding-bottom:40px}
+html.phone #meta{margin-bottom:6px}
+html.phone #edmain:has(#tb.hidden) #edfoot{padding-bottom:calc(env(safe-area-inset-bottom) + 5px)}
 </style>
 </head>
 <body>

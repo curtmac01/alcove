@@ -26,6 +26,9 @@ const P = {
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
   bell: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20.5a2 2 0 0 0 4 0',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
+  vmore: 'M12 5h.01M12 12h.01M12 19h.01',
+  undo: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
+  redo: 'M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
   back: 'M15 5l-7 7 7 7',
   menu: 'M4 7h16M4 12h16M4 17h16',
   shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
@@ -66,7 +69,7 @@ const P = {
   paint: 'M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.9-.7-1.3-.7-2.1 0-.9.7-1.5 1.6-1.5H17a4 4 0 0 0 4-4c0-4.4-4-8.8-9-8.8zM7.5 11h.01M10 7.5h.01M14.5 7.5h.01'
 };
 const ic = (n, color = 'currentColor', size = 16, fill = false) =>
-  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill ? color : 'none'}" stroke="${color}" stroke-width="${n === 'more' ? 3 : 1.9}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill ? color : 'none'}" stroke="${color}" stroke-width="${n === 'more' || n === 'vmore' ? 3 : 1.9}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 
 const COLORS = [
   { id: 'red', name: 'Red', hex: '#f2455f' }, { id: 'orange', name: 'Orange', hex: '#ff8a3d' },
@@ -1103,6 +1106,7 @@ function renderTabs() {
   el.classList.toggle('hidden', !tabs.length);
   el.innerHTML = tabs.map((id, i) => { const n = items.get(id); return `<div class="tab${i === act ? ' on' : ''}" data-tab-i="${i}" role="tab" aria-selected="${i === act}" title="${esc(n.title || 'Untitled')}">${n.locked ? ic('lock', 'currentColor', 11) : ''}<span>${esc(n.title || 'Untitled')}</span><button class="tx" data-close="${i}" aria-label="Close tab">${ic('x', 'currentColor', 11)}</button></div>`; }).join('')
     + `<button class="tabadd" id="tabadd" title="New Tab (⌥T)" aria-label="New note in a new tab">${ic('plus', 'currentColor', 14)}</button>`;
+  if (PHONE) phoneBars();
 }
 async function openInNewTab(id) {
   await commitBody(); syncTabs();
@@ -1231,6 +1235,7 @@ function filtered() {
   const s = settings()?.sort || 'edited';
   const key = s === 'title' ? null : s === 'created' ? 'createdAt' : 'updatedAt';
   l.sort((a, b) => view.kind === 'daily' ? b.daily.localeCompare(a.daily) : key ? b[key] - a[key] : byTitle(a, b));
+  if (settings()?.sortRev && view.kind !== 'daily') l.reverse();
   return l;
 }
 function hl(text) {
@@ -1255,18 +1260,20 @@ function rowHTML(n) {
   tags.slice(0, 3).forEach(t => meta.push(`<span class="chip">#${esc(t)}</span>`));
   const marks = (n.favorite ? ic('star', 'var(--yellow)', 12, true) : '') + (n.locked ? ic('lock', 'var(--ink3)', 12) : '') + (all('reminder').some(r => r.noteId === n.id && !r.done) ? ic('bell', 'var(--ink3)', 13) : '');
   const dg = view.kind === 'trash' || PHONE ? '' : ' draggable="true"';
-  if (listMode() === 'list') return `<button class="row compact${n.id === sel ? ' on' : ''}" data-id="${esc(n.id)}"${dg}><div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}<time>${esc(rel(view.kind === 'trash' ? n.deletedAt : n.updatedAt))}</time></div></button>`;
-  return `<button class="row${n.id === sel ? ' on' : ''}" data-id="${esc(n.id)}"${dg}><div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}</div><div class="p">${hl(snippet(n))}</div><div class="m">${meta.join('')}</div></button>`;
+  const more = `<span class="rmore" data-rmore role="button" aria-label="Options for ${esc(n.title || 'Untitled')}">${ic('more', 'currentColor', 14)}</span>`;
+  if (listMode() === 'list') return `<button class="row compact${n.id === sel ? ' on' : ''}" data-id="${esc(n.id)}"${dg}>${more}<div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}<time>${esc(rel(view.kind === 'trash' ? n.deletedAt : n.updatedAt))}</time></div></button>`;
+  return `<button class="row${n.id === sel ? ' on' : ''}" data-id="${esc(n.id)}"${dg}>${more}<div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}</div><div class="p">${hl(snippet(n))}</div><div class="m">${meta.join('')}</div></button>`;
 }
 function renderList() {
   $('#listtitle').textContent = viewTitle();
+  if (PHONE) queueMicrotask(phoneList);
   const tools = $('#tools');
   if (view.kind === 'reminders') return renderReminders();
   if (view.kind === 'leaflets') return renderLeaflets();
   $('#q').closest('.search').classList.remove('hidden');
   const l = filtered();
   $('#listsub').textContent = q ? `${l.length} result${l.length === 1 ? '' : 's'} for “${q}”` : `${l.length} note${l.length === 1 ? '' : 's'}`;
-  const sortName = { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[settings()?.sort || 'edited'];
+  const sortName = { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[settings()?.sort || 'edited'] + (settings()?.sortRev ? ((settings()?.sort === 'title') ? ', Z to A' : ', Oldest First') : '');
   tools.innerHTML = view.kind === 'trash'
     ? `<button class="ib" id="modeb" title="${listMode() === 'list' ? 'Show as Cards' : 'Show as List'}" aria-label="Switch card or list view">${ic(listMode() === 'list' ? 'cards' : 'listv', 'currentColor', 15)}</button>` + (l.length ? `<button class="pill red" id="empty">Empty</button>` : '')
     : (view.kind === 'daily' ? '' : `<button class="ib" id="sortb" title="Sort: ${sortName}" aria-label="Sort, now by ${sortName.toLowerCase()}">${ic('sort', 'currentColor', 15)}</button>`)
@@ -1276,7 +1283,11 @@ function renderList() {
   $('#newnote')?.addEventListener('click', () => newNote());
   $('#tplnew')?.addEventListener('click', e => templateMenu(e.currentTarget, async id => { await newNote(); await insertTemplate(id); }));
   $('#modeb')?.addEventListener('click', () => { settings().listMode = listMode() === 'list' ? 'cards' : 'list'; save(settings()); renderList(); });
-  $('#sortb')?.addEventListener('click', e => menu(e.currentTarget, ['edited', 'created', 'title'].map(k => ({ label: { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[k], check: (settings().sort || 'edited') === k, act: () => { settings().sort = k; save(settings()); renderList(); } }))));
+  $('#sortb')?.addEventListener('click', e => {
+    const s = settings(), byT = (s.sort || 'edited') === 'title';
+    menu(e.currentTarget, [...['edited', 'created', 'title'].map(k => ({ label: { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[k], check: (s.sort || 'edited') === k, act: () => { s.sort = k; save(s); renderList(); } })), '-',
+      ...[[false, byT ? 'A to Z' : 'Newest First'], [true, byT ? 'Z to A' : 'Oldest First']].map(([rev, label]) => ({ label, check: !!s.sortRev === rev, act: () => { s.sortRev = rev; save(s); renderList(); } }))]);
+  });
   $('#empty')?.addEventListener('click', emptyTrash);
   if (!l.length) {
     $('#listbody').innerHTML = `<div class="empty">${ic(view.kind === 'trash' ? 'trash' : q ? 'search' : view.kind === 'daily' ? 'cal' : 'notes', 'currentColor', 36)}<div>${q ? 'No notes match your search.' : view.kind === 'trash' ? 'Trash is empty.' : view.kind === 'daily' ? 'No daily notes yet. Pick a day in the calendar.' : 'No notes here yet.'}</div></div>`;
@@ -1294,12 +1305,16 @@ function renderList() {
     const k = settings().sort === 'created' ? 'createdAt' : view.kind === 'trash' ? 'deletedAt' : 'updatedAt';
     const b = [['Today', n => n[k] >= sd], ['Yesterday', n => n[k] >= sd - 864e5], ['Previous 7 Days', n => n[k] >= sd - 7 * 864e5], ['Previous 30 Days', n => n[k] >= sd - 30 * 864e5], ['Older', () => true]];
     const used = new Set();
-    for (const [name, f] of b) { const g = rest.filter(n => !used.has(n) && f(n)); g.forEach(n => used.add(n)); if (g.length) groups.push([name, g]); }
+    const dated = [];
+    for (const [name, f] of b) { const g = rest.filter(n => !used.has(n) && f(n)); g.forEach(n => used.add(n)); if (g.length) dated.push([name, g]); }
+    groups.push(...(settings().sortRev ? dated.reverse() : dated));
   }
   $('#listbody').innerHTML = groups.map(([name, g]) => (name ? `<div class="grp">${name === 'Pinned' ? ic('pin', 'currentColor', 12) : ''}${name}</div>` : '') + g.map(rowHTML).join('')).join('');
 }
 $('#listbody').addEventListener('click', e => {
   const lf = e.target.closest('.leaf'); if (lf) return openLeaflet(lf.dataset.leaf);
+  const rmo = e.target.closest('[data-rmore]');
+  if (rmo) { e.stopPropagation(); const rr = rmo.closest('.row'), b = rr.getBoundingClientRect(); rr.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.right - 20, clientY: b.top + 20 })); return; }
   const r = e.target.closest('.row'); if (r) return (e.metaKey || e.ctrlKey) ? openInNewTab(r.dataset.id) : select(r.dataset.id);
   const rm = e.target.closest('.rem'); if (!rm) return;
   const r2 = items.get(rm.dataset.id);
@@ -1532,13 +1547,13 @@ function renderEditor() {
   renderCrumb(); renderEditorIcons(); renderMeta();
   const ln = $('#lockednote'), content = $('#edcontent');
   if (n.locked && !(openLocked?.id === n.id && vaultC)) {
-    ln.classList.remove('hidden'); content.classList.add('hidden'); body.innerHTML = ''; loadedId = null; renderBacklinks();
+    ln.classList.remove('hidden'); content.classList.add('hidden'); $('#tb').classList.add('hidden'); body.innerHTML = ''; loadedId = null; renderBacklinks();
     if (vaultC) { openLockedNote(n); return; }
     ln.innerHTML = `<div class="glyph">${ic('lock', 'currentColor', 24)}</div><h2>This note is locked</h2><p>It is sealed with your vault key on top of your app key.</p><button class="btn primary" id="openvault">Unlock vault</button>`;
     $('#openvault').onclick = async () => { if (await ensureVault('Enter your vault password to open this note.')) openLockedNote(n); };
     renderFoot(); return;
   }
-  ln.classList.add('hidden'); content.classList.remove('hidden');
+  ln.classList.add('hidden'); content.classList.remove('hidden'); $('#tb').classList.remove('hidden');
   // Only reload the editor when a different note is shown, so pending edits and the caret survive re-renders.
   if (loadedId !== n.id) { body.innerHTML = clean(n.locked ? openLocked.html : n.html); loadedId = n.id; }
   hydrate();
@@ -1589,11 +1604,11 @@ async function lockMenu(anchor, n) {
     } }
   ]);
 }
-async function noteMenu(anchor, prev) {
+async function noteMenu(anchor, prev, extra = []) {
   const n = items.get(sel); if (!n) return;
   if (n.deletedAt) return menu(anchor, [{ label: 'Restore', act: () => { n.deletedAt = null; save(n); renderAll(); } }, { label: 'Delete Forever', danger: true, act: () => { purge(n.id); sel = null; renderAll(); } }]);
   const locked = n.locked && !(openLocked?.id === n.id);
-  menu(anchor, [
+  menu(anchor, [...extra,
     ...(prev && prev !== n.id && items.has(prev) ? [{ label: 'Open in New Tab', act: () => { const i = tabs.indexOf(n.id); if (i >= 0 && !tabs.includes(prev)) tabs[i] = prev; tabs = tabs.filter(x => x !== n.id); tabs.push(n.id); act = tabs.length - 1; renderEditor(); renderList(); } }, '-'] : []),
     { label: n.pinned ? 'Unpin' : 'Pin to Top', act: () => { n.pinned = !n.pinned; touch(n); renderAll(); } },
     { label: n.favorite ? 'Remove from Favorites' : 'Add to Favorites', act: () => { n.favorite = !n.favorite; touch(n); renderAll(); } },
@@ -3412,6 +3427,87 @@ if (PHONE) {
     if (app.classList.contains('sideopen') && !e.target.closest('#side, #menu')) { app.classList.remove('sideopen'); e.preventDefault(); e.stopPropagation(); return; }
     if (app.classList.contains('calopen') && !e.target.closest('#rside, #calbtn, .pop, #scrim')) { setCal(false); e.preventDefault(); e.stopPropagation(); }
   }, true);
+}
+
+// ---------- iPhone screens ----------
+// The list is the home screen: ☰ opens the sidebar, the search bar searches this list, ⋮ has the rest, + makes a note.
+// A note has Back, Undo, Redo, its tabs and ⋮ along the top, and the formatting bar sits on the keyboard.
+function phoneBars() {
+  const tn = $('#phtabs'); if (!tn) return;
+  tn.querySelector('b').textContent = Math.max(1, tabs.length);
+  for (const c of ['undo', 'redo']) $('#ph' + c).classList.toggle('off', !document.queryCommandEnabled?.(c));
+}
+function phoneList() {
+  const k = view.kind, fab = $('#tools #newnote, #tools #newrem, #tools #openshared');
+  $('#fabnew').hidden = !fab; $('#fabtoday').hidden = !fab || k === 'daily' || k === 'reminders' || k === 'leaflets';
+  $('#q').placeholder = 'Search in ' + viewTitle();
+  const icon = VIEWS[k]?.icon || (k === 'notebook' ? 'folder' : k === 'tag' ? 'hash' : null);
+  $('#phico').innerHTML = k === 'color' ? `<span class="dot" style="background:${colorHex(view.id)};width:16px;height:16px"></span>` : icon ? ic(icon, 'currentColor', 22) : '';
+}
+if (PHONE) {
+  const head = $('#listhead'), top = head.querySelector('.lhrow'), srch = head.querySelector('.search');
+  top.classList.add('phtop');
+  top.insertBefore(srch, $('#listtitle'));
+  top.insertAdjacentHTML('beforeend', `<button class="ib" id="listmore" aria-label="More">${ic('vmore', 'currentColor', 18)}</button>`);
+  const ph = document.createElement('div'); ph.className = 'phead'; ph.innerHTML = '<span id="phico"></span>'; ph.append($('#listtitle'));
+  const sub = document.createElement('div'); sub.className = 'psub'; sub.append($('#listsub'), $('#tools'));
+  top.after(ph); ph.after(sub);
+  $('#list').insertAdjacentHTML('beforeend', `<div id="fabs"><button class="fab small" id="fabtoday" aria-label="Open today's note">${ic('today', 'currentColor', 22)}</button><button class="fab" id="fabnew" aria-label="New note">${ic('plus', 'currentColor', 28)}</button></div>`);
+  $('#fabnew').onclick = () => $('#tools #newnote, #tools #newrem, #tools #openshared')?.click();
+  $('#fabtoday').onclick = () => openDaily(dayKey(new Date()));
+  $('#listmore').onclick = e => {
+    const k = view.kind, notes = !['trash', 'reminders', 'leaflets', 'daily'].includes(k);
+    menu(e.currentTarget, [
+      ...(notes ? [{ label: 'New Note from Template…', icon: ic('tpl', 'currentColor', 15), act: () => templateMenu($('#listmore'), async id => { await newNote(); await insertTemplate(id); }) }] : []),
+      { label: "Today's Note", icon: ic('today', 'currentColor', 15), act: () => openDaily(dayKey(new Date())) },
+      { label: 'Calendar and Flashback', icon: ic('cal', 'currentColor', 15), act: () => setCal(true) },
+      { label: 'Find or Do Anything…', icon: ic('search', 'currentColor', 15), act: () => openPalette() },
+      ...(k === 'trash' && $('#empty') ? [{ label: 'Empty Trash', danger: true, act: emptyTrash }] : []),
+      '-',
+      { label: 'Settings', icon: ic('gear', 'currentColor', 15), act: () => openSettings() },
+      { label: 'Lock Folio', icon: ic('lock', 'currentColor', 15), act: lock }
+    ]);
+  };
+  // the note screen's top bar
+  $('#calbtn').insertAdjacentHTML('afterend', `<span id="phed">`
+    + `<button class="ib" id="phundo" aria-label="Undo">${ic('undo', 'currentColor', 19)}</button>`
+    + `<button class="ib" id="phredo" aria-label="Redo">${ic('redo', 'currentColor', 19)}</button>`
+    + `<button class="ib" id="phtabs" aria-label="Open notes"><b>1</b></button>`
+    + `<button class="ib" id="phmore" aria-label="Note options">${ic('vmore', 'currentColor', 19)}</button></span>`);
+  // Undo and Redo keep the keyboard up: the tap doesn't take focus from the note.
+  for (const c of ['undo', 'redo']) {
+    const b = $('#ph' + c);
+    b.addEventListener('pointerdown', e => e.preventDefault());
+    b.addEventListener('mousedown', e => e.preventDefault());
+    b.onclick = () => { document.execCommand(c); phoneBars(); };
+  }
+  let barT = null; const later = () => { clearTimeout(barT); barT = setTimeout(phoneBars, 120); };
+  $('#body').addEventListener('input', later); $('#title').addEventListener('input', later);
+  document.addEventListener('selectionchange', later);
+  $('#phtabs').onclick = e => {
+    syncTabs();
+    menu(e.currentTarget, [
+      ...tabs.map((id, i) => ({ label: items.get(id)?.title || 'Untitled', check: i === act, act: () => select(id) })),
+      '-',
+      { label: 'New Tab', icon: ic('plus', 'currentColor', 15), act: () => newNote(true) },
+      ...(act >= 0 ? [{ label: 'Close This Tab', act: () => closeTab(act) }] : []),
+      ...(tabs.length > 1 ? [{ label: 'Close Other Tabs', act: async () => { await commitBody(); syncTabs(); tabs = [sel]; act = 0; renderEditor(); } }] : [])
+    ]);
+  };
+  $('#phmore').onclick = e => {
+    const n = items.get(sel); if (!n) return;
+    const go = a => () => $(`#edicons [data-act=${a}]`)?.click();
+    noteMenu(e.currentTarget, null, n.deletedAt ? [] : [
+      { label: 'Notebooks…', icon: ic('folder', 'currentColor', 15), act: go('notebook') },
+      { label: 'Color…', icon: ic('palette', 'currentColor', 15), act: go('color') },
+      { label: 'Remind Me…', icon: ic('bell', 'currentColor', 15), act: go('remind') },
+      { label: n.locked ? 'Vault…' : 'Lock in Vault', icon: ic('lock', 'currentColor', 15), act: go('lock') },
+      { label: 'Insert Template…', icon: ic('tpl', 'currentColor', 15), act: go('tpl') },
+      '-'
+    ]);
+  };
+  // the formatting bar sits above the keyboard, under the note
+  $('#edfoot').after($('#tb'));
 }
 
 (async function boot() {
