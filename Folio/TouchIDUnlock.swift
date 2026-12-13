@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
@@ -12,9 +13,15 @@ import Security
 ///  - "protected": a Keychain item macOS itself releases only after a fingerprint, and
 ///    throws away if the fingerprints on the Mac change. This needs the app to be signed
 ///    with an Apple developer team.
-///  - "login": for a "Sign to Run Locally" build, which can't use that kind of item. The key
-///    sits in your login keychain, and Folio reads it only after Touch ID says yes. If the
-///    fingerprints on the Mac change, Folio turns Touch ID off and asks for the password.
+///  - "enclave": for a "Sign to Run Locally" build, which can't use that kind of item. The
+///    data key is sealed (ChaChaPoly) with a key agreed with a Secure Enclave key, the way
+///    ECIES works. The Secure Enclave key never leaves the chip, works only on this Mac, only
+///    after a fingerprint, and stops working if the fingerprints change. What's saved in
+///    Folio's settings is useless without it. No Keychain item is used, so macOS never asks
+///    for your login keychain password, even after a rebuild.
+///  - "login" (older builds only): kept the key in the login keychain, which made macOS ask
+///    for the login password after every rebuild. Folio stops using it and asks you to turn
+///    Touch ID on again.
 final class TouchIDUnlock {
     struct Failure: LocalizedError {
         let message: String
@@ -27,6 +34,10 @@ final class TouchIDUnlock {
     private let enabledKey = "touchIDEnabled"
     private let modeKey = "touchIDMode"
     private let stateKey = "touchIDDomainState"
+    private let enclaveKeyKey = "touchIDEnclaveKey"
+    private let enclavePeerKey = "touchIDEnclavePeer"
+    private let enclaveBoxKey = "touchIDEnclaveBox"
+    private let label = Data("Folio Touch ID".utf8)
 
     var isAvailable: Bool {
         var error: NSError?
@@ -65,6 +76,12 @@ final class TouchIDUnlock {
             completion(.success(nil))
             return
         }
+        if defaults.string(forKey: modeKey) == "login" {
+            // Reading the old login-keychain item is what made macOS ask for the login password.
+            forget()
+            completion(.failure(Failure(message: "Touch ID now uses a safer key that won't ask for your Mac password. Please turn it back on in Settings > Security.")))
+            return
+        }
         let context = LAContext()
         context.localizedCancelTitle = "Use Password"
         context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "unlock your notes") { ok, _ in
@@ -85,14 +102,18 @@ final class TouchIDUnlock {
     }
 
     func disable() {
-        for protected in [true, false] {
-            var query = baseQuery()
-            if protected { query[kSecUseDataProtectionKeychain as String] = true }
-            SecItemDelete(query as CFDictionary)
+        var query = baseQuery()
+        query[kSecUseDataProtectionKeychain as String] = true
+        SecItemDelete(query as CFDictionary)
+        // The old login-keychain item from earlier builds is left alone: touching it makes
+        // macOS ask for the login password. It can be deleted in Keychain Access.
+        forget()
+    }
+
+    private func forget() {
+        for key in [enabledKey, modeKey, stateKey, enclaveKeyKey, enclavePeerKey, enclaveBoxKey] {
+            defaults.removeObject(forKey: key)
         }
-        defaults.removeObject(forKey: enabledKey)
-        defaults.removeObject(forKey: modeKey)
-        defaults.removeObject(forKey: stateKey)
     }
 
     // MARK: Keychain
@@ -117,18 +138,57 @@ final class TouchIDUnlock {
                 remember(mode: "protected", context: context)
                 return
             }
-            if status != errSecMissingEntitlement {
-                throw Failure(message: "Touch ID couldn't be turned on: the Keychain said \(status).")
-            }
+            // A "Sign to Run Locally" build gets errSecMissingEntitlement here; use the Secure Enclave instead.
         }
-        var query = baseQuery()
-        query[kSecAttrLabel as String] = "Folio Touch ID key"
-        query[kSecValueData as String] = key
-        let status = SecItemAdd(query as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            throw Failure(message: "Touch ID couldn't be turned on: the Keychain said \(status).")
+        try sealInEnclave(key: key, context: context)
+        remember(mode: "enclave", context: context)
+    }
+
+    // MARK: Secure Enclave
+
+    private func wrappingKey(_ shared: SharedSecret, peer: Data) -> SymmetricKey {
+        shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: peer, sharedInfo: label, outputByteCount: 32)
+    }
+
+    private func sealInEnclave(key: Data, context: LAContext) throws {
+        guard SecureEnclave.isAvailable else {
+            throw Failure(message: "Touch ID couldn't be turned on: this Mac has no Secure Enclave.")
         }
-        remember(mode: "login", context: context)
+        var error: Unmanaged<CFError>?
+        guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .biometryCurrentSet], &error) else {
+            throw Failure(message: "Touch ID couldn't be turned on: \((error?.takeRetainedValue() as Error?)?.localizedDescription ?? "access control failed").")
+        }
+        do {
+            let enclaveKey = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access, authenticationContext: context)
+            let ephemeral = P256.KeyAgreement.PrivateKey()
+            let peer = ephemeral.publicKey.x963Representation
+            let shared = try ephemeral.sharedSecretFromKeyAgreement(with: enclaveKey.publicKey)
+            let box = try ChaChaPoly.seal(key, using: wrappingKey(shared, peer: peer), authenticating: label)
+            defaults.set(enclaveKey.dataRepresentation, forKey: enclaveKeyKey)
+            defaults.set(peer, forKey: enclavePeerKey)
+            defaults.set(box.combined, forKey: enclaveBoxKey)
+        } catch {
+            throw Failure(message: "Touch ID couldn't be turned on: \(error.localizedDescription)")
+        }
+    }
+
+    private func openFromEnclave(context: LAContext) -> Result<Data?, Error> {
+        guard let blob = defaults.data(forKey: enclaveKeyKey),
+              let peer = defaults.data(forKey: enclavePeerKey),
+              let sealed = defaults.data(forKey: enclaveBoxKey) else {
+            disable()
+            return .failure(Failure(message: "Folio's Touch ID key is gone, so it needs your password. You can turn Touch ID back on in Settings."))
+        }
+        do {
+            let enclaveKey = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: blob, authenticationContext: context)
+            let shared = try enclaveKey.sharedSecretFromKeyAgreement(with: P256.KeyAgreement.PublicKey(x963Representation: peer))
+            let key = try ChaChaPoly.open(ChaChaPoly.SealedBox(combined: sealed), using: wrappingKey(shared, peer: peer), authenticating: label)
+            return .success(key)
+        } catch {
+            // Fingerprints changed (the key no longer works) or the saved copy is damaged.
+            disable()
+            return .failure(Failure(message: "Folio couldn't use its Touch ID key, so it needs your password. You can turn Touch ID back on in Settings."))
+        }
     }
 
     private func remember(mode: String, context: LAContext) {
@@ -140,13 +200,12 @@ final class TouchIDUnlock {
     }
 
     private func read(context: LAContext) -> Result<Data?, Error> {
+        if defaults.string(forKey: modeKey) == "enclave" { return openFromEnclave(context: context) }
         var query = baseQuery()
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
-        if defaults.string(forKey: modeKey) == "protected" {
-            query[kSecUseDataProtectionKeychain as String] = true
-            query[kSecUseAuthenticationContext as String] = context
-        }
+        query[kSecUseDataProtectionKeychain as String] = true
+        query[kSecUseAuthenticationContext as String] = context
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         switch status {

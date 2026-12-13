@@ -40,8 +40,9 @@ This build is for Macs with Apple silicon (M1 or later), the same kind of Mac it
 
 Turn it on in **Settings > Security > Unlock with Touch ID**. Folio asks for your fingerprint once to turn it on. After that, the lock screen offers **Unlock with Touch ID**, and Folio asks for it when it opens. Your password always works too.
 
-- In this "Sign to Run Locally" build, the key that opens your notes is kept in your login keychain, and Folio reads it only after Touch ID says yes. After you rebuild in Xcode, macOS may ask once for your Mac login password to let the new build use it. Choose **Always Allow**.
-- Once Folio is signed with an Apple developer team, it switches by itself to a stronger kind of Keychain item that macOS releases only after a fingerprint.
+- In this "Sign to Run Locally" build, a second copy of the key that opens your notes is sealed with a key held in the Mac's Secure Enclave. That key never leaves the chip, works only after a fingerprint, and stops working if the fingerprints on the Mac change. No Keychain item is used, so macOS doesn't ask for your Mac login password, even after a rebuild.
+- Once Folio is signed with an Apple developer team, it uses a Keychain item that macOS releases only after a fingerprint instead.
+- Builds from before December 13 kept the key in the login keychain, which made macOS ask for your Mac password. The new build stops using it and asks you to turn Touch ID on again. You can delete the old "Folio Touch ID key" in Keychain Access.
 - If the fingerprints on your Mac change, Folio turns Touch ID off and asks for your password once.
 
 ## What's in the project

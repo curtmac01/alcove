@@ -278,7 +278,7 @@ function showLock(mode) {
   setTimeout(() => $('#pw1')?.focus(), 50);
 }
 // ---------- Touch ID (Mac app only) ----------
-// When it's on, the Mac app keeps your data key in the Keychain and hands it back only after a fingerprint.
+// When it's on, the Mac app keeps a sealed copy of your data key that only a fingerprint can open.
 const bioH = () => window.webkit?.messageHandlers?.folioBio;
 let bioBusy = false, bioAuto = true;
 async function bioStatus() {
@@ -1763,7 +1763,7 @@ async function openSettings(pane = 'general') {
   <h3>How It Is Protected</h3>
   <ul class="spec">
     <li>Key derivation: ${suite ? `Argon2id, ${keyring.kdf.ops} passes, ${keyring.kdf.mem / 1048576} MiB` : `PBKDF2-SHA256, ${keyring.kdf.iter.toLocaleString()} iterations`}, random 128-bit salt</li>
-    <li>Data key: random 256-bit key, wrapped by your password key${bio.enabled ? ". With Touch ID on, the Mac's Keychain also holds it and releases it only after a fingerprint." : ''}</li>
+    <li>Data key: random 256-bit key, wrapped by your password key${bio.enabled ? ". With Touch ID on, a second copy is sealed with a key in the Mac's Secure Enclave, which works only after a fingerprint." : ''}</li>
     <li>Records: ${suite ? 'XChaCha20-Poly1305 (libsodium 0.8.4), 192-bit random nonce' : 'AES-256-GCM (WebCrypto), 96-bit random nonce'}, record id bound as associated data</li>
     <li>Stored: ${items.size} sealed records. Titles, tags, settings and dates are encrypted too.</li>
     <li>Not hidden: how many records exist and roughly how large each is. Your theme choice is also kept unencrypted in this browser so the lock screen can use it.</li>
