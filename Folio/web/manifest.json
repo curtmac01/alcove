@@ -2,7 +2,7 @@
   "app": "folio",
   "version": 10,
   "minShell": 2,
-  "ref": "web-v10",
+  "ref": "ea23ab1e123ae020cf0e7d5ad6e0de0eafa08fb4",
   "base": "Folio/web",
   "files": {
     "app.js": "ca6e2ac0cc85d5c7f12fd33a10fa1e1c435e40d4362e066cc0d05efe3a5426c8",

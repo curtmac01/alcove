@@ -78,6 +78,6 @@ Folio checks this repository for a newer interface when it opens and every six h
 
 ### Publishing an update (for whoever holds the key)
 
-1. Copy the new interface files into `Folio/web/` (leave out the two `fonts.googleapis.com` lines in `index.html`).
-2. Run `FOLIO_SIGNING_KEY=/path/to/update-key.pem node tools/release.mjs <version>` with a version number higher than the last one. Add a second number when the update needs a newer Mac app (it matches `shellVersion` in `Updater.swift`).
-3. Commit, tag the commit `web-v<version>`, and push both the branch and the tag.
+1. Copy the new interface files into `Folio/web/` (leave out the two `fonts.googleapis.com` lines in `index.html`). Commit and push them.
+2. Run `FOLIO_SIGNING_KEY=/path/to/update-key.pem node tools/release.mjs <version>` with a version number higher than the last one. Add a second number when the update needs a newer Mac app (it matches `shellVersion` in `Updater.swift`). The manifest points at the commit from step 1.
+3. Commit the manifest files and push.
