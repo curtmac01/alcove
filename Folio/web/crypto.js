@@ -1,0 +1,174 @@
+// Folio crypto + encrypted store.
+// Key hierarchy (mirrors Notesnook's design):
+//   password --Argon2id--> key-encryption key (KEK)
+//   KEK wraps a random 256-bit data-encryption key (DEK)
+//   every record is sealed separately with the DEK (XChaCha20-Poly1305, random 192-bit nonce,
+//   record id bound as associated data so ciphertexts can't be swapped between records).
+// Fallback suite when libsodium can't load: PBKDF2-SHA256 (600k) + AES-256-GCM via WebCrypto.
+// No home-made primitives: libsodium (vendored, pinned) or the browser's WebCrypto only.
+
+const te = new TextEncoder(), td = new TextDecoder();
+export let sodium = null;
+
+export async function loadSodium() {
+  try {
+    const m = await import('./vendor/libsodium-wrappers.mjs');
+    await m.default.ready;
+    sodium = m.default;
+    return true;
+  } catch (e) { console.warn('libsodium unavailable', e); return false; }
+}
+
+export const b64e = u => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+export const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+export const rand = n => crypto.getRandomValues(new Uint8Array(n));
+export const uid = () => b64e(rand(12)).replace(/[+/=]/g, c => ({ '+': '-', '/': '_', '=': '' }[c]));
+
+// Argon2id cost: 3 passes, 128 MiB (stronger than libsodium's INTERACTIVE preset).
+const ARGON = { alg: 'argon2id13', ops: 3, mem: 128 * 1024 * 1024 };
+const PBKDF2 = { alg: 'pbkdf2-sha256', iter: 600000 };
+
+async function deriveKey(pw, salt, kdf) {
+  if (kdf.alg === 'argon2id13') {
+    if (!sodium) throw new Error('This data needs libsodium, which failed to load.');
+    return sodium.crypto_pwhash(32, pw, salt, kdf.ops, kdf.mem, sodium.crypto_pwhash_ALG_ARGON2ID13);
+  }
+  const base = await crypto.subtle.importKey('raw', te.encode(pw), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: kdf.iter, hash: 'SHA-256' }, base, 256));
+}
+
+function wipe(u) { if (!u) return; if (sodium) sodium.memzero(u); else u.fill(0); }
+
+// A Cipher holds one key and seals/opens byte arrays with associated data.
+export async function makeCipher(suite, raw) {
+  if (suite === 'xchacha20poly1305') {
+    if (!sodium) throw new Error('This data needs libsodium, which failed to load.');
+    const key = new Uint8Array(raw);
+    return {
+      suite,
+      seal(pt, ad) { const n = sodium.randombytes_buf(24); return { n: b64e(n), c: b64e(sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(pt, ad, null, n, key)) }; },
+      open(box, ad) { return sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, b64d(box.c), ad, b64d(box.n), key); },
+      exportRaw() { return new Uint8Array(key); },
+      wipe() { wipe(key); }
+    };
+  }
+  // aes-256-gcm: key imported non-extractable so script can't read it back out.
+  const k = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const keep = new Uint8Array(raw); // needed only to re-wrap on password change
+  return {
+    suite,
+    async seal(pt, ad) { const n = rand(12); return { n: b64e(n), c: b64e(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: n, additionalData: ad }, k, pt))) }; },
+    async open(box, ad) { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(box.n), additionalData: ad }, k, b64d(box.c))); },
+    exportRaw() { return new Uint8Array(keep); },
+    wipe() { keep.fill(0); }
+  };
+}
+
+const WRAP_AD = te.encode('folio:keyring:v1');
+const VAULT_AD = te.encode('folio:vault-check:v1');
+
+function preferred() { return sodium ? { suite: 'xchacha20poly1305', kdf: ARGON } : { suite: 'aes-256-gcm', kdf: PBKDF2 }; }
+
+// Keyring: {v, suite, kdf, salt, wrap:{n,c}} — contains no plaintext, safe to store.
+export async function createKeyring(pw) {
+  const { suite, kdf } = preferred();
+  const salt = rand(16);
+  const kek = await deriveKey(pw, salt, kdf);
+  const kc = await makeCipher(suite, kek); wipe(kek);
+  const dek = rand(32);
+  const wrap = await kc.seal(dek, WRAP_AD); kc.wipe();
+  const cipher = await makeCipher(suite, dek); wipe(dek);
+  return { keyring: { v: 1, suite, kdf, salt: b64e(salt), wrap }, cipher };
+}
+
+export async function openKeyring(keyring, pw) {
+  const kek = await deriveKey(pw, b64d(keyring.salt), keyring.kdf);
+  const kc = await makeCipher(keyring.suite, kek); wipe(kek);
+  let dek;
+  try { dek = await kc.open(keyring.wrap, WRAP_AD); }
+  catch { throw new Error('Wrong password'); }
+  finally { kc.wipe(); }
+  const cipher = await makeCipher(keyring.suite, dek); wipe(dek);
+  return cipher;
+}
+
+// Re-wrap the same DEK under a new password. Records don't need re-encrypting.
+export async function rewrapKeyring(keyring, cipher, newPw) {
+  const salt = rand(16);
+  const kek = await deriveKey(newPw, salt, keyring.kdf);
+  const kc = await makeCipher(keyring.suite, kek); wipe(kek);
+  const dek = cipher.exportRaw();
+  const wrap = await kc.seal(dek, WRAP_AD); wipe(dek); kc.wipe();
+  return { ...keyring, salt: b64e(salt), wrap };
+}
+
+// Private vault: a second password whose key additionally encrypts locked notes.
+export async function createVault(pw) {
+  const { suite, kdf } = preferred();
+  const salt = rand(16);
+  const k = await deriveKey(pw, salt, kdf);
+  const vc = await makeCipher(suite, k); wipe(k);
+  const check = await vc.seal(te.encode('ok'), VAULT_AD);
+  return { meta: { suite, kdf, salt: b64e(salt), check }, cipher: vc };
+}
+export async function openVault(meta, pw) {
+  const k = await deriveKey(pw, b64d(meta.salt), meta.kdf);
+  const vc = await makeCipher(meta.suite, k); wipe(k);
+  try { await vc.open(meta.check, VAULT_AD); } catch { vc.wipe(); throw new Error('Wrong vault password'); }
+  return vc;
+}
+
+export const itemAD = id => te.encode('folio:item:' + id);
+export const lockAD = id => te.encode('folio:locked:' + id);
+export async function sealJSON(cipher, obj, ad) { return cipher.seal(te.encode(JSON.stringify(obj)), ad); }
+export async function openJSON(cipher, box, ad) { return JSON.parse(td.decode(await cipher.open(box, ad))); }
+
+// ---------- storage: IndexedDB, falling back to memory ----------
+export class Store {
+  constructor(db) { this.db = db; this.mem = db ? null : { meta: new Map(), items: new Map() }; }
+  static async open() {
+    const h = globalThis.webkit?.messageHandlers?.folioStore;
+    if (h) return new NativeStore(h);
+    try {
+      const db = await new Promise((res, rej) => {
+        const r = indexedDB.open('folio', 1);
+        r.onupgradeneeded = () => { r.result.createObjectStore('meta'); r.result.createObjectStore('items', { keyPath: 'id' }); };
+        r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+        setTimeout(() => rej(new Error('IndexedDB timed out')), 4000);
+      });
+      try { await navigator.storage?.persist?.(); } catch {}
+      return new Store(db);
+    } catch (e) { console.warn('IndexedDB unavailable, using memory', e); return new Store(null); }
+  }
+  get persistent() { return !!this.db; }
+  _tx(store, mode, fn) {
+    return new Promise((res, rej) => {
+      const t = this.db.transaction(store, mode); const s = t.objectStore(store);
+      let out; const r = fn(s); if (r) r.onsuccess = () => { out = r.result; };
+      t.oncomplete = () => res(out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+    });
+  }
+  async getMeta(k) { return this.db ? this._tx('meta', 'readonly', s => s.get(k)) : this.mem.meta.get(k); }
+  async setMeta(k, v) { return this.db ? this._tx('meta', 'readwrite', s => s.put(v, k)) : this.mem.meta.set(k, v); }
+  async all() { return this.db ? this._tx('items', 'readonly', s => s.getAll()) : [...this.mem.items.values()]; }
+  async put(rec) { return this.db ? this._tx('items', 'readwrite', s => s.put(rec)) : this.mem.items.set(rec.id, rec); }
+  async del(id) { return this.db ? this._tx('items', 'readwrite', s => s.delete(id)) : this.mem.items.delete(id); }
+  async wipe() {
+    if (!this.db) { this.mem.meta.clear(); this.mem.items.clear(); return; }
+    await this._tx('items', 'readwrite', s => s.clear()); await this._tx('meta', 'readwrite', s => s.clear());
+  }
+}
+
+// ---------- storage in the Mac app: a SQLite file the app keeps, holding the same sealed records ----------
+class NativeStore {
+  constructor(h) { this.h = h; }
+  get persistent() { return true; }
+  get native() { return true; }
+  _c(op, a = {}) { return this.h.postMessage({ op, ...a }); }
+  async getMeta(k) { const v = await this._c('getMeta', { k }); return v == null ? undefined : JSON.parse(v); }
+  async setMeta(k, v) { await this._c('setMeta', { k, v: JSON.stringify(v) }); }
+  async all() { return ((await this._c('all')) || []).map(x => JSON.parse(x)); }
+  async put(rec) { await this._c('put', { id: rec.id, rec: JSON.stringify(rec) }); }
+  async del(id) { await this._c('del', { id }); }
+  async wipe() { await this._c('wipe'); }
+}

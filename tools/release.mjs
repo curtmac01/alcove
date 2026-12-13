@@ -1,0 +1,46 @@
+// Signs a new interface update for Folio's Mac app.
+//
+//   FOLIO_SIGNING_KEY=/path/to/update-key.pem node tools/release.mjs <version> [minShell]
+//
+// It lists every file in Folio/web with its SHA-256, writes the list to updates/manifest.json
+// (and a copy to Folio/web/manifest.json, so a fresh build knows its own version), and signs it
+// with the Ed25519 private key into updates/manifest.sig. Then commit, tag web-v<version> and push.
+// The app checks the signature against the public key in Updater.swift before it trusts anything.
+// The private key never goes in this repository.
+import { createHash, createPrivateKey, sign } from 'node:crypto';
+import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(fileURLToPath(import.meta.url), '..', '..');
+const web = join(root, 'Folio', 'web');
+const version = Number(process.argv[2]);
+const minShell = Number(process.argv[3] || 2);
+const keyPath = process.env.FOLIO_SIGNING_KEY;
+if (!Number.isInteger(version) || version < 1) throw new Error('Give a whole version number, for example 11');
+if (!keyPath) throw new Error('Set FOLIO_SIGNING_KEY to the private key file');
+
+const files = {};
+const walk = dir => {
+  for (const name of readdirSync(dir).sort()) {
+    if (name.startsWith('.')) continue;
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) { walk(full); continue; }
+    const rel = relative(web, full).split(sep).join('/');
+    if (rel === 'manifest.json' || rel === 'manifest.sig') continue;
+    if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(rel)) throw new Error(`File name not allowed in an update: ${rel}`);
+    files[rel] = createHash('sha256').update(readFileSync(full)).digest('hex');
+  }
+};
+walk(web);
+if (!files['index.html']) throw new Error('Folio/web/index.html is missing');
+
+const manifest = { app: 'folio', version, minShell, ref: `web-v${version}`, base: 'Folio/web', files };
+const bytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
+const signature = sign(null, bytes, createPrivateKey(readFileSync(keyPath))).toString('base64') + '\n';
+
+mkdirSync(join(root, 'updates'), { recursive: true });
+writeFileSync(join(root, 'updates', 'manifest.json'), bytes);
+writeFileSync(join(root, 'updates', 'manifest.sig'), signature);
+writeFileSync(join(web, 'manifest.json'), bytes);
+console.log(`Signed version ${version} (${Object.keys(files).length} files, needs app ${minShell}). Tag it web-v${version}.`);
