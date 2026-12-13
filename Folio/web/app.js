@@ -868,10 +868,10 @@ $('#rhead').addEventListener('click', e => { const b = e.target.closest('[data-r
 
 // ---------- periodic notes ----------
 const PERIODS = {
-  week: { label: 'Weekly', noun: 'weekly note', nb: 'Weekly', format: 'gggg-[W]ww', tpl: 'Weekly Review', presets: ['gggg-[W]ww', '[Week] w, gggg', '[W]ww gggg'] },
-  month: { label: 'Monthly', noun: 'monthly note', nb: 'Monthly', format: 'YYYY-MM', tpl: 'Monthly Review', presets: ['YYYY-MM', 'MMMM YYYY', 'MMM YYYY', 'MM-YYYY'] },
-  quarter: { label: 'Quarterly', noun: 'quarterly note', nb: 'Quarterly', format: 'YYYY-[Q]Q', tpl: 'Quarterly Goals', presets: ['YYYY-[Q]Q', '[Q]Q YYYY', '[Q]Q-YYYY'] },
-  year: { label: 'Yearly', noun: 'yearly note', nb: 'Yearly', format: 'YYYY', tpl: 'Yearly Review', presets: ['YYYY', '[Year] YYYY'] }
+  week: { label: 'Weekly', noun: 'weekly note', nb: 'Weekly', format: 'gggg-[W]ww', tpl: 'Weekly Note', presets: ['gggg-[W]ww', '[Week] w, gggg', '[W]ww gggg'] },
+  month: { label: 'Monthly', noun: 'monthly note', nb: 'Monthly', format: 'YYYY-MM', tpl: 'Monthly Note', presets: ['YYYY-MM', 'MMMM YYYY', 'MMM YYYY', 'MM-YYYY'] },
+  quarter: { label: 'Quarterly', noun: 'quarterly note', nb: 'Quarterly', format: 'YYYY-[Q]Q', tpl: 'Quarterly Note', presets: ['YYYY-[Q]Q', '[Q]Q YYYY', '[Q]Q-YYYY'] },
+  year: { label: 'Yearly', noun: 'yearly note', nb: 'Yearly', format: 'YYYY', tpl: 'Yearly Note', presets: ['YYYY', '[Year] YYYY'] }
 };
 const pcfg = p => ({ on: true, format: PERIODS[p].format, template: '', ...(settings()?.periodic?.[p] || {}) });
 function setPcfg(p, patch) { const s = settings(); s.periodic = s.periodic || {}; s.periodic[p] = { ...(s.periodic[p] || {}), ...patch }; save(s); }
@@ -971,12 +971,21 @@ function templateContent(id, ctx) {
   return { html, text: htmlText(html) };
 }
 const B3 = '<li data-checked="false"><br></li>'.repeat(3), L1 = '<li><br></li>';
-const STARTER_TEMPLATES = [
+// The daily and periodic starter templates as they were before plan-first templates (December 13), to update unedited copies once.
+const PREV_STARTERS = [
   ['Daily Note', `<p><b>{{date:dddd, MMMM D}}</b></p><h2>Top 3</h2><ul class="checklist">${B3}</ul><h2>Notes</h2><p><br></p><h2>Grateful For</h2><ul>${L1}</ul><h2>End of Day</h2><p><i>What went well? What would I change tomorrow?</i></p>`],
   ['Weekly Review', `<p><b>{{weekstart:MMM D}} to {{weekend:MMM D, YYYY}}</b></p><h2>Wins</h2><ul>${L1}</ul><h2>What Didn't Go to Plan</h2><ul>${L1}</ul><h2>Lessons</h2><ul>${L1}</ul><h2>Next Week's Top 3</h2><ul class="checklist">${B3}</ul><h2>Habits</h2><ul class="checklist"><li data-checked="false">Workouts</li><li data-checked="false">Reading</li><li data-checked="false">Inbox zero on Friday</li></ul>`],
   ['Monthly Review', `<p><b>{{date:MMMM YYYY}}</b></p><h2>Highlights</h2><ul>${L1}</ul><h2>Progress on Goals</h2><ul>${L1}</ul><h2>Numbers Worth Tracking</h2><ul><li>Workouts: </li><li>Books finished: </li><li>Savings: </li></ul><h2>Focus for Next Month</h2><ul class="checklist">${B3}</ul>`],
   ['Quarterly Goals', `<p><b>{{date:[Q]Q YYYY}}</b></p><h2>Theme for the Quarter</h2><p><br></p><h2>Goals</h2><ul class="checklist">${B3}</ul><h2>Key Projects</h2><ul>${L1}</ul><h2>Review at the End</h2><p><i>What moved? What stalled, and why?</i></p>`],
-  ['Yearly Review', `<p><b>{{date:YYYY}}</b></p><h2>Word for the Year</h2><p><br></p><h2>Goals</h2><ul class="checklist">${B3}</ul><h2>Looking Back</h2><ul><li>Proudest moment: </li><li>Hardest moment: </li><li>Best decision: </li></ul><h2>Looking Ahead</h2><p><br></p>`],
+  ['Yearly Review', `<p><b>{{date:YYYY}}</b></p><h2>Word for the Year</h2><p><br></p><h2>Goals</h2><ul class="checklist">${B3}</ul><h2>Looking Back</h2><ul><li>Proudest moment: </li><li>Hardest moment: </li><li>Best decision: </li></ul><h2>Looking Ahead</h2><p><br></p>`]
+];
+const H3 = t => `<h3>${t}</h3>`;
+const STARTER_TEMPLATES = [
+  ['Daily Note', `<p><b>{{date:dddd, MMMM D}}</b></p><h2>Plan</h2>${H3('Top 3')}<ul class="checklist">${B3}</ul>${H3('Notes')}<p><br></p><hr><h2>Review</h2>${H3('Grateful For')}<ul>${L1}</ul>${H3('End of Day')}<p><i>What went well? What would I change tomorrow?</i></p>`],
+  ['Weekly Note', `<p><b>{{weekstart:MMM D}} to {{weekend:MMM D, YYYY}}</b></p><h2>Plan</h2>${H3('Top 3 This Week')}<ul class="checklist">${B3}</ul>${H3('Deadlines and Events')}<ul>${L1}</ul>${H3('Habits')}<ul class="checklist"><li data-checked="false">Workouts</li><li data-checked="false">Reading</li><li data-checked="false">Inbox zero on Friday</li></ul><hr><h2>Review</h2>${H3('Wins')}<ul>${L1}</ul>${H3("What Didn't Go to Plan")}<ul>${L1}</ul>${H3('Lessons')}<ul>${L1}</ul>${H3('Carry Over to Next Week')}<ul class="checklist">${B3}</ul>`],
+  ['Monthly Note', `<p><b>{{date:MMMM YYYY}}</b></p><h2>Plan</h2>${H3('Focus for the Month')}<ul class="checklist">${B3}</ul>${H3('Goals to Move Forward')}<ul>${L1}</ul>${H3('Dates to Remember')}<ul>${L1}</ul><hr><h2>Review</h2>${H3('Highlights')}<ul>${L1}</ul>${H3('Progress on Goals')}<ul>${L1}</ul>${H3('Numbers Worth Tracking')}<ul><li>Workouts: </li><li>Books finished: </li><li>Savings: </li></ul>${H3('What to Change Next Month')}<ul>${L1}</ul>`],
+  ['Quarterly Note', `<p><b>{{date:[Q]Q YYYY}}</b></p><h2>Plan</h2>${H3('Theme for the Quarter')}<p><br></p>${H3('Goals')}<ul class="checklist">${B3}</ul>${H3('Key Projects')}<ul>${L1}</ul><hr><h2>Review</h2>${H3('What Moved')}<ul>${L1}</ul>${H3('What Stalled, and Why')}<ul>${L1}</ul>${H3('Lessons')}<ul>${L1}</ul>`],
+  ['Yearly Note', `<p><b>{{date:YYYY}}</b></p><h2>Plan</h2>${H3('Word for the Year')}<p><br></p>${H3('Goals')}<ul class="checklist">${B3}</ul>${H3('Looking Ahead')}<p><br></p><hr><h2>Review</h2>${H3('Looking Back')}<ul><li>Proudest moment: </li><li>Hardest moment: </li><li>Best decision: </li></ul>${H3('Lessons')}<ul>${L1}</ul>${H3('Thank You To')}<ul>${L1}</ul>`],
   ['Meeting Notes', `<p><b>Date:</b> {{date}} at {{time}}</p><p><b>Attendees:</b> </p><h2>Agenda</h2><ul>${L1}</ul><h2>Notes</h2><p><br></p><h2>Decisions</h2><ul>${L1}</ul><h2>Action Items</h2><ul class="checklist">${B3}</ul>`],
   ['Project Brief', `<p><b>Started:</b> {{date}}</p><h2>Goal</h2><p><br></p><h2>Why It Matters</h2><p><br></p><h2>Scope</h2><ul><li>In: </li><li>Out: </li></ul><h2>Milestones</h2><ul class="checklist">${B3}</ul><h2>Risks</h2><ul>${L1}</ul><h2>Links</h2><ul>${L1}</ul>`],
   ['Book Notes', `<p><b>Author:</b> </p><p><b>Started:</b> {{date}}</p><h2>In One Sentence</h2><p><br></p><h2>Key Ideas</h2><ul>${L1}</ul><h2>Quotes</h2><blockquote><br></blockquote><h2>What I'll Use</h2><ul class="checklist">${B3}</ul>`]
@@ -993,14 +1002,33 @@ function addStarterTemplates(nbId) {
   }
   return { made, c };
 }
-// Adds a Templates notebook with starter templates the first time. Daily and periodic notes start blank until a template is picked in settings.
+// Adds a Templates notebook with starter templates the first time, and starts daily and periodic notes from them.
+const PREV_TPL = { week: 'Weekly Review', month: 'Monthly Review', quarter: 'Quarterly Goals', year: 'Yearly Review' };
+// One-time update (December 13): starter templates nobody has edited become the plan-first versions. Settings stay as they are.
+function updateStarters(s) {
+  const t = templatesNb(), next = Object.fromEntries(STARTER_TEMPLATES);
+  const renames = { 'Daily Note': 'Daily Note', 'Weekly Review': 'Weekly Note', 'Monthly Review': 'Monthly Note', 'Quarterly Goals': 'Quarterly Note', 'Yearly Review': 'Yearly Note' };
+  for (const [oldName, oldHtml] of PREV_STARTERS) {
+    const n = t && notes().find(x => !x.deletedAt && !x.locked && x.notebooks.includes(t) && x.title === oldName && x.html === oldHtml);
+    if (!n) continue;
+    const name = renames[oldName]; n.title = name; n.html = next[name]; n.text = htmlText(n.html); save(n);
+  }
+  s.v17 = true; save(s);
+}
 function ensureTemplates() {
   const s = settings();
   if (s.templatesNb === undefined) {
     let nb = all('notebook').find(n => n.title === 'Templates' && !n.parentId);
     if (!nb) { nb = { id: C.uid(), type: 'notebook', title: 'Templates', parentId: null, createdAt: Date.now() }; save(nb); }
-    s.templatesNb = nb.id; addStarterTemplates(nb.id); s.v6 = true; save(s);
+    s.templatesNb = nb.id; const { made } = addStarterTemplates(nb.id); s.v6 = true; s.v17 = true;
+    // New installs: daily, weekly, monthly and yearly notes are on, each starting from its plan-first template.
+    s.dailyTemplate = made['Daily Note'] || '';
+    s.periodic = s.periodic || {};
+    for (const q of Object.keys(PERIODS)) s.periodic[q] = { ...(s.periodic[q] || {}), template: made[PERIODS[q].tpl] || '', on: q !== 'quarter' };
+    save(s);
+    for (const q of ['week', 'month', 'year']) periodNb(q);
   }
+  if (!s.v17) updateStarters(s);
   if (s.v6) return;
   // One-time update from earlier versions: title case for starter templates, and no template preset for daily and periodic notes.
   const t = templatesNb();
@@ -1012,7 +1040,7 @@ function ensureTemplates() {
   }
   const starter = (id, name) => { const n = id && items.get(id); return !!n && n.type === 'note' && n.title === name && (!t || n.notebooks.includes(t)); };
   if (starter(s.dailyTemplate, 'Daily Note')) s.dailyTemplate = '';
-  for (const p of Object.keys(PERIODS)) if (starter(s.periodic?.[p]?.template, PERIODS[p].tpl)) s.periodic[p].template = '';
+  for (const p of Object.keys(PERIODS)) if (starter(s.periodic?.[p]?.template, PREV_TPL[p])) s.periodic[p].template = '';
   s.v6 = true; save(s);
 }
 function templateMenu(anchor, pick) {
@@ -1034,7 +1062,7 @@ async function insertTemplate(id) {
     if (lastRange && body.contains(lastRange.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(lastRange); ok = document.execCommand('insertHTML', false, html) && body.innerHTML.includes(html.slice(0, 20)); }
     if (!ok) body.insertAdjacentHTML('beforeend', html);
   }
-  if (!n.title && !n.daily && !n.period) { const t = items.get(id); if (t && !['Daily Note', 'Weekly Review', 'Monthly Review', 'Quarterly Goals', 'Yearly Review'].includes(t.title)) { n.title = `${t.title} ${dailyTitle(dayKey(new Date()))}`; $('#title').value = n.title; } }
+  if (!n.title && !n.daily && !n.period) { const t = items.get(id); if (t && !['Daily Note', 'Weekly Note', 'Monthly Note', 'Quarterly Note', 'Yearly Note', 'Weekly Review', 'Monthly Review', 'Quarterly Goals', 'Yearly Review'].includes(t.title)) { n.title = `${t.title} ${dailyTitle(dayKey(new Date()))}`; $('#title').value = n.title; } }
   await commitBody(); touch(n); renderList(); renderCrumb(); toast('Template added');
 }
 
@@ -2199,7 +2227,7 @@ async function openSettings(pane = 'general') {
     ${line('Date Format', `Choose how ${P.noun}s are named`, opt('s_ps_' + p, pre ? c.format : 'custom', [...P.presets.map(f => [f, esc(`${f}  ·  ${periodTitle(p, pk, f)}`)]), ['custom', 'Custom']]))}
     ${line('Custom Format', `${esc(TOK)}<br>Your current format looks like this: <b class="prev" id="s_pv_${p}">${esc(periodTitle(p, pk))}</b>`, `<input class="field sm" id="s_pf_${p}" value="${esc(c.format)}" placeholder="${esc(P.format)}" spellcheck="false" aria-label="${P.label} note format">`, ` id="s_pcl_${p}"${pre ? ' hidden' : ''}`)}
     ${line('New Note Location', `New ${P.noun}s are placed in this notebook`, opt('s_pn_' + p, nbVal, nbList))}
-    ${line('Template', 'Off by default. Pick a note to start each one from.', opt('s_pt_' + p, c.template || '', tplOpts))}
+    ${line('Template', 'The note each new one starts from. Choose None for a blank page.', opt('s_pt_' + p, c.template || '', tplOpts))}
     </div>`;
   };
   const look = s.theme || 'folio', mode = s.mode || 'system';
@@ -2219,7 +2247,7 @@ async function openSettings(pane = 'general') {
   ${line('Date Format', 'Choose how daily notes are named', opt('s_df', isPreset ? fmt : 'custom', [...DATE_PRESETS.map(p => [p, esc(`${p}  ·  ${dailyTitle(tk, p)}`)]), ['custom', 'Custom']]))}
   ${line('Custom Format', `${esc(TOK)}<br>Your current format looks like this: <b class="prev" id="s_cfprev">${esc(dailyTitle(tk, fmt))}</b>`, `<input class="field sm" id="s_cf" value="${esc(fmt)}" spellcheck="false" aria-label="Custom date format">`, ` id="s_cfline"${isPreset ? ' hidden' : ''}`)}
   ${line('New Note Location', 'New daily notes are placed in this notebook', opt('s_dnb', s.dailyNb || '', nbOpts))}
-  ${line('Template', 'Off by default. Pick a note to start each one from.', opt('s_tpl', ds('dailyTemplate'), tplOpts))}</div>
+  ${line('Template', 'The note each new one starts from. Choose None for a blank page.', opt('s_tpl', ds('dailyTemplate'), tplOpts))}</div>
   ${Object.keys(PERIODS).map(perSec).join('')}`],
     ['calendar', 'Calendar', 'cal', `
   ${line('Start Week On', 'Choose the first day of the week. Locale default follows the language below.', opt('s_ws', ds('weekStart'), [['locale', `Locale Default (${esc(wsName(localeWeekStart(calLocale())))})`], ...[0, 1, 2, 3, 4, 5, 6].map(i => [String(i), esc(wsName(i))])]))}
