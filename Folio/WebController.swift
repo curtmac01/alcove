@@ -7,6 +7,7 @@ import WebKit
 ///   folioSave   shows a Save panel and writes an export or backup to disk
 ///   folioBio    Touch ID unlock (see TouchIDUnlock.swift)
 ///   folioUpdate checks GitHub for a newer interface (see Updater.swift)
+///   folioSync   iCloud Drive sync: picks the folder, starts and stops it (see SyncEngine.swift)
 final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply {
     static let scheme = "folio"
     static let startURL = URL(string: "folio://app/index.html")!
@@ -16,10 +17,12 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     private let files: BundleSchemeHandler
     private let touchID = TouchIDUnlock()
     let updater: Updater
+    let sync: SyncEngine
     private var updateTimer: Timer?
 
     init(database: Database) {
         self.database = database
+        sync = SyncEngine(database: database)
         let webFolder = Bundle.main.resourceURL!.appendingPathComponent("web", isDirectory: true)
         updater = Updater(bundled: webFolder)
         files = BundleSchemeHandler(root: updater.prepareAtLaunch())
@@ -34,10 +37,17 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioSave")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioBio")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioUpdate")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioSync")
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsMagnification = false
+        sync.onRemoteChange = { [weak self] ids, keyringChanged in
+            guard let self = self,
+                  let data = try? JSONSerialization.data(withJSONObject: ids),
+                  let list = String(data: data, encoding: .utf8) else { return }
+            self.webView.evaluateJavaScript("window.folioSyncChanged && window.folioSyncChanged(\(list), \(keyringChanged ? "true" : "false"))", completionHandler: nil)
+        }
         #if DEBUG
         // In builds run from Xcode: right-click > Inspect Element, or Safari's Develop menu.
         if #available(macOS 13.3, *) { webView.isInspectable = true }
@@ -180,6 +190,21 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { finish() }
     }
 
+    /// Saves the open note and, when sync is on, sends the last changes to the sync folder (5 seconds at most).
+    func flushAndSync(then done: @escaping () -> Void) {
+        flush { [weak self] in
+            guard let self = self, self.sync.isOn else { done(); return }
+            var finished = false
+            let finish = {
+                if finished { return }
+                finished = true
+                done()
+            }
+            self.sync.syncNow { _ in finish() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { finish() }
+        }
+    }
+
     // MARK: Messages from the page
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
@@ -197,6 +222,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         case "folioSave": save(body, replyHandler)
         case "folioBio": touch(body, replyHandler)
         case "folioUpdate": update(body, replyHandler)
+        case "folioSync": syncCall(body, replyHandler)
         default: replyHandler(nil, "Unknown message")
         }
     }
@@ -224,6 +250,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
                 try database.delete(id: try string("id"))
                 reply(NSNull(), nil)
             case "wipe":
+                sync.turnOff()
                 try database.wipe()
                 reply(NSNull(), nil)
             case "reveal":
@@ -234,6 +261,42 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             }
         } catch {
             reply(nil, error.localizedDescription)
+        }
+    }
+
+    private func syncCall(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        switch body["op"] as? String ?? "" {
+        case "status":
+            reply(sync.status(), nil)
+        case "choose":
+            sync.choose(window: webView.window) { result in
+                switch result {
+                case .success(let info): reply(info.map { $0 as Any } ?? NSNull(), nil)
+                case .failure(let error): reply(nil, error.localizedDescription)
+                }
+            }
+        case "peek":
+            sync.peek { result in
+                switch result {
+                case .success(let records): reply(records, nil)
+                case .failure(let error): reply(nil, error.localizedDescription)
+                }
+            }
+        case "start":
+            sync.start { [weak self] ok, message in
+                guard let self = self else { return }
+                if ok { reply(self.sync.status(), nil) } else { reply(nil, message ?? "Sync couldn't start.") }
+            }
+        case "now":
+            sync.syncNow { [weak self] _ in reply(self?.sync.status() ?? [:], nil) }
+        case "off":
+            sync.turnOff()
+            reply(sync.status(), nil)
+        case "reveal":
+            sync.reveal()
+            reply(true, nil)
+        default:
+            reply(nil, "Unknown sync call")
         }
     }
 

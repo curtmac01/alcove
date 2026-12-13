@@ -8,11 +8,15 @@ import SQLite3
 /// ciphertext plus each record's id. The password never reaches Swift.
 ///
 /// Tables:
-///   meta(k, v)     the wrapped keyring and other small JSON values
-///   items(id, rec) one sealed record per row, as JSON {id, n, c}
+///   meta(k, v)        the wrapped keyring and other small JSON values
+///   items(id, rec, t) one sealed record per row, as JSON {id, n, c}, and when it last changed (ms)
+///   tomb(id, t)       records deleted on this Mac, so sync can pass the deletion on
+///   remote(id, t, stamp) what the sync folder holds for each record (see SyncEngine.swift)
 final class Database {
     private var db: OpaquePointer?
     let url: URL
+    /// The page saves on the main thread while sync works in the background; changes that read and then write hold this.
+    private let lock = NSRecursiveLock()
 
     struct Failure: LocalizedError {
         let message: String
@@ -43,8 +47,22 @@ final class Database {
             CREATE TABLE IF NOT EXISTS meta  (k  TEXT PRIMARY KEY NOT NULL, v   TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY NOT NULL, rec TEXT NOT NULL);
             """)
+        // Version 3 of the app adds change times and deletion records for iCloud Drive sync.
+        var hasTime = false
+        try run("PRAGMA table_info(items)", []) { if Database.text($0, 1) == "t" { hasTime = true } }
+        if !hasTime { try exec("ALTER TABLE items ADD COLUMN t INTEGER NOT NULL DEFAULT 0;") }
+        try exec("""
+            CREATE TABLE IF NOT EXISTS tomb   (id TEXT PRIMARY KEY NOT NULL, t INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS remote (id TEXT PRIMARY KEY NOT NULL, t INTEGER NOT NULL, stamp TEXT NOT NULL);
+            """)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
+
+    /// Milliseconds since 1970, the clock every change time uses.
+    static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+
+    /// Called after the page saves or deletes something, so sync can send it.
+    var onLocalChange: (() -> Void)?
 
     deinit {
         sqlite3_close(db)
@@ -59,7 +77,21 @@ final class Database {
     }
 
     func setMeta(_ key: String, _ value: String) throws {
+        lock.lock(); defer { lock.unlock() }
         try run("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [key, value])
+        if key == "keyring" {
+            // A new password (or a keyring taken from the sync folder) gets a fresh change time.
+            let old = Int64(try getMeta("sync.keyring.t") ?? "0") ?? 0
+            try run("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", ["sync.keyring.t", String(max(Database.now(), old + 1))])
+            onLocalChange?()
+        }
+    }
+
+    /// Stores a keyring that came from the sync folder, keeping its change time.
+    func setSyncedKeyring(_ value: String, time: Int64) throws {
+        lock.lock(); defer { lock.unlock() }
+        try run("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", ["keyring", value])
+        try run("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", ["sync.keyring.t", String(time)])
     }
 
     func allRecords() throws -> [String] {
@@ -69,16 +101,103 @@ final class Database {
     }
 
     func put(id: String, record: String) throws {
-        try run("INSERT INTO items (id, rec) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET rec = excluded.rec", [id, record])
+        lock.lock(); defer { lock.unlock() }
+        // The change time always moves forward, even if another device's clock is ahead of this one.
+        let now = String(Database.now())
+        try run("""
+            INSERT INTO items (id, rec, t) VALUES (?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET rec = excluded.rec, t = MAX(excluded.t, items.t + 1)
+            """, [id, record, now])
+        try run("DELETE FROM tomb WHERE id = ?", [id])
+        onLocalChange?()
     }
 
     func delete(id: String) throws {
+        lock.lock(); defer { lock.unlock() }
+        var old: Int64 = 0
+        try run("SELECT t FROM items WHERE id = ?", [id]) { old = sqlite3_column_int64($0, 0) }
         try run("DELETE FROM items WHERE id = ?", [id])
+        try run("INSERT INTO tomb (id, t) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET t = excluded.t",
+                [id, String(max(Database.now(), old + 1))])
+        onLocalChange?()
     }
 
     func wipe() throws {
-        try exec("DELETE FROM items; DELETE FROM meta;")
+        lock.lock(); defer { lock.unlock() }
+        try exec("DELETE FROM items; DELETE FROM meta; DELETE FROM tomb; DELETE FROM remote;")
         try exec("VACUUM;")
+    }
+
+    // MARK: Sync bookkeeping (see SyncEngine.swift)
+
+    /// This Mac's change time for a record: when it was last saved, or when it was deleted (deleted is then true).
+    func localTime(id: String) throws -> (t: Int64, deleted: Bool)? {
+        var found: (Int64, Bool)?
+        try run("SELECT t FROM items WHERE id = ?", [id]) { found = (sqlite3_column_int64($0, 0), false) }
+        if found == nil { try run("SELECT t FROM tomb WHERE id = ?", [id]) { found = (sqlite3_column_int64($0, 0), true) } }
+        return found.map { (t: $0.0, deleted: $0.1) }
+    }
+
+    /// Takes a record or a deletion from the sync folder when it is newer than this Mac's copy. Returns true if anything changed.
+    func applyRemote(id: String, record: String?, time: Int64) throws -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if let local = try localTime(id: id) {
+            if local.t > time { return false }
+            if local.t == time {
+                // Same time on both sides: settle it the same way on every device, so they agree.
+                if local.deleted || record == nil { return false }
+                var mine = ""
+                try run("SELECT rec FROM items WHERE id = ?", [id]) { mine = Database.text($0, 0) }
+                if mine >= record! { return false }
+            }
+        } else if record == nil {
+            try run("INSERT INTO tomb (id, t) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET t = excluded.t", [id, String(time)])
+            return false
+        }
+        if let record = record {
+            try run("INSERT INTO items (id, rec, t) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET rec = excluded.rec, t = excluded.t",
+                    [id, record, String(time)])
+            try run("DELETE FROM tomb WHERE id = ?", [id])
+        } else {
+            try run("DELETE FROM items WHERE id = ?", [id])
+            try run("INSERT INTO tomb (id, t) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET t = excluded.t", [id, String(time)])
+        }
+        return true
+    }
+
+    /// What the sync folder held for each record the last time it was read or written.
+    func remoteStamps() throws -> [String: (t: Int64, stamp: String)] {
+        var out: [String: (t: Int64, stamp: String)] = [:]
+        try run("SELECT id, t, stamp FROM remote", []) { out[Database.text($0, 0)] = (t: sqlite3_column_int64($0, 1), stamp: Database.text($0, 2)) }
+        return out
+    }
+
+    func setRemote(id: String, time: Int64, stamp: String) throws {
+        try run("INSERT INTO remote (id, t, stamp) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET t = excluded.t, stamp = excluded.stamp",
+                [id, String(time), stamp])
+    }
+
+    func forgetRemote(id: String? = nil) throws {
+        if let id = id { try run("DELETE FROM remote WHERE id = ?", [id]) } else { try exec("DELETE FROM remote;") }
+    }
+
+    /// Records and deletions on this Mac that are newer than what the sync folder holds.
+    func pendingUploads() throws -> [(id: String, record: String?, t: Int64)] {
+        lock.lock(); defer { lock.unlock() }
+        var out: [(id: String, record: String?, t: Int64)] = []
+        try run("SELECT i.id, i.rec, i.t FROM items i LEFT JOIN remote r ON r.id = i.id WHERE r.id IS NULL OR i.t > r.t", []) {
+            out.append((id: Database.text($0, 0), record: Database.text($0, 1), t: sqlite3_column_int64($0, 2)))
+        }
+        try run("SELECT b.id, b.t FROM tomb b LEFT JOIN remote r ON r.id = b.id WHERE r.id IS NOT NULL AND b.t > r.t", []) {
+            out.append((id: Database.text($0, 0), record: nil, t: sqlite3_column_int64($0, 1)))
+        }
+        return out
+    }
+
+    func count() throws -> Int {
+        var n = 0
+        try run("SELECT COUNT(*) FROM items", []) { n = Int(sqlite3_column_int64($0, 0)) }
+        return n
     }
 
     // MARK: SQLite helpers
@@ -86,6 +205,7 @@ final class Database {
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     private func exec(_ sql: String) throws {
+        lock.lock(); defer { lock.unlock() }
         var error: UnsafeMutablePointer<CChar>?
         if sqlite3_exec(db, sql, nil, nil, &error) != SQLITE_OK {
             let message = error.map { String(cString: $0) } ?? "unknown error"
@@ -95,6 +215,8 @@ final class Database {
     }
 
     private func run(_ sql: String, _ values: [String], row: ((OpaquePointer) -> Void)? = nil) throws {
+        // The page (main thread) and sync (a background queue) share this connection, one call at a time.
+        lock.lock(); defer { lock.unlock() }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let stmt = statement else {
             throw lastError()

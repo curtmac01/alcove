@@ -76,11 +76,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         true
     }
 
-    /// Lets the page save the note you're typing in before Folio quits.
+    /// Lets the page save the note you're typing in, and sync send it, before Folio quits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let web = web, !quitting else { return .terminateNow }
         quitting = true
-        web.flush { NSApp.reply(toApplicationShouldTerminate: true) }
+        web.flushAndSync { NSApp.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }
 
@@ -190,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             command("Export Note as Markdown", "exportmd"),
             command("Export Note as HTML", "exporthtml"),
             .separator(),
-            command("Import from Notesnook…", "import"),
+            command("Import Notes…", "import"),
             command("Export Encrypted Backup…", "backup"),
             command("Restore Encrypted Backup…", "restore"),
             command("Export All Notes as Markdown…", "exportall"),

@@ -36,6 +36,23 @@ This build is for Macs with Apple silicon (M1 or later), the same kind of Mac it
 - The Mac app doesn't share notes with the browser version. To bring notes over, open the browser version and use **Settings > Data > Encrypted Backup > Export**. Then, in the Mac app, use **File > Restore Encrypted Backup…** and enter that backup's password.
 - If you forget your password, the notes can't be recovered. Keep a backup somewhere safe.
 
+## iCloud Drive sync
+
+Turn it on in **Settings > Data > iCloud Drive Sync > Turn On** and pick a folder in iCloud Drive. Folio makes a folder named `Folio` inside it.
+
+- Each note, notebook, tag and setting goes into that folder as its own small file, still encrypted. iCloud only ever sees ciphertext. Your password file (wrapped with Argon2id, the same as on this Mac) goes there too, so another Mac can open the notes with your password.
+- On a second Mac, open Folio and choose **Have notes on another Mac? Use your iCloud Drive folder** on the first screen, pick the same folder, and unlock with your usual password.
+- If the second Mac already has notes with a different password, turning on sync there offers to combine them. You enter the password from the first Mac, and both Macs use it from then on. Matching notebooks and tags are merged, and the starter notes aren't doubled. Touch ID turns off on that Mac; turn it on again in Settings.
+- Folio syncs every 30 seconds, a moment after each change, when it comes to the front, and when it quits. When the same note changes on two Macs, the newer change wins.
+- No Apple Developer membership is needed, because you pick the folder yourself. The file layout is meant to be shared with an iPhone app later:
+
+```
+Folio/
+  folio-sync.json        {"app": "Folio", "format": 1}
+  keyring.json           {"t": <ms>, "v": "<wrapped keyring>"}
+  records/<hex id>.json  {"id", "t", "rec": "<sealed record>"} or {"id", "t", "del": true}
+```
+
 ## Touch ID
 
 Turn it on in **Settings > Security > Unlock with Touch ID**. Folio asks for your fingerprint once to turn it on. After that, the lock screen offers **Unlock with Touch ID**, and Folio asks for it when it opens. Your password always works too.
@@ -53,9 +70,10 @@ Turn it on in **Settings > Security > Unlock with Touch ID**. Folio asks for you
 | `Folio/WebController.swift` | Shows the interface, loads it from inside the app with no network, and handles Save and Open panels and links |
 | `Folio/Database.swift` | The SQLite database the encrypted records are kept in |
 | `Folio/TouchIDUnlock.swift` | Unlock with Touch ID |
+| `Folio/SyncEngine.swift` | iCloud Drive sync: one encrypted file per record in a folder you pick |
 | `Folio/Updater.swift` | Checks this GitHub repository for a newer, signed interface and installs it |
 | `Folio/web/` | Folio's interface: the same files as the browser version, minus the web font |
-| `Folio/Folio.entitlements` | Sandbox settings: Folio can only touch files you pick in a Save or Open panel |
+| `Folio/Folio.entitlements` | Sandbox settings: Folio can only touch files and folders you pick in a Save or Open panel, and can remember the sync folder |
 | `Folio/Assets.xcassets` | A placeholder app icon |
 
 ## Known limits in this first build
@@ -63,9 +81,10 @@ Turn it on in **Settings > Security > Unlock with Touch ID**. Folio asks for you
 - It hasn't been built on a Mac yet, so the first build may need small fixes.
 - Automatic updates need this repository to be public, because the app downloads updates without signing in to GitHub.
 - Passwords on Leaflets may not work in the Mac window. If they don't, Folio tells you so, and leaflets without a password still work.
-- If **File > Restore Encrypted Backup…** or **Import from Notesnook…** doesn't open a file picker, use the buttons in **Settings > Data** instead.
+- If **File > Restore Encrypted Backup…** or **Import Notes…** doesn't open a file picker, use the buttons in **Settings > Data** instead.
 - Copy Note as Markdown may show the text in a box to copy, instead of copying it straight away.
-- Sync with iCloud and an iPhone app are planned for later. Both need the Apple Developer membership ($99 a year).
+- An iPhone app is planned for later. Running it for more than 7 days, or sharing it, needs the Apple Developer membership ($99 a year).
+- Sync uses a folder you pick, so it works without the membership. A locked vault note can't be combined from a second Mac; move it out of the vault first.
 - The interface is the web version in a native window. Rebuilding every screen in SwiftUI is a possible later step.
 
 ## Updates

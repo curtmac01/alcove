@@ -234,7 +234,8 @@ function showLock(mode) {
     fields.innerHTML = `<input class="field" id="pw1" type="password" placeholder="Password (8+ characters)" autocomplete="new-password" aria-label="Password">
       <div class="meter"><i id="meter"></i></div>
       <input class="field" id="pw2" type="password" placeholder="Confirm password" autocomplete="new-password" aria-label="Confirm password">
-      <button class="btn primary wide" id="go">Create my notebook</button>`;
+      <button class="btn primary wide" id="go">Create my notebook</button>${syncH() ? `<button type="button" class="btn" id="joinsync" style="margin-top:14px;background:none;color:var(--ink3);font-weight:500;font-size:13px">Have notes on another Mac? Use your iCloud Drive folder</button>` : ''}`;
+    if ($('#joinsync')) $('#joinsync').onclick = () => syncJoinFromLock();
     $('#pw1').oninput = e => { const s = strength(e.target.value); const m = $('#meter'); m.style.width = (s + 1) * 20 + '%'; m.style.background = ['#f2455f', '#ff8a3d', '#f5b80c', '#46b85a', '#2fb3a3'][s]; };
     f.onsubmit = async e => {
       e.preventDefault();
@@ -1820,9 +1821,164 @@ async function updCheck(btn, note) {
   else say(r.message || "Couldn't check for updates.");
 }
 
+// ---------- iCloud Drive sync (Mac app only) ----------
+// The Mac app keeps a copy of every sealed record as its own small file in a folder you pick, and takes
+// in the files your other devices write there (see SyncEngine.swift). Notes stay encrypted in the folder.
+const syncH = () => window.webkit?.messageHandlers?.folioSync;
+async function syncCall(op) { const h = syncH(); if (!h) return null; return h.postMessage({ op }); }
+async function syncStatus() { try { return await syncCall('status'); } catch { return null; } }
+function syncLine(st) {
+  if (!st?.on) return 'Keep your notes the same on your Macs, and on iPhone later. Notes stay encrypted in iCloud.';
+  if (st.error) return `Couldn't sync: ${st.error}`;
+  const when = st.last ? (Date.now() - st.last < 60000 ? 'just now' : rel(st.last).toLowerCase()) : '';
+  return `On, in ${st.folder}${when ? `. Last synced ${when}` : ''}`;
+}
+const sameKeyring = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// Does the folder use the same data key as this Mac? Then its notes open with the cipher we already have.
+async function sameKey(recs, remoteKeyring) {
+  if (sameKeyring(remoteKeyring, keyring)) return true;
+  for (const r of recs.slice(0, 8)) { try { await C.openJSON(cipher, r, C.itemAD(r.id)); return true; } catch { /* try the next one */ } }
+  return false;
+}
+
+/** Settings > Data > Turn On: pick a folder, then start, or combine with notes already in it. */
+async function syncSetup() {
+  let info;
+  try { info = await syncCall('choose'); } catch (e) { return dialog({ title: "Couldn't Use That Folder", text: e?.message || String(e), ok: 'OK', cancel: null }); }
+  if (!info) return false;
+  if (info.state === 'empty') {
+    const v = await dialog({ title: 'Turn On iCloud Drive Sync?', text: `Folio will keep an encrypted copy of your notes in ${info.folder}. Turn on sync on your other Mac and pick the same folder to see your notes there too.`, ok: 'Turn On' });
+    if (!v) return false;
+    await commitBody(); await flush();
+    return syncStart();
+  }
+  if (!info.keyring) return dialog({ title: "Couldn't Use That Folder", text: "That Folio folder is missing its password file. Pick another folder, or turn on sync from your other Mac first.", ok: 'OK', cancel: null });
+  const remoteKeyring = JSON.parse(info.keyring);
+  await commitBody(); await flush();
+  let recs; try { recs = (await syncCall('peek')).map(s => JSON.parse(s)); } catch (e) { return dialog({ title: "Couldn't Read That Folder", text: e?.message || String(e), ok: 'OK', cancel: null }); }
+  if (await sameKey(recs, remoteKeyring)) return syncStart();
+  return syncJoin(remoteKeyring, recs, info);
+}
+
+/** The folder holds notes from another device with its own password: open them, then combine both sets. */
+async function syncJoin(remoteKeyring, recs, info) {
+  if (notes().some(n => n.locked)) return dialog({ title: 'Unlock Your Vault Notes First', text: 'That folder already has notes from another device. Before combining them with the notes here, move the notes in your private vault out of it (Unlock Note), then turn on sync again.', ok: 'OK', cancel: null });
+  let rc = null;
+  const v = await dialog({ title: 'Combine With Your Other Notes?', text: `${recs.length ? `${info.folder} already has ${recs.length} encrypted item${recs.length === 1 ? '' : 's'} from another device.` : `${info.folder} was set up by another device.`} Enter the password you use there. Folio adds the notes from this Mac to them, and from then on both devices use that password.`,
+    fields: Object.assign([{ id: 'pw', label: 'Password on Your Other Device', type: 'password' }], { validate: async v => { try { rc = await C.openKeyring(remoteKeyring, v.pw); return null; } catch (e) { return e.message === 'Wrong password' ? "That password didn't open those notes." : e.message; } } }), ok: 'Combine' });
+  if (!v || !rc) return false;
+  const theirs = new Map();
+  for (const r of recs) { try { theirs.set(r.id, await C.openJSON(rc, r, C.itemAD(r.id))); } catch { /* not readable with that password: left alone */ } }
+  if (recs.length && !theirs.size) { rc.wipe(); return dialog({ title: "Couldn't Open Those Notes", text: "The password worked, but the notes in that folder didn't open with it. Nothing was changed.", ok: 'OK', cancel: null }); }
+  const { keep, drop } = syncMergePlan(theirs);
+  for (const o of keep) await store.put({ id: o.id, ...(await C.sealJSON(rc, o, C.itemAD(o.id))) });
+  for (const id of drop) await store.del(id);
+  await store.setMeta('keyring', remoteKeyring);
+  keyring = remoteKeyring; cipher.wipe(); cipher = rc; dirty.clear();
+  lockVault(true); items.clear();
+  for (const [id, o] of theirs) items.set(id, o);
+  for (const o of keep) items.set(o.id, o);
+  await bioOff();
+  sel = null; tabs = []; act = -1; loadedId = null; $('#tabbar').innerHTML = '';
+  enterApp();
+  const ok = await syncStart(true);
+  if (ok) toast(`Notes combined. Use your other device's password from now on${(await bioStatus()).available ? ', and turn Touch ID on again in Settings' : ''}.`);
+  return ok;
+}
+
+/** Which of this Mac's items to keep (with notebooks and tags matched to theirs) and which to drop. */
+function syncMergePlan(theirs) {
+  const T = [...theirs.values()];
+  const ts = T.find(o => o.type === 'settings'), ms = settings();
+  const map = new Map(); // this Mac's notebook or tag id -> the matching one in the folder
+  const isNb = id => theirs.get(id)?.type === 'notebook';
+  if (ts) {
+    for (const k of ['journalNb', 'dailyNb', 'templatesNb']) if (ms[k] && isNb(ts[k])) map.set(ms[k], ts[k]);
+    for (const p of Object.keys(PERIODS)) { const a = ms.periodic?.[p]?.nb, b = ts.periodic?.[p]?.nb; if (a && isNb(b)) map.set(a, b); }
+  }
+  const depth = nb => { let d = 0; for (let p = nb.parentId; p && d < 64; p = items.get(p)?.parentId) d++; return d; };
+  const tNbs = T.filter(o => o.type === 'notebook');
+  for (const nb of all('notebook').sort((a, b) => depth(a) - depth(b))) {
+    if (map.has(nb.id)) continue;
+    const parent = nb.parentId ? (map.get(nb.parentId) ?? nb.parentId) : null;
+    const m = tNbs.find(t => t.title === nb.title && (t.parentId || null) === parent && ![...map.values()].includes(t.id));
+    if (m) map.set(nb.id, m.id);
+  }
+  for (const t of all('tag')) { const m = T.find(o => o.type === 'tag' && o.title === t.title); if (m) map.set(t.id, m.id); }
+  const R = id => map.get(id) ?? id;
+  const tNotes = T.filter(o => o.type === 'note' && !o.deletedAt);
+  const sameList = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+  const keep = [], drop = [];
+  for (const o of items.values()) {
+    let c = o;
+    if (map.has(o.id) || (o.type === 'settings' && ts) || (o.type === 'vault' && T.some(x => x.type === 'vault'))) { drop.push(o.id); continue; }
+    if (o.type === 'note') {
+      c = { ...o, notebooks: (o.notebooks || []).map(R), tags: (o.tags || []).map(R) };
+      const untouchedWelcome = !o.locked && o.title === 'Welcome to Folio' && o.html === WELCOME_HTML;
+      const twin = tNotes.some(t => t.title === c.title && t.html === c.html && sameList(t.notebooks || [], c.notebooks));
+      if ((untouchedWelcome && tNotes.length) || twin) { drop.push(o.id); continue; }
+    } else if (o.type === 'notebook') c = { ...o, parentId: o.parentId ? R(o.parentId) : null };
+    else if (o.type === 'settings') {
+      c = { ...o };
+      for (const k of ['journalNb', 'dailyNb', 'templatesNb', 'defaultNb', 'homepage']) if (c[k]) c[k] = R(c[k]);
+    }
+    keep.push(c);
+  }
+  return { keep, drop };
+}
+
+async function syncStart(quiet) {
+  try { const st = await syncCall('start'); if (!quiet) toast(st?.error ? `Sync is on, but: ${st.error}` : 'iCloud Drive sync is on'); return true; }
+  catch (e) { dialog({ title: "Couldn't Turn On Sync", text: e?.message || String(e), ok: 'OK', cancel: null }); return false; }
+}
+
+/** The lock screen on a new Mac: use the notes already in an iCloud Drive folder. */
+async function syncJoinFromLock() {
+  const msg = $('#lockmsg');
+  let info;
+  try { info = await syncCall('choose'); } catch (e) { msg.textContent = e?.message || String(e); return; }
+  if (!info) return;
+  if (info.state !== 'existing' || !info.keyring) { msg.textContent = 'That folder has no Folio notes yet. Create your password here, then turn on sync in Settings, under Data.'; return; }
+  busy(true, 'Getting your notes…');
+  try {
+    await syncCall('start');
+    keyring = await store.getMeta('keyring');
+    if (!keyring) throw new Error("Folio couldn't read the password file in that folder.");
+    showLock('unlock');
+    $('#locktext').textContent = 'Enter the password you use on your other device.';
+  } catch (e) { msg.textContent = e?.message || String(e); }
+  finally { busy(false); }
+}
+
+/** The Mac app calls this when the sync folder brought changes. */
+window.folioSyncChanged = async (ids, keyChanged) => {
+  if (keyChanged) { try { keyring = await store.getMeta('keyring') || keyring; } catch { /* keep the one we have */ } }
+  if (!cipher || !ids?.length) return;
+  const recs = new Map((await store.all()).map(r => [r.id, r]));
+  let changed = false, openChanged = false;
+  for (const id of ids) {
+    // Not yet saved here, or being typed in right now: this Mac's copy is newer and goes out next.
+    if (dirty.has(id) || (id === sel && bodyTimer)) continue;
+    const r = recs.get(id);
+    if (!r) { if (items.delete(id)) changed = true; } else {
+      try { items.set(id, await C.openJSON(cipher, r, C.itemAD(id))); changed = true; } catch { continue; }
+    }
+    if (id === sel) openChanged = true;
+  }
+  if (!changed) return;
+  if (openChanged) { loadedId = null; if (openLocked?.id === sel) openLocked = null; if (sel && !items.has(sel)) sel = null; }
+  renderSide(); renderList(); if (openChanged) renderEditor();
+};
+
+async function syncOff() {
+  const v = await dialog({ title: 'Turn Off iCloud Drive Sync?', text: 'Your notes stay on this Mac and in the folder. Changes stop going between your devices.', ok: 'Turn Off' });
+  if (!v) return false;
+  await syncCall('off'); return true;
+}
+
 // ---------- settings ----------
 async function openSettings(pane = 'general') {
-  const s = settings(); const vm = vaultMeta(); const bio = await bioStatus(); const upd = await updStatus();
+  const s = settings(); const vm = vaultMeta(); const bio = await bioStatus(); const upd = await updStatus(); const sy = syncH() ? await syncStatus() : null;
   const opt = (id, val, list) => `<select id="${id}">${list.map(([v, l]) => `<option value="${v}" ${v == val ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const sw = (id, on, label) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} aria-label="${esc(label || '')}"><span></span></label>`;
   const line = (label, help, ctrl, extra = '') => `<div class="line"${extra}><div>${label}${help ? `<small>${help}</small>` : ''}</div>${ctrl}</div>`;
@@ -1890,6 +2046,7 @@ async function openSettings(pane = 'general') {
 `],
     ['data', 'Data', 'dl', `
   ${line('Keep Deleted Notes For', 'Then they are removed from Trash', opt('s_td', s.trashDays, [[7, '7 days'], [30, '30 days']]))}
+  ${sy ? line('iCloud Drive Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
   ${line('Encrypted Backup', 'A copy of everything, still locked with your password', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_bk">Export</button><button type="button" class="btn" id="s_rs">Restore</button></span>')}
   ${line('All Notes as Markdown', 'Plain text, readable by anyone with the file', '<button type="button" class="btn" id="s_md">Export</button>')}
   ${line('Import Notes', 'From Day One, Journey, Diarium, Daylio, Evernote, Google Keep, Bear, Obsidian, Notesnook and more', '<button type="button" class="btn" id="s_nn">Import</button>')}
@@ -1984,6 +2141,13 @@ async function openSettings(pane = 'general') {
     $f('#s_vt').onchange = e => { s.vaultTimeout = +e.target.value; save(s); if (vaultC) armVault(); };
     $f('#s_td').onchange = e => { s.trashDays = +e.target.value; save(s); };
     $f('#s_bk').onclick = exportBackup;
+    if ($f('#s_syncon')) $f('#s_syncon').onclick = async () => { f.close(); if (await syncSetup()) openSettings('data'); };
+    if ($f('#s_syncoff')) $f('#s_syncoff').onclick = async () => { f.close(); await syncOff(); openSettings('data'); };
+    if ($f('#s_syncnow')) $f('#s_syncnow').onclick = async e => {
+      const b = e.currentTarget; b.disabled = true; b.textContent = 'Syncing…';
+      let st; try { st = await syncCall('now'); } catch (err) { st = { on: true, error: err?.message || String(err) }; }
+      b.disabled = false; b.textContent = 'Sync Now'; const t = $f('#s_synctext'); if (t) t.textContent = syncLine(st);
+    };
     if ($f('#s_reveal')) $f('#s_reveal').onclick = () => window.webkit?.messageHandlers?.folioStore?.postMessage({ op: 'reveal' });
     if ($f('#s_bio')) $f('#s_bio').onchange = async e => {
       const box = e.target; box.disabled = true;
@@ -2839,6 +3003,7 @@ function commandList() {
   // Settings and help
   add('settings', 'Open Settings', 'Settings', () => openSettings(), { icon: 'gear' });
   for (const [k, l] of [['general', 'General'], ['appearance', 'Appearance'], ['daily', 'Daily Notes'], ['calendar', 'Calendar'], ['templates', 'Templates'], ['security', 'Security'], ['data', 'Data']]) add('set-' + k, `Settings: ${l}`, 'Settings', () => openSettings(k), { icon: 'gear' });
+  if (syncH()) add('syncnow', 'Sync Now', 'Data', async () => { const st = await syncStatus(); if (!st?.on) return openSettings('data'); const r = await syncCall('now').catch(e => ({ error: e?.message || String(e) })); toast(r?.error ? `Couldn't sync: ${r.error}` : 'Synced'); }, { icon: 'gear' });
   if (updH()) add('updates', 'Check for Updates', 'Settings', () => updCheck(), { icon: 'gear' });
   add('keys', 'Show Keyboard Shortcuts', 'Help', shortcutsHelp, { icon: 'cmd' });
   return C2.filter(c => c.when);
