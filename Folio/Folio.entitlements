@@ -10,5 +10,15 @@
 	<true/>
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<!-- Lets the sandboxed app reach Sparkle's installer helper (whole-app updates). -->
+	<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
+	<array>
+		<string>app.folionotes.Folio-spks</string>
+		<string>app.folionotes.Folio-spki</string>
+	</array>
+	<!-- Folio is signed without an Apple Developer certificate, so it can't check Sparkle's own signature as
+	     "from the same team". Updates are checked by Folio's Ed25519 key instead (AppUpdates.swift). -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
 </dict>
 </plist>

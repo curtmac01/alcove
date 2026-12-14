@@ -1,0 +1,123 @@
+# Builds the Folio Mac app on one of GitHub's Macs and publishes Folio.dmg (to install) and
+# Folio.zip (for Folio > Check for Updates…) on the Releases page. Runs when a tag like
+# mac-v1.0 is pushed, or by hand from the Actions tab. A push to the mac-ci branch only builds.
+#
+# The app is signed "ad hoc" (no Apple Developer membership), so macOS asks once, the first time
+# it's opened, before it runs. Updates are protected by Folio's own Ed25519 key instead: the
+# signature in updates/appcast.xml is made outside GitHub, so this workflow never sees the key.
+name: Mac app release
+
+on:
+  push:
+    tags: ['mac-v*']
+    branches: ['mac-ci']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag, like mac-v1.0'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use the newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          echo "Using $XC"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+
+      - name: Build Folio.app
+        run: |
+          set -o pipefail
+          xcodebuild -project Folio.xcodeproj -scheme Folio -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath build \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build | tee build.log | grep -E 'error:|warning:|BUILD' || true
+          test -d build/Build/Products/Release/Folio.app
+
+      - name: Sign ad hoc, the same way every time
+        run: |
+          set -e
+          APP=build/Build/Products/Release/Folio.app
+          FW="$APP/Contents/Frameworks/Sparkle.framework"
+          test -d "$FW" || { echo "Sparkle.framework is missing from the app"; exit 1; }
+          V="$FW/Versions/B"
+          [ -d "$V/XPCServices/Installer.xpc" ] && codesign -f -s - -o runtime "$V/XPCServices/Installer.xpc"
+          [ -d "$V/XPCServices/Downloader.xpc" ] && codesign -f -s - -o runtime --preserve-metadata=entitlements "$V/XPCServices/Downloader.xpc"
+          [ -e "$V/Autoupdate" ] && codesign -f -s - -o runtime "$V/Autoupdate"
+          [ -d "$V/Updater.app" ] && codesign -f -s - -o runtime "$V/Updater.app"
+          codesign -f -s - -o runtime "$FW"
+          # A fixed designated requirement (just the bundle id), so each new version counts as the
+          # same app to macOS and its data stays Folio's.
+          codesign -f -s - -o runtime --entitlements Folio/Folio.entitlements \
+            -r='=designated => identifier "app.folionotes.Folio"' "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -d -r- "$APP"
+          codesign -d --entitlements - "$APP"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' \
+            -c 'Print :SUFeedURL' -c 'Print :SUPublicEDKey' "$APP/Contents/Info.plist"
+
+      - name: Make Folio.zip and Folio.dmg
+        run: |
+          set -e
+          APP=build/Build/Products/Release/Folio.app
+          mkdir -p out
+          ditto -c -k --sequesterRsrc --keepParent "$APP" out/Folio.zip
+          if python3 -m pip install --quiet --break-system-packages 'dmgbuild>=1.6' && \
+             python3 -m dmgbuild -s tools/dmg-settings.py -D app="$APP" Folio out/Folio.dmg; then
+            echo "Made the DMG with dmgbuild"
+          else
+            echo "dmgbuild failed; making a plain DMG"
+            mkdir -p dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
+            hdiutil create -volname Folio -srcfolder dmg -ov -format UDZO out/Folio.dmg
+          fi
+          hdiutil verify out/Folio.dmg
+          VER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+          ls -l out
+          shasum -a 256 out/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Folio-${{ env.VER }}
+          path: out/
+          retention-days: 14
+
+      - name: Publish on the Releases page
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          cat > notes.md <<NOTES
+          Folio $VER for Mac (build $BUILD).
+
+          **New install:** download Folio.dmg, open it and drag Folio to Applications. The first time you open it, macOS says it can't check the app; open System Settings > Privacy & Security and choose Open Anyway. After that it opens normally.
+
+          **Already have Folio 1.0 or later:** choose Folio > Check for Updates…. Folio.zip is the file it installs.
+          NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/Folio.dmg out/Folio.zip --clobber
+          else
+            gh release create "$TAG" out/Folio.dmg out/Folio.zip --title "Folio $VER" --notes-file notes.md
+          fi
+
+      - name: Keep the build log if it failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 7

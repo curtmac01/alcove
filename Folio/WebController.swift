@@ -18,6 +18,10 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     private let files: BundleSchemeHandler
     private let touchID = TouchIDUnlock()
     let updater: Updater
+    /// Whole-app updates (Sparkle). Set by AppDelegate.
+    var appUpdates: AppUpdates? {
+        didSet { appUpdates?.automatic = updater.automatic }
+    }
     let sync: SyncEngine
     private let shared = SharedNotes()
     private var updateTimer: Timer?
@@ -78,6 +82,8 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             case .ready(let version):
                 notifyPage("folioUpdateReady", version)
             case .needsNewApp(let version):
+                // This version needs a new Folio app: Sparkle offers it in its own window.
+                if let appUpdates = self.appUpdates { appUpdates.checkInBackground(); return }
                 let key = "newAppNotice"
                 if UserDefaults.standard.integer(forKey: key) != version {
                     UserDefaults.standard.set(version, forKey: key)
@@ -102,10 +108,13 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         }
     }
 
-    /// Folio > Check for Updates…
+    /// Folio > Check for Updates…: a newer copy of the pages first (it only needs a reload), then a new Folio app.
     func checkForUpdatesFromMenu() {
         Task { @MainActor in
             let outcome = await updater.check()
+            if let appUpdates = appUpdates {
+                if case .ready = outcome {} else { appUpdates.checkNow(); return }
+            }
             let alert = NSAlert()
             switch outcome {
             case .upToDate(let version):
@@ -140,13 +149,15 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     private func update(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
         func state() -> [String: Any] {
             ["version": updater.servingVersion, "ready": updater.readyVersion.map { $0 as Any } ?? NSNull(),
-             "auto": updater.automatic, "configured": updater.configured, "shell": Updater.shellVersion]
+             "auto": updater.automatic, "configured": updater.configured, "shell": Updater.shellVersion,
+             "appUpdates": appUpdates != nil]
         }
         switch body["op"] as? String ?? "" {
         case "status":
             reply(state(), nil)
         case "setAuto":
             updater.automatic = body["on"] as? Bool ?? true
+            appUpdates?.automatic = updater.automatic
             reply(state(), nil)
         case "check":
             Task { @MainActor in
@@ -163,7 +174,11 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         case "install":
             reply(true, nil)
             DispatchQueue.main.async { [weak self] in self?.installUpdate() }
+        case "checkApp":
+            appUpdates?.checkNow()
+            reply(appUpdates != nil, nil)
         case "openRepo":
+            if let appUpdates = appUpdates { appUpdates.checkNow(); reply(true, nil); return }
             if updater.configured, let url = URL(string: "https://github.com/\(Updater.repository)") { NSWorkspace.shared.open(url) }
             reply(true, nil)
         default:

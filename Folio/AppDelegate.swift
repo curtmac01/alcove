@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var web: WebController?
     private let dragStrip = DragStrip()
+    private lazy var appUpdates = AppUpdates()
     private var quitting = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -29,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let web = WebController(database: database)
         self.web = web
+        web.appUpdates = appUpdates
         NSApp.mainMenu = buildMenu()
 
         let window = NSWindow(
