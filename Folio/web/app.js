@@ -209,19 +209,27 @@ function dialog({ title, text, fields = [], ok = 'OK', cancel = 'Cancel', danger
   });
 }
 
-const fmtTime = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+// Settings > General > Date and Time: how dates, weekdays and times show around Folio.
+// (Daily, weekly and other periodic notes are named by their own formats under Daily Notes.)
+const APP_DATE_FMTS = ['MM-DD-YYYY', 'DD-MM-YYYY', 'YYYY-MM-DD', 'MM/DD/YYYY', 'DD/MM/YYYY', 'YYYY/MM/DD', 'MMM D, YYYY', 'D MMM YYYY'];
+const setv = (k, d) => { const v = settings()?.[k]; return v === undefined ? d : v; };
+const appDateFmt = () => { const f = setv('dateFormat', 'MM-DD-YYYY'); return APP_DATE_FMTS.includes(f) ? f : 'MM-DD-YYYY'; };
+const fmtDay = d => fmtDate(new Date(d), appDateFmt());
+const fmtWeekday = (d, long = setv('dayFormat', 'short') === 'long') => new Date(d).toLocaleDateString(calLocale(), { weekday: long ? 'long' : 'short' });
+const hour12 = () => { const t = setv('timeFormat', 'system'); return t === '12' ? true : t === '24' ? false : undefined; };
+const fmtTime = ms => { const h = hour12(); return new Date(ms).toLocaleTimeString([], h === undefined ? { hour: 'numeric', minute: '2-digit' } : { hour: h ? 'numeric' : '2-digit', minute: '2-digit', hour12: h }); };
 function rel(ms) {
   if (!ms) return '';
   const d = new Date(ms), n = new Date(), day = 864e5;
   const sd = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
   if (ms >= sd) return fmtTime(ms);
   if (ms >= sd - day) return 'Yesterday';
-  return d.toLocaleDateString([], d.getFullYear() === n.getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+  return fmtDay(d);
 }
 function whenLabel(ms) {
   const d = new Date(ms), n = new Date(); const sd = new Date(n.getFullYear(), n.getMonth(), n.getDate());
   const dd = new Date(d.getFullYear(), d.getMonth(), d.getDate()); const diff = Math.round((dd - sd) / 864e5);
-  const day = diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : diff === -1 ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  const day = diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : diff === -1 ? 'Yesterday' : `${fmtWeekday(d)}, ${fmtDay(d)}`;
   return day + ' at ' + fmtTime(ms);
 }
 const toLocalInput = ms => { const d = new Date(ms); const p = x => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
@@ -344,7 +352,8 @@ function enterApp() {
   $('#pw1') && ($('#pw1').value = ''); $('#pw2') && ($('#pw2').value = '');
   if (!settings()) save({ id: C.uid(), type: 'settings', autolock: 15, vaultTimeout: 10, trashDays: 7, sort: 'edited' });
   const keep = settings().trashDays * 864e5;
-  for (const n of notes()) if (n.deletedAt && Date.now() - n.deletedAt > keep) removeItem(n.id);
+  if (keep > 0) for (const n of notes()) if (n.deletedAt && Date.now() - n.deletedAt > keep) removeItem(n.id);
+  const dt = settings().defaultTab; if (dt && dt !== 'last') uiState().sideTab = dt;
   for (const n of notes()) if (n.daily && n.title === longDate(n.daily)) { n.title = dailyTitle(n.daily); save(n); }
   for (const n of notes()) if (!n.deletedAt && !n.locked && n.title === 'Welcome to Folio' && ((n.html || '').includes(OLD_WELCOME_MARK) || n.html === PREV_WELCOME)) { n.html = WELCOME_HTML; n.text = new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent; save(n); }
   for (const l of all('leaflet')) if (l.v !== 2) removeItem(l.id);
@@ -1350,7 +1359,7 @@ function rowHTML(n) {
   const nbs = n.notebooks.map(id => items.get(id)?.title).filter(Boolean);
   const tags = n.tags.map(id => items.get(id)?.title).filter(Boolean);
   const meta = [];
-  if (view.kind === 'trash') { const left = Math.max(0, Math.ceil((n.deletedAt + settings().trashDays * 864e5 - Date.now()) / 864e5)); meta.push(`<span>Deleted ${esc(rel(n.deletedAt))} · ${left} day${left === 1 ? '' : 's'} left</span>`); }
+  if (view.kind === 'trash') { const td = settings().trashDays, left = Math.max(0, Math.ceil((n.deletedAt + td * 864e5 - Date.now()) / 864e5)); meta.push(`<span>Deleted ${esc(rel(n.deletedAt))}${td > 0 ? ` · ${left} day${left === 1 ? '' : 's'} left` : ''}</span>`); }
   else meta.push(`<span>${esc(rel(n.updatedAt))}</span>`);
   if (view.kind !== 'notebook') nbs.slice(0, 1).forEach(b => meta.push(`<span class="chip">${ic('folder', 'currentColor', 11)}${esc(b)}</span>`));
   tags.slice(0, 3).forEach(t => meta.push(`<span class="chip">#${esc(t)}</span>`));
@@ -1558,21 +1567,72 @@ body.addEventListener('click', e => {
 body.addEventListener('keydown', e => {
   if (e.key === 'Enter') { setTimeout(() => { const li = curBlock()?.closest?.('ul.checklist > li'); if (li && !li.textContent.trim()) li.dataset.checked = 'false'; }, 0); }
   if (e.key === 'Tab') { e.preventDefault(); document.execCommand(e.shiftKey ? 'outdent' : 'indent'); }
-  if (e.key !== ' ') return;
+  if (e.key !== ' ' || !mdOn()) return;
   const s = getSelection(); if (!s.isCollapsed) return;
   const node = s.anchorNode; if (node?.nodeType !== 3) return;
   const blk = curBlock(); const first = blk ? (function f(n) { for (const c of n.childNodes) { if (c.nodeType === 3 && c.textContent) return c; if (c.nodeType === 1) { const r = f(c); if (r) return r; } } return null; })(blk) : null;
   if (blk && first !== node) return;
   const before = node.textContent.slice(0, s.anchorOffset);
-  const map = { '#': 'h1', '##': 'h2', '###': 'h3', '-': 'ul', '*': 'ul', '1.': 'ol', '[]': 'check', '[ ]': 'check', '>': 'blockquote', '```': 'pre' };
+  const map = { '#': 'h1', '##': 'h2', '###': 'h3', '-': 'ul', '*': 'ul', '1.': 'ol', '[]': 'check', '[ ]': 'check', '>': 'blockquote', '```': 'pre', '---': 'hr' };
   const act = map[before]; if (!act) return;
   e.preventDefault();
   node.textContent = node.textContent.slice(s.anchorOffset);
   const r = document.createRange(); r.setStart(node, 0); r.collapse(true); s.removeAllRanges(); s.addRange(r);
-  if (act === 'ul') document.execCommand('insertUnorderedList'); else if (act === 'ol') document.execCommand('insertOrderedList'); else if (act === 'check') run('checklist'); else document.execCommand('formatBlock', false, act);
+  if (act === 'ul') document.execCommand('insertUnorderedList'); else if (act === 'ol') document.execCommand('insertOrderedList'); else if (act === 'check') run('checklist'); else if (act === 'hr') document.execCommand('insertHorizontalRule'); else document.execCommand('formatBlock', false, act);
   bodyChanged();
 });
+// Markdown shortcuts as you type (Settings > General > Markdown Shortcuts): **bold**, *italic* or _italic_,
+// ~~strikethrough~~ and `code` turn into formatting when you type the closing mark.
+const mdOn = () => settings()?.mdShortcuts !== false;
+const MD_INLINE = [
+  [/\*\*([^*\s](?:[^*]*[^*\s])?)\*\*$/, 'strong', 2],
+  [/~~([^~\s](?:[^~]*[^~\s])?)~~$/, 's', 2],
+  [/`([^`]+)`$/, 'code', 1],
+  [/(?:^|[^*\w])\*([^*\s](?:[^*]*[^*\s])?)\*$/, 'em', 1],
+  [/(?:^|[^_\w])_([^_\s](?:[^_]*[^_\s])?)_$/, 'em', 1],
+];
+function mdInline(e) {
+  if (e.inputType !== 'insertText' || !/^[*_~`]$/.test(e.data || '') || !mdOn()) return false;
+  const s = getSelection(); if (!s.rangeCount || !s.isCollapsed) return false;
+  const node = s.anchorNode; if (node?.nodeType !== 3 || !body.contains(node)) return false;
+  if (node.parentElement?.closest('pre, code, a')) return false;
+  const end = s.anchorOffset, before = node.textContent.slice(0, end);
+  for (const [re, tag, ml] of MD_INLINE) {
+    const m = before.match(re); if (!m) continue;
+    const start = end - m[1].length - 2 * ml;
+    const r = document.createRange(); r.setStart(node, start); r.setEnd(node, end); r.deleteContents();
+    const el = document.createElement(tag); el.textContent = m[1]; r.insertNode(el);
+    // A zero-width space after the new mark keeps what you type next as plain text.
+    const after = document.createTextNode('\u200b'); el.after(after);
+    const c = document.createRange(); c.setStart(after, 1); c.collapse(true); s.removeAllRanges(); s.addRange(c);
+    return true;
+  }
+  return false;
+}
+body.addEventListener('input', e => { if (mdInline(e)) bodyChanged(); });
 function bodyChanged() { setSaving(true); clearTimeout(bodyTimer); bodyTimer = setTimeout(commitBody, 400); }
+// A note you leave untitled gets a title from Settings > General > Title Format once you type in it.
+// $date$ and $time$ come from when the note was made, so they don't change; $headline$ follows the
+// first line until you type a title yourself. Locked notes never use their first line, since titles
+// show while the vault is closed.
+const TITLE_KEYS = [['$date$', 'Current date.'], ['$time$', 'Current time.'], ['$timestamp$', 'Full date and time without any spaces or other symbols (for example 202612141530).'], ['$count$', 'Number of notes + 1.'], ['$headline$', 'Use the first line of the note as the title.'], ['$day$', 'Current day (for example Monday).']];
+const titleFmt = () => { const f = settings()?.titleFormat; return typeof f === 'string' ? f : '$date$'; };
+function autoTitle(n, text = n.text || '') {
+  const f = titleFmt().trim(); if (!f) return '';
+  const d = new Date(n.createdAt || Date.now()), p2 = x => String(x).padStart(2, '0');
+  const head = () => n.locked ? '' : (text.split('\n').map(x => x.replace(/\u200b/g, '').trim()).find(Boolean) || '').slice(0, 100);
+  const count = () => { if (!n.autoCount) { const t = templatesNb(); n.autoCount = notes().filter(x => !x.deletedAt && x.id !== n.id && !(t && x.notebooks?.includes(t))).length + 1; } return String(n.autoCount); };
+  return f.replace(/\$(date|time|timestamp|count|headline|day)\$/g, (_, k) =>
+    k === 'date' ? fmtDay(d) : k === 'time' ? fmtTime(d) : k === 'day' ? fmtWeekday(d, true) : k === 'count' ? count() : k === 'headline' ? head()
+      : `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}${p2(d.getHours())}${p2(d.getMinutes())}`).replace(/\s+/g, ' ').trim();
+}
+function applyAutoTitle(n, text) {
+  if (n.daily || n.period || n.deletedAt || (n.title && !n.autoTitle) || !text.replace(/\u200b/g, '').trim()) return;
+  const t = autoTitle(n, text); if (!t || t === n.title) return;
+  n.title = t; n.autoTitle = true;
+  if (sel === n.id) $('#title').value = t;
+  renderCrumb(); relinkTitles(n); renderTabs();
+}
 async function commitBody() {
   clearTimeout(bodyTimer); bodyTimer = null;
   const n = sel && items.get(sel); if (!n || n.deletedAt) return;
@@ -1586,9 +1646,10 @@ async function commitBody() {
     snapshot(n);
     n.html = html; n.text = text;
   }
+  applyAutoTitle(n, text);
   touch(n); renderFoot();
 }
-$('#title').addEventListener('input', e => { const n = items.get(sel); if (!n || n.deletedAt) return; if (!n.locked && Date.now() - (n.updatedAt || 0) > VERSION_GAP) snapshot(n); n.title = e.target.value; touch(n); renderCrumb(); relinkTitles(n); clearTimeout(blT); blT = setTimeout(renderBacklinks, 700); });
+$('#title').addEventListener('input', e => { const n = items.get(sel); if (!n || n.deletedAt) return; if (!n.locked && Date.now() - (n.updatedAt || 0) > VERSION_GAP) snapshot(n); n.title = e.target.value; delete n.autoTitle; touch(n); renderCrumb(); relinkTitles(n); clearTimeout(blT); blT = setTimeout(renderBacklinks, 700); });
 let blT = null;
 $('#title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); body.focus(); } });
 
@@ -1640,6 +1701,7 @@ function renderEditor() {
   if (!n) { loadedId = null; $('#crumb').innerHTML = ''; $('#edicons').innerHTML = ''; $('#app').classList.remove('editing'); return; }
   const ro = !!n.deletedAt;
   $('#title').value = n.title; $('#title').readOnly = ro;
+  $('#title').placeholder = (!n.daily && !n.period && autoTitle(n, '')) || 'Title';
   renderCrumb(); renderEditorIcons(); renderMeta();
   const ln = $('#lockednote'), content = $('#edcontent');
   if (n.locked && !(openLocked?.id === n.id && vaultC)) {
@@ -2361,6 +2423,17 @@ async function openSettings(pane = 'general') {
   ${line('Only the First Time Each Day', 'On: the first time you open Folio each day. Later that day Folio goes back to the note you had open. Off: every time you unlock Folio.', sw('s_startonce', s.startOnce !== false, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
   ${line('Default Notebook', 'New notes made outside a notebook go here', opt('s_defnb', defaultNb() || '', [['', 'None'], ...nbList]))}
   ${line('Show Note Counts', 'Numbers beside each item in the sidebar', sw('s_counts', s.sideCounts !== false, 'Show note counts in the sidebar'))}
+  ${line('Default Sidebar Tab', 'The sidebar tab Folio opens on', opt('s_deftab', s.defaultTab || 'last', [['last', 'Last Used'], ['home', 'Home'], ['notebooks', 'Notebooks'], ['tags', 'Tags and Colors']]))}
+  <div class="phead"><span>Editor</span></div>
+  ${line('Markdown Shortcuts', 'Use markdown shortcuts in the editor: # heading, - list, [ ] checklist, &gt; quote, --- line, **bold**, *italic*, ~~strikethrough~~ and `code`', sw('s_mdsc', s.mdShortcuts !== false, 'Use markdown shortcuts in the editor'))}
+  <div class="line col"><div>Title Format<small>Choose how new note titles are formatted when you leave the title empty. Leave this empty to keep Untitled.</small></div>
+  <input class="field" id="s_titlefmt" value="${esc(titleFmt())}" placeholder="Untitled" spellcheck="false" autocomplete="off" aria-label="Title format">
+  <small class="tkeys">Use the following keys to format the title:<br>${TITLE_KEYS.map(([k, d]) => `<code>${k}</code> ${esc(d)}`).join('<br>')}<br>Right now it looks like this: <b class="prev" id="s_titleprev">${esc(autoTitle({ createdAt: Date.now() }, 'First line of the note') || 'Untitled')}</b></small></div>
+  <div class="phead"><span>Date and Time</span></div>
+  ${line('Date Format', 'Choose how dates show around Folio. Daily notes are named by their own format under Daily Notes.', opt('s_appdf', appDateFmt(), APP_DATE_FMTS.map(f => [f, esc(`${f}  ·  ${fmtDate(now, f)}`)])))}
+  ${line('Day Format', 'Choose how days of the week show', opt('s_dayfmt', s.dayFormat || 'short', [['short', `Short (${esc(fmtWeekday(now, false))})`], ['long', `Long (${esc(fmtWeekday(now, true))})`]]))}
+  ${line('Time Format', 'Choose how times show', opt('s_timefmt', s.timeFormat || 'system', [['system', 'Match System'], ['12', `12-hour (${esc(new Date(now).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }))})`], ['24', `24-hour (${esc(new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }))})`]]))}
+  ${line('Start Week On', 'The first day of the week in the calendar', opt('s_ws2', ds('weekStart'), [['locale', `Locale Default (${esc(wsName(localeWeekStart(calLocale())))})`], ...[0, 1, 2, 3, 4, 5, 6].map(i => [String(i), esc(wsName(i))])]))}
   ${upd ? `${line('Updates', `<span id="s_updnote">${upd.ready ? `Version ${upd.ready} is ready.` : `You have version ${upd.version}.`}</span>`, upd.ready ? '<button type="button" class="btn" id="s_upd" data-ready>Reload Now</button>' : '<button type="button" class="btn" id="s_upd">Check Now</button>')}
   ${line('Check Automatically', 'Looks for a new version every few hours. GitHub only sees that a copy of Folio checked, never your notes.', sw('s_updauto', !!upd.auto, 'Check for updates automatically'))}` : ''}`],
     ['appearance', 'Appearance', 'paint', `
@@ -2398,7 +2471,7 @@ async function openSettings(pane = 'general') {
   ${line('Keep Vault Open For', 'After this, locked notes close again', opt('s_vt', s.vaultTimeout, [[1, '1 minute'], [5, '5 minutes'], [10, '10 minutes'], [30, '30 minutes'], [0, 'Until Folio locks']]))}
 `],
     ['data', 'Data', 'dl', `
-  ${line('Keep Deleted Notes For', 'Then they are removed from Trash', opt('s_td', s.trashDays, [[7, '7 days'], [30, '30 days']]))}
+  ${line('Keep Deleted Notes For', 'Then they are removed from Trash', opt('s_td', s.trashDays, [[1, '1 day'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'Never']]))}
   ${sy ? line('iCloud Drive Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
   ${line('Encrypted Backup', 'A copy of everything, still locked with your password', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_bk">Export</button><button type="button" class="btn" id="s_rs">Restore</button></span>')}
   ${line('All Notes as Markdown', 'Plain text, readable by anyone with the file', '<button type="button" class="btn" id="s_md">Export</button>')}
@@ -2431,16 +2504,24 @@ async function openSettings(pane = 'general') {
     };
     $f('#s_startonce').onchange = e => { s.startOnce = e.target.checked; save(s); };
     $f('#s_counts').onchange = e => { s.sideCounts = e.target.checked; save(s); renderSide(); };
+    $f('#s_deftab').onchange = e => { s.defaultTab = e.target.value; save(s); };
+    $f('#s_mdsc').onchange = e => { s.mdShortcuts = e.target.checked; save(s); };
+    $f('#s_titlefmt').oninput = e => { s.titleFormat = e.target.value; save(s); $f('#s_titleprev').textContent = autoTitle({ createdAt: Date.now() }, 'First line of the note') || 'Untitled'; const n = sel && items.get(sel); if (n && !n.title) $('#title').placeholder = autoTitle(n, '') || 'Title'; };
+    const redate = () => { renderList(); renderFoot(); renderMeta(); };
+    $f('#s_appdf').onchange = e => { s.dateFormat = e.target.value; save(s); redate(); };
+    $f('#s_dayfmt').onchange = e => { s.dayFormat = e.target.value; save(s); redate(); };
+    $f('#s_timefmt').onchange = e => { s.timeFormat = e.target.value; save(s); redate(); };
+    $f('#s_ws2').onchange = e => { s.weekStart = e.target.value; save(s); renderCal(); $f('#s_ws').value = e.target.value; };
     if ($f('#s_upd')) $f('#s_upd').onclick = e => 'ready' in e.target.dataset ? updInstall() : updCheck(e.target, $f('#s_updnote'));
     if ($f('#s_updauto')) $f('#s_updauto').onchange = e => updH()?.postMessage({ op: 'setAuto', on: e.target.checked });
     // journal flashback
     const fbList = () => {
       const sp = fbCfg().spans;
-      $f('#s_fbspans').innerHTML = sp.length ? sp.map((x, i) => `<div class="fbrow" data-i="${i}"><div><span>Time Span ${i + 1}</span><small>${esc(fbSpanText(x))}</small></div>
-        <span class="rng"><b>${x.n}</b><input type="range" min="1" max="24" step="1" value="${x.n}" data-fb="n" aria-label="Time span ${i + 1} amount"></span>
+      $f('#s_fbspans').innerHTML = sp.length ? sp.map((x, i) => `<div class="fbrow" data-i="${i}"><div class="fbhd"><span>Time Span ${i + 1}</span><small>${esc(fbSpanText(x))}</small>
+        <button type="button" class="ib" data-fbrm title="Remove" aria-label="Remove time span ${i + 1}">${ic('x', 'currentColor', 14)}</button></div>
+        <div class="fbctl"><span class="rng"><b>${x.n}</b><input type="range" min="1" max="24" step="1" value="${x.n}" data-fb="n" aria-label="Time span ${i + 1} amount"></span>
         <select data-fb="unit" aria-label="Time span ${i + 1} unit">${FB_UNITS.map(u => `<option value="${u}"${u === x.unit ? ' selected' : ''}>${u}</option>`).join('')}</select>
-        <span class="every" title="Repeat all the way back">Every ${sw('s_fbe' + i, x.every, `Repeat time span ${i + 1}`)}</span>
-        <button type="button" class="ib" data-fbrm title="Remove" aria-label="Remove time span ${i + 1}">${ic('x', 'currentColor', 14)}</button></div>`).join('') : '<p class="pintro">No time spans. Add one with the plus button.</p>';
+        <span class="every" title="Repeat all the way back"><span>Every</span>${sw('s_fbe' + i, x.every, `Repeat time span ${i + 1}`)}</span></div></div>`).join('') : '<p class="pintro">No time spans. Add one with the plus button.</p>';
     };
     fbList();
     const fbSet = (i, patch) => { const sp = fbCfg().spans.map(x => ({ ...x })); sp[i] = { ...sp[i], ...patch }; setFb({ spans: sp }); renderFlash(); return sp[i]; };
@@ -2488,7 +2569,7 @@ async function openSettings(pane = 'general') {
       $f('#s_pn_' + p).onchange = e => { if (e.target.value !== '__auto') { setPcfg(p, { nb: e.target.value }); renderSide(); } };
     }
     // calendar
-    $f('#s_ws').onchange = e => { s.weekStart = e.target.value; save(s); renderCal(); };
+    $f('#s_ws').onchange = e => { s.weekStart = e.target.value; save(s); renderCal(); $f('#s_ws2').value = e.target.value; };
     $f('#s_cc').onchange = e => { s.confirmCreate = e.target.checked; save(s); };
     $f('#s_sw').onchange = e => { s.showWeek = e.target.checked; save(s); renderCal(); };
     $f('#s_loc').onchange = e => { s.locale = e.target.value; save(s); renderCal(); $f('#s_ws option[value=locale]').textContent = `Locale Default (${wsName(localeWeekStart(calLocale()))})`; };
@@ -2740,7 +2821,7 @@ function snapshot(n, force) {
   save({ id: C.uid(), type: 'version', noteId: n.id, title: n.title || '', html: n.html || '', at: n.updatedAt || Date.now(), savedAt: Date.now() });
   for (const v of vs.slice(VERSION_MAX - 1)) removeItem(v.id);
 }
-const longWhen = ms => new Date(ms).toLocaleString(calLocale(), { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+const longWhen = ms => `${fmtWeekday(ms)}, ${fmtDay(ms)} at ${fmtTime(ms)}`;
 async function showHistory(n) {
   if (!n) return;
   if (n.locked) return toast('Locked notes keep no history, so no copy of them sits outside your vault.');

@@ -182,12 +182,13 @@ body.dnd-nb .dropspace.drop{border-color:var(--blue);background:var(--sel);box-s
 .fbempty{color:var(--ink2);font-size:12.5px;line-height:1.5;margin:8px 2px}
 .fbset{display:flex;align-items:center;gap:6px;margin:14px 2px 0;color:var(--ink3);font-size:12px;border-radius:5px;padding:3px 4px}
 .fbset:hover{color:var(--ink);background:var(--hover)}
-.fbrow{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
-.fbrow>div{flex:1;min-width:0}.fbrow>div small{display:block;color:var(--ink3);font-size:11.5px}
+.fbrow{padding:10px 0;border-bottom:1px solid var(--line)}
+.fbhd{display:flex;align-items:center;gap:10px;min-height:26px}.fbhd>span{font-weight:500}.fbhd small{flex:1;color:var(--ink3);font-size:11.5px}.fbhd .ib{margin-left:auto}
+.fbctl{display:flex;align-items:center;gap:12px;margin-top:6px}.fbctl .rng{flex:1;min-width:0}.fbctl .rng input{flex:1;min-width:0;width:auto}
 .rng{display:flex;align-items:center;gap:8px}
 .rng b{min-width:16px;text-align:right;font-weight:500;font-variant-numeric:tabular-nums}
 .rng input[type=range]{width:110px;accent-color:var(--blue)}
-.every{display:flex;align-items:center;gap:6px;color:var(--ink2);font-size:12px}
+.every{display:flex;align-items:center;gap:10px;color:var(--ink2);font-size:12.5px}
 
 #sidefoot{display:flex;align-items:center;gap:1px;padding:4px 10px 8px}
 #sidefoot .grow{flex:1;color:var(--ink3);font-size:11px;display:flex;align-items:center;gap:5px;padding-left:4px}
@@ -330,6 +331,7 @@ body.dnd-nb .dropspace.drop{border-color:var(--blue);background:var(--sel);box-s
 .setwrap .set{overflow:auto;padding:10px 4px 16px 18px}
 .set h4{font-size:15px;margin:2px 0 4px;font-weight:600}
 .set .line.col{flex-direction:column;align-items:stretch}
+.set .tkeys{display:block;color:var(--ink3);font-size:11.5px;line-height:1.75;margin-top:2px}.set .tkeys code{background:var(--fill);border-radius:4px;padding:1px 4px;font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink)}.set .tkeys .prev{color:var(--ink);font-weight:600}
 .phead{display:flex;justify-content:space-between;align-items:center;margin:18px 0 2px;font-weight:600;font-size:13.5px}
 .pintro{color:var(--ink2);font-size:12px;margin:0 0 4px}
 .pbody{padding-left:12px;border-left:2px solid var(--line)}
@@ -575,11 +577,15 @@ html.phone #edmain:has(#tb.hidden) #edfoot{padding-bottom:calc(env(safe-area-ins
   .dlg.setdlg{height:calc(100dvh - 40px);max-height:none;overflow:hidden}
   .dlg.setdlg .setwrap{flex:1;min-height:0;height:auto;grid-template-rows:auto minmax(0,1fr)}
   .dlg.setdlg .setwrap .set{overflow:auto;overscroll-behavior:contain}
-  .fbrow{flex-wrap:wrap;gap:8px 14px;padding:12px 0}
-  .fbrow>div{flex:1 1 100%;display:flex;justify-content:space-between;align-items:baseline;gap:10px}
-  .fbrow>div small{display:inline;font-size:12.5px}
-  .fbrow .rng{flex:1 1 140px;min-width:0}.fbrow .rng input{flex:1;min-width:0}
-  .fbrow select{flex:none}
+  .fbrow{padding:14px 0}
+  .fbhd small{font-size:12.5px;text-align:right}
+  .fbctl{flex-wrap:wrap;gap:12px 16px;margin-top:10px}
+  .fbctl .rng{flex:1 1 100%;gap:14px}.fbctl .rng b{min-width:22px}
+  .fbctl select{flex:1;max-width:180px}
+  .fbctl .every{margin-left:auto;font-size:14px;gap:12px}
+  .dlg.setdlg .setnav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;overflow:visible;padding:6px 0 10px}
+  .dlg.setdlg .setnav button{flex-direction:column;justify-content:center;gap:3px;height:auto;min-height:48px;padding:6px 2px;font-size:11.5px;text-align:center;line-height:1.15}
+  .dlg.setdlg .setnav button span{white-space:normal}
 }
 html.phone .dlg.setdlg{height:100%}
 .every{white-space:nowrap}
