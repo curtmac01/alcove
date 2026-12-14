@@ -209,7 +209,7 @@ function dialog({ title, text, fields = [], ok = 'OK', cancel = 'Cancel', danger
   });
 }
 
-// Settings > General > Date and Time: how dates, weekdays and times show around Folio.
+// Settings > Advanced > Dates and Times: how dates, weekdays and times show around Folio.
 // (Daily, weekly and other periodic notes are named by their own formats under Daily Notes.)
 const APP_DATE_FMTS = ['MM-DD-YYYY', 'DD-MM-YYYY', 'YYYY-MM-DD', 'MM/DD/YYYY', 'DD/MM/YYYY', 'YYYY/MM/DD', 'MMM D, YYYY', 'D MMM YYYY'];
 const setv = (k, d) => { const v = settings()?.[k]; return v === undefined ? d : v; };
@@ -1567,7 +1567,7 @@ body.addEventListener('click', e => {
 body.addEventListener('keydown', e => {
   if (e.key === 'Enter') { setTimeout(() => { const li = curBlock()?.closest?.('ul.checklist > li'); if (li && !li.textContent.trim()) li.dataset.checked = 'false'; }, 0); }
   if (e.key === 'Tab') { e.preventDefault(); document.execCommand(e.shiftKey ? 'outdent' : 'indent'); }
-  if (e.key !== ' ' || !mdOn()) return;
+  if (e.key !== ' ') return;
   const s = getSelection(); if (!s.isCollapsed) return;
   const node = s.anchorNode; if (node?.nodeType !== 3) return;
   const blk = curBlock(); const first = blk ? (function f(n) { for (const c of n.childNodes) { if (c.nodeType === 3 && c.textContent) return c; if (c.nodeType === 1) { const r = f(c); if (r) return r; } } return null; })(blk) : null;
@@ -1581,9 +1581,8 @@ body.addEventListener('keydown', e => {
   if (act === 'ul') document.execCommand('insertUnorderedList'); else if (act === 'ol') document.execCommand('insertOrderedList'); else if (act === 'check') run('checklist'); else if (act === 'hr') document.execCommand('insertHorizontalRule'); else document.execCommand('formatBlock', false, act);
   bodyChanged();
 });
-// Markdown shortcuts as you type (Settings > General > Markdown Shortcuts): **bold**, *italic* or _italic_,
+// Markdown shortcuts as you type: **bold**, *italic* or _italic_,
 // ~~strikethrough~~ and `code` turn into formatting when you type the closing mark.
-const mdOn = () => settings()?.mdShortcuts !== false;
 const MD_INLINE = [
   [/\*\*([^*\s](?:[^*]*[^*\s])?)\*\*$/, 'strong', 2],
   [/~~([^~\s](?:[^~]*[^~\s])?)~~$/, 's', 2],
@@ -1592,7 +1591,7 @@ const MD_INLINE = [
   [/(?:^|[^_\w])_([^_\s](?:[^_]*[^_\s])?)_$/, 'em', 1],
 ];
 function mdInline(e) {
-  if (e.inputType !== 'insertText' || !/^[*_~`]$/.test(e.data || '') || !mdOn()) return false;
+  if (e.inputType !== 'insertText' || !/^[*_~`]$/.test(e.data || '')) return false;
   const s = getSelection(); if (!s.rangeCount || !s.isCollapsed) return false;
   const node = s.anchorNode; if (node?.nodeType !== 3 || !body.contains(node)) return false;
   if (node.parentElement?.closest('pre, code, a')) return false;
@@ -1611,7 +1610,7 @@ function mdInline(e) {
 }
 body.addEventListener('input', e => { if (mdInline(e)) bodyChanged(); });
 function bodyChanged() { setSaving(true); clearTimeout(bodyTimer); bodyTimer = setTimeout(commitBody, 400); }
-// A note you leave untitled gets a title from Settings > General > Title Format once you type in it.
+// A note you leave untitled gets a title from Settings > Advanced > Title Format once you type in it.
 // $date$ and $time$ come from when the note was made, so they don't change; $headline$ follows the
 // first line until you type a title yourself. Locked notes never use their first line, since titles
 // show while the vault is closed.
@@ -2389,7 +2388,8 @@ async function syncOff() {
 }
 
 // ---------- settings ----------
-async function openSettings(pane = 'general') {
+async function openSettings(pane) {
+  const direct = !!pane; pane ||= 'general';
   const s = settings(); const vm = vaultMeta(); const bio = await bioStatus(); const upd = await updStatus(); const sy = syncH() ? await syncStatus() : null;
   const opt = (id, val, list) => `<select id="${id}">${list.map(([v, l]) => `<option value="${v}" ${v == val ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const sw = (id, on, label) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} aria-label="${esc(label || '')}"><span></span></label>`;
@@ -2422,22 +2422,11 @@ async function openSettings(pane = 'general') {
   ${line('Note to Open', 'Search for the note Folio opens', `<button type="button" class="btn npbtn" id="s_startfile">${esc(items.get(s.startFile)?.title || (s.startFile && items.get(s.startFile) ? 'Untitled' : 'No note chosen'))}</button>`, (s.startOpen || 'daily') === 'file' ? ' id="s_startfrow"' : ' id="s_startfrow" hidden')}
   ${line('Only the First Time Each Day', 'On: the first time you open Folio each day. Later that day Folio goes back to the note you had open. Off: every time you unlock Folio.', sw('s_startonce', s.startOnce !== false, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
   ${line('Default Notebook', 'New notes made outside a notebook go here', opt('s_defnb', defaultNb() || '', [['', 'None'], ...nbList]))}
-  ${line('Show Note Counts', 'Numbers beside each item in the sidebar', sw('s_counts', s.sideCounts !== false, 'Show note counts in the sidebar'))}
-  ${line('Default Sidebar Tab', 'The sidebar tab Folio opens on', opt('s_deftab', s.defaultTab || 'last', [['last', 'Last Used'], ['home', 'Home'], ['notebooks', 'Notebooks'], ['tags', 'Tags and Colors']]))}
-  <div class="phead"><span>Editor</span></div>
-  ${line('Markdown Shortcuts', 'Use markdown shortcuts in the editor: # heading, - list, [ ] checklist, &gt; quote, --- line, **bold**, *italic*, ~~strikethrough~~ and `code`', sw('s_mdsc', s.mdShortcuts !== false, 'Use markdown shortcuts in the editor'))}
-  <div class="line col"><div>Title Format<small>Choose how new note titles are formatted when you leave the title empty. Leave this empty to keep Untitled.</small></div>
-  <input class="field" id="s_titlefmt" value="${esc(titleFmt())}" placeholder="Untitled" spellcheck="false" autocomplete="off" aria-label="Title format">
-  <small class="tkeys">Use the following keys to format the title:<br>${TITLE_KEYS.map(([k, d]) => `<code>${k}</code> ${esc(d)}`).join('<br>')}<br>Right now it looks like this: <b class="prev" id="s_titleprev">${esc(autoTitle({ createdAt: Date.now() }, 'First line of the note') || 'Untitled')}</b></small></div>
-  <div class="phead"><span>Date and Time</span></div>
-  ${line('Date Format', 'Choose how dates show around Folio. Daily notes are named by their own format under Daily Notes.', opt('s_appdf', appDateFmt(), APP_DATE_FMTS.map(f => [f, esc(`${f}  ·  ${fmtDate(now, f)}`)])))}
-  ${line('Day Format', 'Choose how days of the week show', opt('s_dayfmt', s.dayFormat || 'short', [['short', `Short (${esc(fmtWeekday(now, false))})`], ['long', `Long (${esc(fmtWeekday(now, true))})`]]))}
-  ${line('Time Format', 'Choose how times show', opt('s_timefmt', s.timeFormat || 'system', [['system', 'Match System'], ['12', `12-hour (${esc(new Date(now).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }))})`], ['24', `24-hour (${esc(new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }))})`]]))}
-  ${line('Start Week On', 'The first day of the week in the calendar', opt('s_ws2', ds('weekStart'), [['locale', `Locale Default (${esc(wsName(localeWeekStart(calLocale())))})`], ...[0, 1, 2, 3, 4, 5, 6].map(i => [String(i), esc(wsName(i))])]))}
   ${upd ? `${line('Updates', `<span id="s_updnote">${upd.ready ? `Version ${upd.ready} is ready.` : `You have version ${upd.version}.`}</span>`, upd.ready ? '<button type="button" class="btn" id="s_upd" data-ready>Reload Now</button>' : '<button type="button" class="btn" id="s_upd">Check Now</button>')}
   ${line('Check Automatically', 'Looks for a new version every few hours. GitHub only sees that a copy of Folio checked, never your notes.', sw('s_updauto', !!upd.auto, 'Check for updates automatically'))}` : ''}`],
     ['appearance', 'Appearance', 'paint', `
   ${line('Mode', `Match your ${DEV}, or keep it light or dark`, opt('s_mode', mode, [['system', 'Match System'], ['light', 'Light'], ['dark', 'Dark']]))}
+  ${line('Show Note Counts', 'Numbers beside each item in the sidebar', sw('s_counts', s.sideCounts !== false, 'Show note counts in the sidebar'))}
   <div class="line col"><div>Theme<small>Colors for the whole app</small></div>
   <div class="themes" role="radiogroup" aria-label="Theme">${THEMES.map(([id, name]) => `<button type="button" class="thm${id === look ? ' on' : ''}" data-tp="${id}" role="radio" aria-checked="${id === look}"><span class="tprev"><i class="ts"></i><i class="tl"><b></b><b></b><b></b></i><i class="te"><b></b><b></b></i></span><span class="tn">${name}</span></button>`).join('')}</div></div>`],
     ['daily', 'Daily Notes', 'cal', `<p class="pintro">Open these from the calendar: a day, the week number, the month name, the year or the quarter label. They live together in the Daily Notes notebook at the top of your notebooks.</p>
@@ -2448,10 +2437,9 @@ async function openSettings(pane = 'general') {
   ${line('Template', 'The note each new one starts from. Choose None for a blank page.', opt('s_tpl', ds('dailyTemplate'), tplOpts))}</div>
   ${Object.keys(PERIODS).map(perSec).join('')}`],
     ['calendar', 'Calendar', 'cal', `
-  ${line('Start Week On', 'Choose the first day of the week. Locale default follows the language below.', opt('s_ws', ds('weekStart'), [['locale', `Locale Default (${esc(wsName(localeWeekStart(calLocale())))})`], ...[0, 1, 2, 3, 4, 5, 6].map(i => [String(i), esc(wsName(i))])]))}
+  ${line('Start Week On', 'Choose the first day of the week. Locale Default follows your language for dates.', opt('s_ws', ds('weekStart'), [['locale', `Locale Default (${esc(wsName(localeWeekStart(calLocale())))})`], ...[0, 1, 2, 3, 4, 5, 6].map(i => [String(i), esc(wsName(i))])]))}
   ${line('Confirm Before Creating', 'Ask before a calendar click creates a note', sw('s_cc', ds('confirmCreate'), 'Confirm before creating a new note'))}
-  ${line('Show Week Number', 'Add a column with the week number', sw('s_sw', ds('showWeek'), 'Show week number'))}
-  ${line('Override Locale', "Use a language for month and day names other than your system's", opt('s_loc', ds('locale'), [['system', `Same as System (${esc(sysL.toLowerCase())})`], ...LOCALES]))}`],
+  ${line('Show Week Number', 'Add a column with the week number', sw('s_sw', ds('showWeek'), 'Show week number'))}`],
     ['flashback', 'Flashback', 'flash', `<p class="pintro">Shows notes from earlier on this day in the right sidebar, under the second tab beside the calendar. Turn on Every to repeat a time span all the way back: every 1 year shows 1 year ago, 2 years ago, and so on.</p>
   <div class="phead"><span>Time Spans</span><button type="button" class="ib" id="s_fbadd" title="Add Time Span" aria-label="Add time span">${ic('plus', 'currentColor', 15)}</button></div>
   <div id="s_fbspans"></div>
@@ -2478,18 +2466,33 @@ async function openSettings(pane = 'general') {
   ${line('Import Notes', 'From Day One, Journey, Diarium, Daylio, Evernote, Google Keep, Bear, Obsidian, Notesnook and more', '<button type="button" class="btn" id="s_nn">Import</button>')}
   ${line('Storage', store.native ? `Encrypted records in one database file on this ${DEV}` : store.persistent ? 'Encrypted records in this browser (IndexedDB)' : 'Memory only. Notes vanish on reload.', store.native && !PHONE ? '<button type="button" class="btn" id="s_reveal">Show in Finder</button>' : '')}
   <h3>Danger Zone</h3>
-  ${line('Erase Everything', store.native ? `Deletes all Folio data on this ${DEV}` : 'Deletes all Folio data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`]
+  ${line('Erase Everything', store.native ? `Deletes all Folio data on this ${DEV}` : 'Deletes all Folio data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`],
+    ['advanced', 'Advanced', 'more', `<p class="pintro">Extra controls for dates, new note titles and the sidebar. Folio works fine if you leave these as they are.</p>
+  <div class="phead"><span>Dates and Times</span></div>
+  ${line('Date Format', 'How dates show around Folio. Daily notes keep their own format.', opt('s_appdf', appDateFmt(), APP_DATE_FMTS.map(f => [f, esc(`${f}  ·  ${fmtDate(now, f)}`)])))}
+  ${line('Day Format', 'How days of the week show', opt('s_dayfmt', s.dayFormat || 'short', [['short', `Short (${esc(fmtWeekday(now, false))})`], ['long', `Long (${esc(fmtWeekday(now, true))})`]]))}
+  ${line('Time Format', 'How times show', opt('s_timefmt', s.timeFormat || 'system', [['system', 'Match System'], ['12', `12-hour (${esc(new Date(now).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }))})`], ['24', `24-hour (${esc(new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }))})`]]))}
+  ${line('Language for Dates', "Month and day names in a language other than your system's", opt('s_loc', ds('locale'), [['system', `Same as System (${esc(sysL.toLowerCase())})`], ...LOCALES]))}
+  <div class="phead"><span>New Notes</span></div>
+  <div class="line col"><div>Title Format<small>The title Folio gives a note you leave untitled. Leave this empty to keep Untitled.</small></div>
+  <input class="field" id="s_titlefmt" value="${esc(titleFmt())}" placeholder="Untitled" spellcheck="false" autocomplete="off" aria-label="Title format">
+  <div class="tkeys" aria-label="Add to the title format">${TITLE_KEYS.map(([k, d]) => `<button type="button" class="tkey" data-tkey="${k}" title="${esc(d)}">${k.slice(1, -1)}</button>`).join('')}</div>
+  <small class="tprev">Tap to add. headline is the first line of the note, count is the number of notes plus one. Looks like: <b class="prev" id="s_titleprev">${esc(autoTitle({ createdAt: Date.now() }, 'First line of the note') || 'Untitled')}</b></small></div>
+  <div class="phead"><span>Sidebar</span></div>
+  ${line('Default Sidebar Tab', 'The sidebar tab Folio opens on', opt('s_deftab', s.defaultTab || 'last', [['last', 'Last Used'], ['home', 'Home'], ['notebooks', 'Notebooks'], ['tags', 'Tags and Colors']]))}`],
   ];
   const html = `<div class="setwrap"><nav class="setnav" role="tablist" aria-label="Settings sections">${panes.map(([id, label, icon]) => `<button type="button" role="tab" data-pane="${id}" aria-selected="${id === pane}" class="${id === pane ? 'on' : ''}">${ic(icon, 'currentColor', 14)}<span>${label}</span></button>`).join('')}</nav>
-  <div class="set">${panes.map(([id, label, , h]) => `<section data-pane="${id}"${id === pane ? '' : ' hidden'}><h4>${label}</h4>${h}</section>`).join('')}</div></div>`;
+  <div class="set"><button type="button" class="setback" aria-label="Back to Settings">${ic('back', 'currentColor', 16)}<span>Settings</span></button>${panes.map(([id, label, , h]) => `<section data-pane="${id}"${id === pane ? '' : ' hidden'}><h4>${label}</h4>${h}</section>`).join('')}</div></div>`;
   dialog({ title: 'Settings', html, ok: null, cancel: 'Done', wide: 'wide xwide setdlg', onOpen: f => {
     const $f = x => f.querySelector(x);
     f.querySelector('.setnav').addEventListener('click', e => {
       const b = e.target.closest('[data-pane]'); if (!b) return;
       f.querySelectorAll('.setnav [data-pane]').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-selected', on); });
       f.querySelectorAll('section[data-pane]').forEach(x => { x.hidden = x.dataset.pane !== b.dataset.pane; });
-      $f('.set').scrollTop = 0;
+      $f('.set').scrollTop = 0; f.classList.add('inpane');
     });
+    if (direct) f.classList.add('inpane');
+    $f('.setback').onclick = () => { f.classList.remove('inpane'); $f('.setnav').scrollTop = 0; };
     // general
     $f('#s_home').onchange = e => { s.homepage = e.target.value === 'notes' ? '' : e.target.value; save(s); renderSide(); };
     $f('#s_defnb').onchange = e => { s.defaultNb = e.target.value; save(s); renderSide(); };
@@ -2505,13 +2508,12 @@ async function openSettings(pane = 'general') {
     $f('#s_startonce').onchange = e => { s.startOnce = e.target.checked; save(s); };
     $f('#s_counts').onchange = e => { s.sideCounts = e.target.checked; save(s); renderSide(); };
     $f('#s_deftab').onchange = e => { s.defaultTab = e.target.value; save(s); };
-    $f('#s_mdsc').onchange = e => { s.mdShortcuts = e.target.checked; save(s); };
     $f('#s_titlefmt').oninput = e => { s.titleFormat = e.target.value; save(s); $f('#s_titleprev').textContent = autoTitle({ createdAt: Date.now() }, 'First line of the note') || 'Untitled'; const n = sel && items.get(sel); if (n && !n.title) $('#title').placeholder = autoTitle(n, '') || 'Title'; };
+    $f('.tkeys').onclick = e => { const k = e.target.closest('[data-tkey]'); if (!k) return; const t = $f('#s_titlefmt'); t.value = `${t.value}${t.value && !/\s$/.test(t.value) ? ' ' : ''}${k.dataset.tkey}`; t.dispatchEvent(new Event('input')); };
     const redate = () => { renderList(); renderFoot(); renderMeta(); };
     $f('#s_appdf').onchange = e => { s.dateFormat = e.target.value; save(s); redate(); };
     $f('#s_dayfmt').onchange = e => { s.dayFormat = e.target.value; save(s); redate(); };
     $f('#s_timefmt').onchange = e => { s.timeFormat = e.target.value; save(s); redate(); };
-    $f('#s_ws2').onchange = e => { s.weekStart = e.target.value; save(s); renderCal(); $f('#s_ws').value = e.target.value; };
     if ($f('#s_upd')) $f('#s_upd').onclick = e => 'ready' in e.target.dataset ? updInstall() : updCheck(e.target, $f('#s_updnote'));
     if ($f('#s_updauto')) $f('#s_updauto').onchange = e => updH()?.postMessage({ op: 'setAuto', on: e.target.checked });
     // journal flashback
@@ -2569,7 +2571,7 @@ async function openSettings(pane = 'general') {
       $f('#s_pn_' + p).onchange = e => { if (e.target.value !== '__auto') { setPcfg(p, { nb: e.target.value }); renderSide(); } };
     }
     // calendar
-    $f('#s_ws').onchange = e => { s.weekStart = e.target.value; save(s); renderCal(); $f('#s_ws2').value = e.target.value; };
+    $f('#s_ws').onchange = e => { s.weekStart = e.target.value; save(s); renderCal(); };
     $f('#s_cc').onchange = e => { s.confirmCreate = e.target.checked; save(s); };
     $f('#s_sw').onchange = e => { s.showWeek = e.target.checked; save(s); renderCal(); };
     $f('#s_loc').onchange = e => { s.locale = e.target.value; save(s); renderCal(); $f('#s_ws option[value=locale]').textContent = `Locale Default (${wsName(localeWeekStart(calLocale()))})`; };
@@ -3447,7 +3449,7 @@ function commandList() {
   add('emptytrash', 'Empty Trash', 'Data', emptyTrash, { icon: 'trash', when: notes().some(x => x.deletedAt) });
   // Settings and help
   add('settings', 'Open Settings', 'Settings', () => openSettings(), { icon: 'gear' });
-  for (const [k, l] of [['general', 'General'], ['appearance', 'Appearance'], ['daily', 'Daily Notes'], ['calendar', 'Calendar'], ['templates', 'Templates'], ['security', 'Security'], ['data', 'Data']]) add('set-' + k, `Settings: ${l}`, 'Settings', () => openSettings(k), { icon: 'gear' });
+  for (const [k, l] of [['general', 'General'], ['appearance', 'Appearance'], ['daily', 'Daily Notes'], ['calendar', 'Calendar'], ['templates', 'Templates'], ['security', 'Security'], ['data', 'Data'], ['advanced', 'Advanced']]) add('set-' + k, `Settings: ${l}`, 'Settings', () => openSettings(k), { icon: 'gear' });
   if (syncH()) add('syncnow', 'Sync Now', 'Data', async () => { const st = await syncStatus(); if (!st?.on) return openSettings('data'); const r = await syncCall('now').catch(e => ({ error: e?.message || String(e) })); toast(r?.error ? `Couldn't sync: ${r.error}` : 'Synced'); }, { icon: 'gear' });
   if (updH()) add('updates', 'Check for Updates', 'Settings', () => updCheck(), { icon: 'gear' });
   add('keys', 'Show Keyboard Shortcuts', 'Help', shortcutsHelp, { icon: 'cmd' });
@@ -3592,6 +3594,7 @@ addEventListener('pagehide', () => { if (cipher) { commitBody(); flush(); keepSt
 addEventListener('focus', () => { if (cipher) startNote(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && cipher) startNote(true); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && cipher) { commitBody().then(flush); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && PHONE) document.querySelector('.dlg.setdlg [data-x]')?.click(); });
 
 // ---------- iPhone ----------
 // The iPhone app calls folioWake when Folio comes back to the screen: lock if it was away too long, or offer Face ID.
