@@ -60,7 +60,7 @@ jobs:
           # A fixed designated requirement (just the bundle id), so each new version counts as the
           # same app to macOS and its data stays Folio's.
           codesign -f -s - -o runtime --entitlements Folio/Folio.entitlements \
-            -r='=designated => identifier "app.folionotes.Folio"' "$APP"
+            --requirements '=designated => identifier "app.folionotes.Folio"' "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
           codesign -d -r- "$APP"
           codesign -d --entitlements - "$APP"
