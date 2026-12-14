@@ -165,6 +165,6 @@ Folio checks this repository for a newer interface when it opens and every six h
 ### Publishing a new Mac app (for whoever holds the key)
 
 1. Raise `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` for the Folio target in `Folio.xcodeproj` (Sparkle compares `CURRENT_PROJECT_VERSION`). Commit and push.
-2. Push a tag such as `mac-v1.1`. GitHub builds Folio on a Mac (`.github/workflows/mac-release.yml`), checks that it opens, and puts **Folio.dmg** and **Folio.zip** on the Releases page. It also puts the same Folio.zip on the `mac-builds` branch.
+2. Start **Mac app release** on the Actions tab (Run workflow) with a tag such as `mac-v1.1`, or push that tag. GitHub builds Folio on a Mac (`.github/workflows/mac-release.yml`), checks that it opens, and puts **Folio.dmg** and **Folio.zip** on the Releases page. It also puts the same Folio.zip on the `mac-builds` branch.
 3. Fetch that zip (`git fetch origin mac-builds` and `git show origin/mac-builds:Folio.zip > Folio.zip`), check that its SHA-256 matches the one on the Releases page, and run `FOLIO_SIGNING_KEY=/path/to/update-key.pem node tools/appcast.mjs Folio.zip mac-v1.1`.
 4. Commit `updates/appcast.xml` and push. Copies of Folio offer the new version from then on.

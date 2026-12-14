@@ -139,7 +139,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" out/Folio.dmg out/Folio.zip --clobber
           else
-            gh release create "$TAG" out/Folio.dmg out/Folio.zip --title "Folio $VER" --notes-file notes.md
+            gh release create "$TAG" out/Folio.dmg out/Folio.zip --target "$GITHUB_SHA" --title "Folio $VER" --notes-file notes.md
           fi
 
       - name: Keep the build log if it failed
