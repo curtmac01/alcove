@@ -2,32 +2,42 @@
 
 A native Mac app for Folio, and an iPhone app (see [iPhone app](#iphone-app)). It shows the same Folio interface you've been using, in a proper Mac window with a menu bar. Your notes are kept in an encrypted database file on your Mac.
 
-## What you need
+## Install it (no Xcode)
 
-- A Mac running macOS 14 Sonoma or later.
-- Xcode, which is free from the Mac App Store. It's a big download.
-- You don't need an Apple Developer membership to run Folio on your own Mac.
+1. Open the [Releases page](https://github.com/curtmac01/folio/releases/latest) and download **Folio.dmg**.
+2. Open the DMG and drag **Folio** onto **Applications**. Then eject the DMG.
+3. Open Folio from Applications. The first time, macOS says it can't verify Folio and offers **Done** or **Move to Trash**. Click **Done**.
+4. Open **System Settings > Privacy & Security**, scroll down to the line about Folio and click **Open Anyway**. Enter your Mac password if it asks, then click **Open Anyway** once more.
 
-## Run it
+That's only the first time. After that Folio opens like any other app.
 
-1. Get the project: on [github.com/curtmac01/folio](https://github.com/curtmac01/folio), click the green **Code** button and choose **Download ZIP**, then unzip it. (Or unzip `Folio-mac.zip` if you were sent one.)
-2. Double-click `Folio.xcodeproj`. Xcode opens the project.
-3. In the bar at the top of Xcode, check that it says **Folio** and **My Mac**.
-4. Press **⌘R**, or choose **Product > Run**. Folio builds and opens, starting on the screen where you create your password.
+This happens because Folio is signed without an Apple Developer membership ($99 a year), so Apple hasn't checked ("notarized") it. If you'd rather use Terminal, `xattr -dr com.apple.quarantine /Applications/Folio.app` does the same as Open Anyway.
 
-If Xcode stops with a signing message, click **Folio** at the top of the file list on the left. Then open **Signing & Capabilities**, set **Team** to **None** and **Signing Certificate** to **Sign to Run Locally**, and press ⌘R again. If you add your Apple ID as a team in Xcode's settings, that free Personal Team works too.
+You need macOS 14 Sonoma or later. The app runs on Apple silicon and Intel Macs.
 
-If the build stops with a red error, copy the error text and send it to Claude.
+### Updates from the menu
 
-### Keep a copy in Applications
+Choose **Folio > Check for Updates…**. Folio first looks for a newer interface (it only needs a reload), then for a new version of the whole app. When there is one, a window shows what's new; click **Install Update** and Folio replaces itself in Applications and opens again. There's no warning from macOS for updates, and your notes stay where they are. Folio also looks once a day on its own while **Check Automatically** is on in **Settings > General**.
 
-After it runs once, choose **Product > Show Build Folder in Finder**. Open **Products > Debug** and drag **Folio.app** to your Applications folder. That copy runs without Xcode.
+Each new app is signed with Folio's private update key (Ed25519), which isn't on GitHub. Folio has the public half built in and refuses any download that doesn't match, so a copy that someone else made can't install itself.
+
+### If you used the Xcode build before
+
+Quit it, drag the new **Folio** from the DMG to Applications and choose **Replace**. Your notes, settings and sync folder carry over, since they live in Folio's own data folder, not in the app. If macOS asks whether Folio may open data from another app, click **Allow**: that's your earlier copy of Folio. You may need to turn Touch ID on again in **Settings > Security**.
 
 ### Share it with a friend
 
-Zip the **Folio.app** from your Applications folder and send it. The first time your friend opens it, their Mac says it can't check the developer. They click **Done**, open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. After that it opens normally and updates itself like yours. Their notes are their own, with their own password.
+Send them the link to the Releases page. They do the same steps above, including Open Anyway the first time. Their notes are their own, with their own password, and their copy updates itself from the menu too.
 
-This build is for Macs with Apple silicon (M1 or later), the same kind of Mac it was built on.
+## Build it yourself in Xcode (optional)
+
+You don't need this to use Folio. It's for changing the Swift code.
+
+1. Get the project: on [github.com/curtmac01/folio](https://github.com/curtmac01/folio), click the green **Code** button and choose **Download ZIP**, then unzip it.
+2. Double-click `Folio.xcodeproj`. Xcode fetches Sparkle (the updater) the first time, which takes a moment.
+3. In the bar at the top of Xcode, check that it says **Folio** and **My Mac**, and press **⌘R**.
+
+If Xcode stops with a signing message, click **Folio** at the top of the file list on the left. Then open **Signing & Capabilities**, set **Team** to **None** and **Signing Certificate** to **Sign to Run Locally**, and press ⌘R again.
 
 ## Your notes
 
@@ -115,8 +125,11 @@ Interface updates from this repository reach the iPhone app too, the same way as
 | `Folio/SyncEngine.swift` | iCloud Drive sync: one encrypted file per record in a folder you pick |
 | `Folio/SharedNotes.swift` | Shared notes: saves, finds and reads each leaflet's file and remembers where it is |
 | `Folio/Updater.swift` | Checks this GitHub repository for a newer, signed interface and installs it |
+| `Folio/AppUpdates.swift`, `Folio/Info.plist` | Whole-app updates with [Sparkle](https://sparkle-project.org): where to look (`updates/appcast.xml`) and the public key every new app must be signed with |
+| `.github/workflows/mac-release.yml`, `tools/dmg-settings.py` | Builds Folio on one of GitHub's Macs and makes Folio.dmg and Folio.zip for the Releases page |
+| `tools/release.mjs`, `tools/appcast.mjs` | Sign a new interface, and a new Mac app, with the private update key |
 | `Folio/web/` | Folio's interface: the same files as the browser version, minus the web font |
-| `Folio/Folio.entitlements` | Sandbox settings: Folio can only touch files and folders you pick in a Save or Open panel, and can remember the sync folder |
+| `Folio/Folio.entitlements` | Sandbox settings: Folio can only touch files and folders you pick in a Save or Open panel, and can remember the sync folder. Also lets Sparkle's installer helper replace the app |
 | `Folio/Assets.xcassets` | A placeholder app icon |
 | `FolioPhone.xcodeproj` | The iPhone app's project. It uses `Folio/Database.swift`, `Folio/Updater.swift` and `Folio/web/` from the Mac app |
 | `FolioPhone/App.swift` | Starts the iPhone app, keeps the page above the keyboard, and hides your notes in the app switcher |
@@ -126,7 +139,6 @@ Interface updates from this repository reach the iPhone app too, the same way as
 
 ## Known limits in this first build
 
-- It hasn't been built on a Mac yet, so the first build may need small fixes.
 - Automatic updates need this repository to be public, because the app downloads updates without signing in to GitHub.
 - Passwords on exported web pages may not work in the Mac window. If they don't, Folio tells you so, and pages without a password still work.
 - If **File > Restore Encrypted Backup…** or **Import Notes…** doesn't open a file picker, use the buttons in **Settings > Data** instead.
@@ -142,10 +154,17 @@ Folio checks this repository for a newer interface when it opens and every six h
 - **What gets updated:** the files in `Folio/web`, which is almost everything you see. A new version downloads in the background and takes over the next time you open Folio, or right away if you click **Reload Now**. Reloading saves your note and asks you to unlock again.
 - **How it stays safe:** every update comes with a list of its files and their fingerprints (SHA-256), signed with a private key that isn't in this repository. The app has the matching public key built in. It throws away any update whose signature or files don't match, so someone who changed this repository couldn't push code into your copy of Folio.
 - **What GitHub sees:** only that a copy of Folio downloaded some files. Nothing about you or your notes is sent.
-- **When you need a new download:** changes to the Swift files can't arrive this way. When an update needs them, Folio says so; download the project again and build it in Xcode. Your notes stay where they are.
+- **When the app itself changes:** changes to the Swift files come as a new version of the whole app. **Check for Updates…** offers it (see [Updates from the menu](#updates-from-the-menu)). Your notes stay where they are.
 
 ### Publishing an update (for whoever holds the key)
 
 1. Copy the new interface files into `Folio/web/` (leave out the two `fonts.googleapis.com` lines in `index.html`). Commit and push them.
 2. Run `FOLIO_SIGNING_KEY=/path/to/update-key.pem node tools/release.mjs <version>` with a version number higher than the last one. Add a second number when the update needs a newer Mac app (it matches `shellVersion` in `Updater.swift`). The manifest points at the commit from step 1.
 3. Commit the manifest files and push.
+
+### Publishing a new Mac app (for whoever holds the key)
+
+1. Raise `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` for the Folio target in `Folio.xcodeproj` (Sparkle compares `CURRENT_PROJECT_VERSION`). Commit and push.
+2. Push a tag such as `mac-v1.1`. GitHub builds Folio on a Mac (`.github/workflows/mac-release.yml`), checks that it opens, and puts **Folio.dmg** and **Folio.zip** on the Releases page. It also puts the same Folio.zip on the `mac-builds` branch.
+3. Fetch that zip (`git fetch origin mac-builds` and `git show origin/mac-builds:Folio.zip > Folio.zip`), check that its SHA-256 matches the one on the Releases page, and run `FOLIO_SIGNING_KEY=/path/to/update-key.pem node tools/appcast.mjs Folio.zip mac-v1.1`.
+4. Commit `updates/appcast.xml` and push. Copies of Folio offer the new version from then on.

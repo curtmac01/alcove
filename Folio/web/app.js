@@ -1847,7 +1847,7 @@ const EXPIRES = [['0', 'Never'], ['1', 'In 1 Day'], ['7', 'In 7 Days'], ['30', '
 const shareH = () => window.webkit?.messageHandlers?.folioShare;
 // A Mac app built before shared notes existed: it has the page update but not the file side.
 const shareOldApp = () => !!window.webkit?.messageHandlers?.folioStore && !shareH();
-const SHARE_OLD = 'Shared notes need the newest Folio Mac app. Download Folio-mac.zip again and build it in Xcode, and they turn on.';
+const SHARE_OLD = 'Shared notes need the newest Folio Mac app. Install Folio.dmg from the Releases page on GitHub, and they turn on.';
 async function shareCall(op, args = {}) { const h = shareH(); if (!h) throw new Error('Shared notes work in the Folio Mac and iPhone apps.'); return h.postMessage({ op, ...args }); }
 const shares = () => all('leaflet').filter(l => l.v === 2);
 const shareOf = id => shares().find(l => l.noteId === id);
@@ -2152,6 +2152,8 @@ async function updStatus() {
 }
 const updInstall = () => updH()?.postMessage({ op: 'install' });
 const updRepo = () => updH()?.postMessage({ op: 'openRepo' });
+// Mac app 1.0 and later can install a whole new app itself (Sparkle): this opens its window.
+const updApp = () => updH()?.postMessage({ op: 'checkApp' });
 window.folioUpdateReady = v => toast(`Folio version ${v} is ready.`, { label: 'Reload Now', run: updInstall });
 window.folioUpdateNeedsApp = v => toast(`Version ${v} needs a new download from GitHub.`, { label: 'Open GitHub', run: updRepo });
 async function updCheck(btn, note) {
@@ -2161,7 +2163,9 @@ async function updCheck(btn, note) {
   const say = t => { if (note) note.textContent = t; else toast(t); };
   if (btn) { btn.disabled = false; btn.textContent = 'Check Now'; }
   if (r.result === 'ready') { say(`Version ${r.ready} is ready.`); if (btn) { btn.textContent = 'Reload Now'; btn.onclick = updInstall; } else toast(`Folio version ${r.ready} is ready.`, { label: 'Reload Now', run: updInstall }); }
+  else if (r.result === 'current' && r.appUpdates) { say(`You have version ${r.version}. Checking for a new Folio app too…`); updApp(); }
   else if (r.result === 'current') say(`You have the latest version (${r.version}).`);
+  else if (r.result === 'newapp' && r.appUpdates) { say(`Version ${r.available} comes with a new Folio app.`); updApp(); }
   else if (r.result === 'newapp') say(`Version ${r.available} needs a new download from GitHub.`);
   else if (r.result === 'off') say("This copy of Folio wasn't built with an update address.");
   else say(r.message || "Couldn't check for updates.");
