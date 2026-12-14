@@ -107,6 +107,7 @@ jobs:
           retention-days: 14
 
       - name: Hand Folio.zip over for signing
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         # The update key never comes to GitHub, so the zip goes to the mac-builds branch, where it can be
         # fetched with git, signed elsewhere (tools/appcast.mjs) and listed in updates/appcast.xml.
         env:
