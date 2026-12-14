@@ -364,13 +364,25 @@ function enterApp() {
   if (!store.persistent) $('#list').insertAdjacentHTML('afterbegin', '<div id="banner">Storage is blocked in this browser, so notes vanish when you reload. Export an encrypted backup from Settings to keep them.</div>');
   renderAll(); lastActive = Date.now();
   clearInterval(ticker); ticker = setInterval(tick, 10000); tick(); shareSoon(2000);
-  startNote();
+  startNote().then(resumeSettings);
   setTimeout(() => { if (cipher) gcFiles(); }, 5000);
 }
 
+// Leaving Folio with Settings open and coming back finds Settings where you left it, even if Folio
+// locked meanwhile or iPhone reloaded it in the background (it can, to free memory): after you unlock,
+// Settings opens again at the same section, if you were away less than 10 minutes.
+let setPlace = null; // { pane, inpane } while Settings is open
+async function keepSettingsPlace() { if (setPlace) try { await store.setMeta('resumeSettings', { ...setPlace, at: Date.now() }); } catch { /* storage may be blocked */ } }
+async function resumeSettings() {
+  let r = null;
+  try { r = await store.getMeta('resumeSettings'); if (r) await store.setMeta('resumeSettings', null); } catch { return; }
+  if (typeof r === 'string') try { r = JSON.parse(r); } catch { r = null; }
+  if (!cipher || !r?.pane || !(Date.now() - r.at < 10 * 60000) || document.querySelector('#scrim, #palscrim')) return;
+  openSettings(r.inpane || !PHONE ? r.pane : undefined);
+}
 async function lock() {
   if (!cipher) return;
-  await commitBody(); await flush(); await keepStart();
+  await commitBody(); await flush(); await keepStart(); await keepSettingsPlace(); setPlace = null;
   lockVault(true);
   cipher.wipe(); cipher = null; items.clear(); sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
   $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; calMonth = null;
@@ -2484,15 +2496,17 @@ async function openSettings(pane) {
   const html = `<div class="setwrap"><nav class="setnav" role="tablist" aria-label="Settings sections">${panes.map(([id, label, icon]) => `<button type="button" role="tab" data-pane="${id}" aria-selected="${id === pane}" class="${id === pane ? 'on' : ''}">${ic(icon, 'currentColor', 14)}<span>${label}</span></button>`).join('')}</nav>
   <div class="set"><button type="button" class="setback" aria-label="Back to Settings">${ic('back', 'currentColor', 16)}<span>Settings</span></button>${panes.map(([id, label, , h]) => `<section data-pane="${id}"${id === pane ? '' : ' hidden'}><h4>${label}</h4>${h}</section>`).join('')}</div></div>`;
   dialog({ title: 'Settings', html, ok: null, cancel: 'Done', wide: 'wide xwide setdlg', onOpen: f => {
+    const place = () => { setPlace = { pane: f.querySelector('.setnav .on')?.dataset.pane || 'general', inpane: f.classList.contains('inpane') }; };
     const $f = x => f.querySelector(x);
     f.querySelector('.setnav').addEventListener('click', e => {
       const b = e.target.closest('[data-pane]'); if (!b) return;
       f.querySelectorAll('.setnav [data-pane]').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-selected', on); });
       f.querySelectorAll('section[data-pane]').forEach(x => { x.hidden = x.dataset.pane !== b.dataset.pane; });
-      $f('.set').scrollTop = 0; f.classList.add('inpane');
+      $f('.set').scrollTop = 0; f.classList.add('inpane'); place();
     });
     if (direct) f.classList.add('inpane');
-    $f('.setback').onclick = () => { f.classList.remove('inpane'); $f('.setnav').scrollTop = 0; };
+    place();
+    $f('.setback').onclick = () => { f.classList.remove('inpane'); $f('.setnav').scrollTop = 0; place(); };
     // general
     $f('#s_home').onchange = e => { s.homepage = e.target.value === 'notes' ? '' : e.target.value; save(s); renderSide(); };
     $f('#s_defnb').onchange = e => { s.defaultNb = e.target.value; save(s); renderSide(); };
@@ -2623,7 +2637,7 @@ async function openSettings(pane) {
       if (!v?.sure) return;
       clearInterval(ticker); lockVault(true); cipher.wipe(); cipher = null; items.clear(); dirty.clear(); sel = null; await store.wipe(); await bioOff(); keyring = null; applyTheme(); $('#banner')?.remove(); showLock('setup');
     };
-  } });
+  } }).then(() => { setPlace = null; store.setMeta('resumeSettings', null).catch(() => {}); });
 }
 
 // ---------- note links and backlinks ----------
@@ -3378,7 +3392,6 @@ function commandList() {
   add('link', 'Insert Link to Note…', 'Note', () => { body.focus(); openLinkPicker(false); }, { icon: 'link', when: ed });
   add('attach', 'Attach File…', 'Note', pickAttachment, { icon: 'clip', when: ed && !n?.locked });
   add('history', 'Show Version History…', 'Note', () => showHistory(n), { icon: 'history', when: !!n && !n.locked });
-  add('backlinks', 'Show Linked Mentions', 'Note', () => { $('#backlinks')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); }, { icon: 'link', when: un });
   add('rename', 'Rename Note', 'Note', () => { $('#title').focus(); $('#title').select(); }, { icon: 'edit', when: !!n });
   add('dup', 'Duplicate Note', 'Note', () => duplicateNote(n), { icon: 'copy', when: !!n });
   add('pin', n?.pinned ? 'Unpin Note' : 'Pin Note to Top', 'Note', () => { n.pinned = !n.pinned; touch(n); renderAll(); }, { icon: 'pin', when: !!n });
@@ -3594,7 +3607,8 @@ addEventListener('pagehide', () => { if (cipher) { commitBody(); flush(); keepSt
 addEventListener('focus', () => { if (cipher) startNote(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && cipher) startNote(true); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && cipher) { commitBody().then(flush); } });
-document.addEventListener('visibilitychange', () => { if (document.hidden && PHONE) document.querySelector('.dlg.setdlg [data-x]')?.click(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) keepSettingsPlace(); });
+addEventListener('pagehide', () => keepSettingsPlace());
 
 // ---------- iPhone ----------
 // The iPhone app calls folioWake when Folio comes back to the screen: lock if it was away too long, or offer Face ID.
@@ -3656,7 +3670,7 @@ function phoneBars() {
 }
 function phoneList() {
   const k = view.kind, fab = $('#tools #newnote, #tools #newrem, #tools #openshared');
-  $('#fabnew').hidden = !fab; $('#fabtoday').hidden = !fab || k === 'daily' || k === 'reminders' || k === 'leaflets';
+  $('#fabnew').hidden = !fab;
   $('#q').placeholder = 'Search in ' + viewTitle();
   const icon = VIEWS[k]?.icon || (k === 'notebook' ? 'folder' : k === 'tag' ? 'hash' : null);
   $('#phico').innerHTML = k === 'color' ? `<span class="dot" style="background:${colorHex(view.id)};width:16px;height:16px"></span>` : icon ? ic(icon, 'currentColor', 22) : '';
@@ -3669,9 +3683,8 @@ if (PHONE) {
   const ph = document.createElement('div'); ph.className = 'phhead'; ph.innerHTML = '<span id="phico"></span>'; ph.append($('#listtitle'));
   const sub = document.createElement('div'); sub.className = 'psub'; sub.append($('#listsub'), $('#tools'));
   top.after(ph); ph.after(sub);
-  $('#list').insertAdjacentHTML('beforeend', `<div id="fabs"><button class="fab small" id="fabtoday" aria-label="Open today's note">${ic('today', 'currentColor', 22)}</button><button class="fab" id="fabnew" aria-label="New note">${ic('plus', 'currentColor', 28)}</button></div>`);
+  $('#list').insertAdjacentHTML('beforeend', `<div id="fabs"><button class="fab" id="fabnew" aria-label="New note">${ic('plus', 'currentColor', 28)}</button></div>`);
   $('#fabnew').onclick = () => $('#tools #newnote, #tools #newrem, #tools #openshared')?.click();
-  $('#fabtoday').onclick = () => openDaily(dayKey(new Date()));
   $('#listmore').onclick = e => {
     const k = view.kind, notes = !['trash', 'reminders', 'leaflets', 'daily'].includes(k);
     menu(e.currentTarget, [
