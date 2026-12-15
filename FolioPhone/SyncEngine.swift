@@ -2,7 +2,7 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// iCloud Drive sync, iPhone version: the same folder format and passes as the Mac app's SyncEngine.swift.
-/// Folio keeps a copy of every sealed record as its own small file in a folder
+/// Alcove keeps a copy of every sealed record as its own small file in a folder
 /// the person picks (usually in iCloud Drive), and takes in the files that other devices write there.
 ///
 /// The files hold the same ciphertext as the database, so iCloud only ever sees sealed records.
@@ -19,7 +19,7 @@ import UniformTypeIdentifiers
 /// writes the same files.
 ///
 /// No iCloud entitlement or paid developer membership is needed: the person picks the folder in the
-/// Files app's picker, and a bookmark lets Folio use it again after a restart.
+/// Files app's picker, and a bookmark lets Alcove use it again after a restart.
 final class SyncEngine {
     struct Failure: LocalizedError {
         let message: String
@@ -32,7 +32,7 @@ final class SyncEngine {
     private let db: Database
     private let queue = DispatchQueue(label: "app.folio.sync", qos: .utility)
     private let defaults = UserDefaults.standard
-    /// The folder the person picked. Folio's own folder is inside it (see folioFolder).
+    /// The folder the person picked. Alcove's own folder is inside it (see folioFolder).
     private var root: URL?
     /// A folder picked in the Files app that sync hasn't started with yet.
     private var candidate: URL?
@@ -60,7 +60,7 @@ final class SyncEngine {
                     if scoped { url.stopAccessingSecurityScopedResource() }
                 }
             } else {
-                lastError = "Folio lost access to the sync folder. Turn sync off and on again to pick it."
+                lastError = "Alcove lost access to the sync folder. Turn sync off and on again to pick it."
             }
         }
         db.onLocalChange = { [weak self] in
@@ -93,7 +93,7 @@ final class SyncEngine {
 
     /// Shows the Files app's folder picker for the sync folder and says what is already in it.
     /// Returns nil when the picker is cancelled. On a Mac you picked a folder in iCloud Drive; pick the
-    /// same one here (or the Folio folder inside it).
+    /// same one here (or the Alcove folder inside it).
     func choose(presenter: UIViewController?, done: @escaping (Result<[String: Any]?, Error>) -> Void) {
         Picker.present(Picker.folder(), from: presenter) { [weak self] urls in
             guard let self = self, let url = urls?.first else { done(.success(nil)); return }
@@ -105,7 +105,7 @@ final class SyncEngine {
         }
     }
 
-    /// What a picked folder holds: nothing of Folio's yet, or notes from another device.
+    /// What a picked folder holds: nothing of Alcove's yet, or notes from another device.
     private func inspect(_ picked: URL) throws -> [String: Any] {
         let scoped = picked.startAccessingSecurityScopedResource()
         defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
@@ -115,7 +115,7 @@ final class SyncEngine {
             return ["state": "empty", "folder": SyncEngine.displayPath(folder)]
         }
         if let info = try? readJSON(marker), let f = (info["format"] as? NSNumber)?.intValue, f > SyncEngine.format {
-            throw Failure(message: "That folder was made by a newer version of Folio. Update Folio on this iPhone first.")
+            throw Failure(message: "That folder was made by a newer version of Alcove. Update Alcove on this iPhone first.")
         }
         var out: [String: Any] = ["state": "existing", "folder": SyncEngine.displayPath(folder)]
         let keyURL = folder.appendingPathComponent("keyring.json")
@@ -324,7 +324,7 @@ final class SyncEngine {
         }
         if let e = coordError { throw e }
         guard let obj = try JSONSerialization.jsonObject(with: try result.get()) as? [String: Any] else {
-            throw Failure(message: "\(url.lastPathComponent) isn't a Folio sync file.")
+            throw Failure(message: "\(url.lastPathComponent) isn't an Alcove sync file.")
         }
         return obj
     }
@@ -347,7 +347,7 @@ final class SyncEngine {
         try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
-    /// Folio's folder inside the picked one, unless the picked folder already is Folio's.
+    /// Alcove's folder inside the picked one, unless the picked folder already is Alcove's.
     static func folioFolder(in picked: URL) -> URL {
         if exists(picked.appendingPathComponent("folio-sync.json")) { return picked }
         return picked.appendingPathComponent("Folio", isDirectory: true)

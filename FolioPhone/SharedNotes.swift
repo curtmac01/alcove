@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// decides what to write and how to settle edits made in two places at once (see app.js, "shared notes").
 ///
 /// iPhone can't save a new file anywhere with a Save panel, so sharing a note asks for the shared
-/// folder and writes the file inside it. Folio remembers where each file is with a bookmark, kept on
+/// folder and writes the file inside it. Alcove remembers where each file is with a bookmark, kept on
 /// this phone under the note's share id ("sid" in the file): the folder and the file's name for a
 /// note shared from here, or the file itself for one someone else shared.
 final class SharedNotes {
@@ -79,7 +79,7 @@ final class SharedNotes {
                     guard let data = text.data(using: .utf8),
                           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                           let fileSid = obj["sid"] as? String, !fileSid.isEmpty else {
-                        throw Failure(message: "That file isn't a Folio shared note.")
+                        throw Failure(message: "That file isn't an Alcove shared note.")
                     }
                     if let sid = sid, sid != fileSid { throw Failure(message: "That's a different shared note.") }
                     let mark = try SyncEngine.bookmark(url)
@@ -175,7 +175,7 @@ final class SharedNotes {
         NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &coordError) { u in
             result = Result {
                 let data = try Data(contentsOf: u)
-                guard let text = String(data: data, encoding: .utf8) else { throw Failure(message: "\(url.lastPathComponent) isn't a Folio shared note.") }
+                guard let text = String(data: data, encoding: .utf8) else { throw Failure(message: "\(url.lastPathComponent) isn't an Alcove shared note.") }
                 return text
             }
         }

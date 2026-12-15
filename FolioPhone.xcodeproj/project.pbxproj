@@ -106,7 +106,7 @@
 			isa = PBXFileReference;
 			explicitFileType = wrapper.application;
 			includeInIndex = 0;
-			path = Folio.app;
+			path = Alcove.app;
 			sourceTree = BUILT_PRODUCTS_DIR;
 		};
 		3A963617F0F4CF42825D8829 = {
@@ -288,9 +288,9 @@
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = FolioPhone/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Folio;
+				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "Folio uses Face ID to unlock your notes instead of your password, when you turn it on in Settings.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Alcove uses Face ID to unlock your notes instead of your password, when you turn it on in Settings.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
@@ -301,7 +301,7 @@
 				);
 				MARKETING_VERSION = 0.9;
 				PRODUCT_BUNDLE_IDENTIFIER = app.folionotes.FolioPhone;
-				PRODUCT_NAME = Folio;
+				PRODUCT_NAME = Alcove;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -322,9 +322,9 @@
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = FolioPhone/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Folio;
+				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "Folio uses Face ID to unlock your notes instead of your password, when you turn it on in Settings.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Alcove uses Face ID to unlock your notes instead of your password, when you turn it on in Settings.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
@@ -335,7 +335,7 @@
 				);
 				MARKETING_VERSION = 0.9;
 				PRODUCT_BUNDLE_IDENTIFIER = app.folionotes.FolioPhone;
-				PRODUCT_NAME = Folio;
+				PRODUCT_NAME = Alcove;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -377,7 +377,7 @@
 			dependencies = (
 			);
 			name = FolioPhone;
-			productName = Folio;
+			productName = Alcove;
 			productReference = 531EC30050187CAE4D145F6C;
 			productType = "com.apple.product-type.application";
 		};

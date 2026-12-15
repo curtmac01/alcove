@@ -58,7 +58,7 @@
 			isa = PBXFileReference;
 			explicitFileType = wrapper.application;
 			includeInIndex = 0;
-			path = Folio.app;
+			path = Alcove.app;
 			sourceTree = BUILT_PRODUCTS_DIR;
 		};
 		3EEE24F5B5F86ECFD40C8C9E = {
@@ -201,7 +201,7 @@
 			packageProductDependencies = (
 				E5B4A6C8BAFCE4A6C8BADCF4,
 			);
-			productName = Folio;
+			productName = Alcove;
 			productReference = 0E0FAA1712F315B664D1D172;
 			productType = "com.apple.product-type.application";
 		};
@@ -286,7 +286,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Folio/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Folio;
+				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
@@ -296,7 +296,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.folionotes.Folio;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = Alcove;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
 			name = Debug;
@@ -364,7 +364,7 @@
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Folio/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Folio;
+				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
@@ -374,7 +374,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.folionotes.Folio;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = Alcove;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
 			name = Release;

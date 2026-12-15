@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-/// Folio's database: one SQLite file in the app's own Application Support folder.
+/// Alcove's database: one SQLite file in the app's own Application Support folder.
 ///
 /// Every note, notebook, tag and setting arrives here already sealed with
 /// XChaCha20-Poly1305 by the page (see crypto.js), so this file only ever holds

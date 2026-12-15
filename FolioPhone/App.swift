@@ -1,7 +1,7 @@
 import UIKit
 import UniformTypeIdentifiers
 
-/// Folio for iPhone. The same interface as the Mac app (the files in the shared "web" folder), in a
+/// Alcove for iPhone. The same interface as the Mac app (the files in the shared "web" folder), in a
 /// full-screen web view, with its records sealed in a SQLite database on the phone (Database.swift,
 /// shared with the Mac app). Optional iCloud Drive sync uses the same folder format as the Mac, so
 /// both see the same encrypted notes.
@@ -42,7 +42,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let web = app?.web {
             window.rootViewController = PhoneViewController(web: web)
         } else {
-            window.rootViewController = StartErrorViewController(message: app?.startError ?? "Folio couldn't open its database.")
+            window.rootViewController = StartErrorViewController(message: app?.startError ?? "Alcove couldn't open its database.")
         }
         window.makeKeyAndVisible()
         self.window = window
@@ -53,12 +53,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         app?.web?.wake()
     }
 
-    /// Covers the notes when Folio leaves the screen, so the app switcher's picture of it shows nothing.
+    /// Covers the notes when Alcove leaves the screen, so the app switcher's picture of it shows nothing.
     func sceneWillResignActive(_ scene: UIScene) {
         showCover()
     }
 
-    /// Saves the open note and sends the last changes to the sync folder before iPhone suspends Folio.
+    /// Saves the open note and sends the last changes to the sync folder before iPhone suspends Alcove.
     func sceneDidEnterBackground(_ scene: UIScene) {
         guard let web = app?.web else { return }
         endBackgroundTask()
@@ -170,7 +170,7 @@ final class StartErrorViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
         let label = UILabel()
-        label.text = "Folio couldn't start.\n\n\(message)"
+        label.text = "Alcove couldn't start.\n\n\(message)"
         label.numberOfLines = 0
         label.textAlignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -201,7 +201,7 @@ enum Picker {
         presenter.present(picker, animated: true)
     }
 
-    /// A picker for choosing a folder, such as the iCloud Drive folder Folio syncs with.
+    /// A picker for choosing a folder, such as the iCloud Drive folder Alcove syncs with.
     static func folder() -> UIDocumentPickerViewController {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
         picker.allowsMultipleSelection = false

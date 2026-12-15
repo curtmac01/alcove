@@ -1,9 +1,9 @@
-# Builds the Folio Mac app on one of GitHub's Macs and publishes Folio.dmg (to install) and
-# Folio.zip (for Folio > Check for Updates…) on the Releases page. Runs when a tag like
+# Builds the Alcove Mac app on one of GitHub's Macs and publishes Alcove.dmg (to install) and
+# Alcove.zip (for Alcove > Check for Updates…) on the Releases page. Runs when a tag like
 # mac-v1.0 is pushed, or by hand from the Actions tab. A push to the mac-ci branch only builds.
 #
 # The app is signed "ad hoc" (no Apple Developer membership), so macOS asks once, the first time
-# it's opened, before it runs. Updates are protected by Folio's own Ed25519 key instead: the
+# it's opened, before it runs. Updates are protected by Alcove's own Ed25519 key instead: the
 # signature in updates/appcast.xml is made outside GitHub, so this workflow never sees the key.
 name: Mac app release
 
@@ -36,19 +36,19 @@ jobs:
           sudo xcode-select -s "$XC"
           xcodebuild -version
 
-      - name: Build Folio.app
+      - name: Build Alcove.app
         run: |
           set -o pipefail
           xcodebuild -project Folio.xcodeproj -scheme Folio -configuration Release \
             -destination 'generic/platform=macOS' -derivedDataPath build \
             -skipPackagePluginValidation -skipMacroValidation \
             CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build | tee build.log | grep -E 'error:|warning:|BUILD' || true
-          test -d build/Build/Products/Release/Folio.app
+          test -d build/Build/Products/Release/Alcove.app
 
       - name: Sign ad hoc, the same way every time
         run: |
           set -e
-          APP=build/Build/Products/Release/Folio.app
+          APP=build/Build/Products/Release/Alcove.app
           FW="$APP/Contents/Frameworks/Sparkle.framework"
           test -d "$FW" || { echo "Sparkle.framework is missing from the app"; exit 1; }
           V="$FW/Versions/B"
@@ -58,7 +58,7 @@ jobs:
           [ -d "$V/Updater.app" ] && codesign -f -s - -o runtime "$V/Updater.app"
           codesign -f -s - -o runtime "$FW"
           # A fixed designated requirement (just the bundle id), so each new version counts as the
-          # same app to macOS and its data stays Folio's.
+          # same app to macOS and its data stays Alcove's.
           codesign -f -s - -o runtime --entitlements Folio/Folio.entitlements \
             --requirements '=designated => identifier "app.folionotes.Folio"' "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
@@ -67,32 +67,32 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' \
             -c 'Print :SUFeedURL' -c 'Print :SUPublicEDKey' "$APP/Contents/Info.plist"
 
-      - name: Check that Folio opens
+      - name: Check that Alcove opens
         run: |
-          APP=build/Build/Products/Release/Folio.app
-          "$APP/Contents/MacOS/Folio" > launch.log 2>&1 &
+          APP=build/Build/Products/Release/Alcove.app
+          "$APP/Contents/MacOS/Alcove" > launch.log 2>&1 &
           PID=$!
           sleep 25
-          if kill -0 "$PID" 2>/dev/null; then echo "Folio is running"; kill "$PID"; else echo "Folio quit early"; cat launch.log; exit 1; fi
+          if kill -0 "$PID" 2>/dev/null; then echo "Alcove is running"; kill "$PID"; else echo "Alcove quit early"; cat launch.log; exit 1; fi
           sleep 2
           cat launch.log | head -40
           if grep -qi 'Library not loaded\|dyld\[' launch.log; then exit 1; fi
 
-      - name: Make Folio.zip and Folio.dmg
+      - name: Make Alcove.zip and Alcove.dmg
         run: |
           set -e
-          APP=build/Build/Products/Release/Folio.app
+          APP=build/Build/Products/Release/Alcove.app
           mkdir -p out
-          ditto -c -k --sequesterRsrc --keepParent "$APP" out/Folio.zip
+          ditto -c -k --sequesterRsrc --keepParent "$APP" out/Alcove.zip
           if python3 -m pip install --quiet --break-system-packages 'dmgbuild>=1.6' && \
-             python3 -m dmgbuild -s tools/dmg-settings.py -D app="$APP" Folio out/Folio.dmg; then
+             python3 -m dmgbuild -s tools/dmg-settings.py -D app="$APP" Alcove out/Alcove.dmg; then
             echo "Made the DMG with dmgbuild"
           else
             echo "dmgbuild failed; making a plain DMG"
             mkdir -p dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
-            hdiutil create -volname Folio -srcfolder dmg -ov -format UDZO out/Folio.dmg
+            hdiutil create -volname Alcove -srcfolder dmg -ov -format UDZO out/Alcove.dmg
           fi
-          hdiutil verify out/Folio.dmg
+          hdiutil verify out/Alcove.dmg
           VER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
           BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")
           echo "VER=$VER" >> "$GITHUB_ENV"
@@ -102,11 +102,11 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Folio-${{ env.VER }}
+          name: Alcove-${{ env.VER }}
           path: out/
           retention-days: 14
 
-      - name: Hand Folio.zip over for signing
+      - name: Hand Alcove.zip over for signing
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         # The update key never comes to GitHub, so the zip goes to the mac-builds branch, where it can be
         # fetched with git, signed elsewhere (tools/appcast.mjs) and listed in updates/appcast.xml.
@@ -116,12 +116,12 @@ jobs:
         run: |
           set -e
           mkdir handoff
-          cp out/Folio.zip handoff/Folio.zip
+          cp out/Alcove.zip handoff/Alcove.zip
           cd handoff
           git init -q -b mac-builds
-          git add Folio.zip
+          git add Alcove.zip
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -qm "Folio $VER build $BUILD from $GITHUB_SHA ($TAG)"
+            commit -qm "Alcove $VER build $BUILD from $GITHUB_SHA ($TAG)"
           git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" mac-builds
 
       - name: Publish on the Releases page
@@ -131,16 +131,16 @@ jobs:
         run: |
           set -e
           cat > notes.md <<NOTES
-          Folio $VER for Mac (build $BUILD).
+          Alcove $VER for Mac (build $BUILD).
 
-          **New install:** download Folio.dmg, open it and drag Folio to Applications. The first time you open it, macOS says it can't check the app; open System Settings > Privacy & Security and choose Open Anyway. After that it opens normally.
+          **New install:** download Alcove.dmg, open it and drag Alcove to Applications. The first time you open it, macOS says it can't check the app; open System Settings > Privacy & Security and choose Open Anyway. After that it opens normally.
 
-          **Already have Folio 1.0 or later:** choose Folio > Check for Updates…. Folio.zip is the file it installs.
+          **Already have Folio or Alcove:** choose the app menu > Check for Updates…. Alcove.zip is the file it installs.
           NOTES
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" out/Folio.dmg out/Folio.zip --clobber
+            gh release upload "$TAG" out/Alcove.dmg out/Alcove.zip --clobber
           else
-            gh release create "$TAG" out/Folio.dmg out/Folio.zip --target "$GITHUB_SHA" --title "Folio $VER" --notes-file notes.md
+            gh release create "$TAG" out/Alcove.dmg out/Alcove.zip --target "$GITHUB_SHA" --title "Alcove $VER" --notes-file notes.md
           fi
 
       - name: Keep the build log if it failed

@@ -1,10 +1,10 @@
 import Foundation
 import CryptoKit
 
-/// Keeps Folio's interface (the "web" folder) up to date without rebuilding the app.
+/// Keeps Alcove's interface (the "web" folder) up to date without rebuilding the app.
 ///
 /// How it works:
-///   1. It downloads updates/manifest.json and updates/manifest.sig from Folio's GitHub repository.
+///   1. It downloads updates/manifest.json and updates/manifest.sig from Alcove's GitHub repository.
 ///   2. The manifest lists a version number and the SHA-256 of every interface file.
 ///      Its signature must check out against the Ed25519 public key built into this app,
 ///      so only someone holding the matching private key can publish an update.
@@ -14,7 +14,7 @@ import CryptoKit
 ///
 /// It never sends anything about you or your notes; GitHub only sees an ordinary download.
 /// Changes to the Swift side of the app can't arrive this way: when an update needs a newer
-/// app (minShell), Folio says so and keeps running the version it has.
+/// app (minShell), Alcove says so and keeps running the version it has.
 final class Updater {
     /// Raise this whenever the Swift side changes in a way the interface depends on.
     static let shellVersion = 5
@@ -135,7 +135,7 @@ final class Updater {
     }
 
     private func decode(_ manifest: Data, _ signature: Data) throws -> Manifest {
-        guard signatureOK(manifest, signature) else { throw Failure(message: "The update's signature didn't match, so Folio ignored it.") }
+        guard signatureOK(manifest, signature) else { throw Failure(message: "The update's signature didn't match, so Alcove ignored it.") }
         let m = try JSONDecoder().decode(Manifest.self, from: manifest)
         guard m.app == "folio", m.files.count <= 64, m.files["index.html"] != nil,
               Updater.safe(m.base), Updater.safe(m.ref, slash: false),
@@ -193,12 +193,12 @@ final class Updater {
         var request = URLRequest(url: url)
         request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
-        request.setValue("Folio-Updater", forHTTPHeaderField: "User-Agent")
+        request.setValue("Alcove-Updater", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure(message: "GitHub didn't answer.") }
         guard http.statusCode == 200 else {
-            if http.statusCode == 403 || http.statusCode == 429 { throw Failure(message: "GitHub asked Folio to wait before checking again.") }
-            if http.statusCode == 404 { throw Failure(message: "Folio couldn't find its updates on GitHub.") }
+            if http.statusCode == 403 || http.statusCode == 429 { throw Failure(message: "GitHub asked Alcove to wait before checking again.") }
+            if http.statusCode == 404 { throw Failure(message: "Alcove couldn't find its updates on GitHub.") }
             throw Failure(message: "GitHub answered with error \(http.statusCode).")
         }
         guard data.count <= limit else { throw Failure(message: "An update file was larger than expected.") }
@@ -209,7 +209,7 @@ final class Updater {
     @MainActor
     func check() async -> Outcome {
         guard configured else { return .notConfigured }
-        if busy { return .failed("Folio is already checking for updates.") }
+        if busy { return .failed("Alcove is already checking for updates.") }
         busy = true
         defer { busy = false }
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "lastUpdateCheck")
@@ -230,7 +230,7 @@ final class Updater {
                 var file = (try? Data(contentsOf: current)).flatMap { Updater.sha256($0) == hash ? $0 : nil }
                 if file == nil {
                     let fetched = try await fetch("\(m.base)/\(path)", ref: m.ref, limit: 8 * 1024 * 1024)
-                    guard Updater.sha256(fetched) == hash else { throw Failure(message: "A downloaded file didn't match the signed list, so Folio threw the update away.") }
+                    guard Updater.sha256(fetched) == hash else { throw Failure(message: "A downloaded file didn't match the signed list, so Alcove threw the update away.") }
                     file = fetched
                 }
                 total += file!.count
@@ -241,7 +241,7 @@ final class Updater {
             }
             try data.write(to: staging.appendingPathComponent("manifest.json"), options: .atomic)
             try sig.write(to: staging.appendingPathComponent("manifest.sig"), options: .atomic)
-            guard verified(at: staging) != nil else { throw Failure(message: "The downloaded update didn't check out, so Folio threw it away.") }
+            guard verified(at: staging) != nil else { throw Failure(message: "The downloaded update didn't check out, so Alcove threw it away.") }
             let next = url("next")
             try? fm.removeItem(at: next)
             try fm.moveItem(at: staging, to: next)
@@ -249,7 +249,7 @@ final class Updater {
         } catch {
             try? fm.removeItem(at: url("staging"))
             if let f = error as? Failure { return .failed(f.message) }
-            if (error as? URLError) != nil { return .failed("Folio couldn't reach GitHub. Check your internet connection.") }
+            if (error as? URLError) != nil { return .failed("Alcove couldn't reach GitHub. Check your internet connection.") }
             return .failed(error.localizedDescription)
         }
     }

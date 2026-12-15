@@ -3,10 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Folio</title>
-<meta name="claude:search" content="Folio is a private, encrypted notes app prototype styled as a minimal Mac app: a folder-tree sidebar of notebooks and tags, a calendar sidebar for daily, weekly, monthly, quarterly and yearly notes with Obsidian-style settings, note templates, several color themes, drag and drop for notebooks and notes, a default notebook and homepage, links between notes with backlinks, encrypted picture and file attachments, version history, a command palette, import from Notesnook, sharing a note as a self-contained leaflet file with an optional password, a note list with card and list views, tabs for open notes and a rich text editor. Notes are encrypted on the device with a password before they are saved. It works like Notesnook, with a sidebar and daily-note calendar in the manner of Obsidian.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<title>Alcove</title>
+<meta name="description" content="Alcove — Your private place to think. Encrypted notes for Mac and iPhone.">
 <style>
 :root{color-scheme:light dark}
 :root,[data-tp=folio]{
@@ -19,8 +17,8 @@
 --ink3:light-dark(#a3a3a8,#6a6a70);
 --line:light-dark(rgba(0,0,0,.075),rgba(255,255,255,.075));
 --fill:light-dark(#f1f1f3,#2c2c2f);
---blue:light-dark(#1b7cf2,#3d8ef5);
---sel:light-dark(rgba(27,124,242,.1),rgba(61,142,245,.18));
+--blue:light-dark(#4c56d0,#9daaff);
+--sel:light-dark(rgba(76,86,208,.1),rgba(157,170,255,.18));
 --red:#e5484d;--green:#30a46c;--yellow:#e8a90c;
 --shadow:light-dark(0 12px 40px rgba(0,0,0,.12),0 12px 40px rgba(0,0,0,.55));
 --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",system-ui,sans-serif}
@@ -43,8 +41,8 @@ svg{flex:none}
 /* lock */
 #lock{position:fixed;inset:0;display:grid;place-items:center;background:var(--side);z-index:50;padding:20px;overflow:auto}
 .lockcard{width:min(340px,100%);text-align:center}
-.lockcard .glyph{width:52px;height:52px;margin:0 auto 18px;border-radius:13px;background:var(--blue);display:grid;place-items:center;color:#fff}
-.lockcard h1{font-size:19px;line-height:1.2;margin:0 0 6px;font-weight:600}
+.lockcard .glyph{width:76px;height:76px;margin:0 auto 14px;border-radius:18px;background:var(--blue);display:grid;place-items:center;color:#fff}
+.lockcard h1{font-size:22px;line-height:1.2;margin:0 0 6px;font-weight:600}
 .lockcard p{margin:0 0 20px;color:var(--ink2);font-size:13px}
 .field{display:block;width:100%;height:34px;border-radius:7px;border:1px solid var(--line);background:var(--bg);padding:0 10px;font-size:16px;margin-bottom:8px;outline:none}
 @media(min-width:700px){.field{font-size:13px}}
@@ -617,8 +615,9 @@ html.phone .pal{max-height:100%}
 <body>
 <div id="lock">
   <form class="lockcard" id="lockform" autocomplete="off">
-    <div class="glyph"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h5"/></svg></div>
-    <h1 id="locktitle">Folio</h1>
+    <img class="glyph" src="alcove.jpg" alt="">
+    <h1 id="locktitle">Alcove</h1>
+    <p class="tagline">Your private place to think.</p>
     <p id="locktext">Loading encryption…</p>
     <div id="lockfields"></div>
     <div class="lockmsg" id="lockmsg" role="alert"></div>
@@ -629,7 +628,7 @@ html.phone .pal{max-height:100%}
 <div id="app" class="hidden">
   <aside id="side">
     <div id="sidetop">
-      <span class="brand"><span class="logo" id="logo"></span>Folio</span>
+      <span class="brand"><img class="logo" id="logo" src="alcove.jpg" alt="">Alcove</span>
       <button class="ib" id="t_note" title="New Note (⌥N)" aria-label="New note"></button>
     </div>
     <div id="tabs" role="tablist" aria-label="Spaces">

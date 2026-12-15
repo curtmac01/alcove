@@ -225,7 +225,7 @@ function dialog({ title, text, fields = [], ok = 'OK', cancel = 'Cancel', danger
   });
 }
 
-// Settings > Advanced > Dates and Times: how dates, weekdays and times show around Folio.
+// Settings > Advanced > Dates and Times: how dates, weekdays and times show around Alcove.
 // (Daily, weekly and other periodic notes are named by their own formats under Daily Notes.)
 const APP_DATE_FMTS = ['MM-DD-YYYY', 'DD-MM-YYYY', 'YYYY-MM-DD', 'MM/DD/YYYY', 'DD/MM/YYYY', 'YYYY/MM/DD', 'MMM D, YYYY', 'D MMM YYYY'];
 const setv = (k, d) => { const v = settings()?.[k]; return v === undefined ? d : v; };
@@ -263,7 +263,7 @@ function showLock(mode) {
   msg.textContent = '';
   $('#lockfoot').innerHTML = `${ic('shield', 'currentColor', 12)} Locked with your password, kept on this device` + (store.persistent ? '' : '<br>This browser blocked storage, so notes last only until you reload.');
   if (mode === 'setup') {
-    $('#locktitle').textContent = 'Welcome to Folio';
+    $('#locktitle').textContent = 'Welcome to Alcove';
     $('#locktext').textContent = 'Choose a password. It encrypts every note before it is saved, and nobody can recover it for you.';
     fields.innerHTML = `<input class="field" id="pw1" type="password" placeholder="Password (8+ characters)" autocomplete="new-password" aria-label="Password">
       <div class="meter"><i id="meter"></i></div>
@@ -281,19 +281,19 @@ function showLock(mode) {
         const r = await C.createKeyring(a); keyring = r.keyring; cipher = r.cipher;
         await store.setMeta('keyring', keyring);
         seed(); await flush();
-        // The very first time, Folio opens on the welcome note's list; the start note begins tomorrow.
+        // The very first time, Alcove opens on the welcome note's list; the start note begins tomorrow.
         startInfo = { day: dayKey(new Date()) }; try { await store.setMeta('start', startInfo); } catch { /* storage may be blocked */ }
         enterApp(); setTimeout(offerBio, 400);
       } catch (err) { msg.textContent = err.message; } finally { busy(false); }
     };
   } else {
-    $('#locktitle').textContent = 'Folio is locked';
+    $('#locktitle').textContent = 'Alcove is locked';
     $('#locktext').textContent = 'Enter your password to open your notes.';
     fields.innerHTML = `<input class="field" id="pw1" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password">
       <button class="btn primary wide" id="go">Unlock</button>
       <button type="button" class="btn" id="reset" style="margin-top:14px;background:none;color:var(--ink3);font-weight:500;font-size:13px">Forgot it? Erase and start over</button>`;
     $('#reset').onclick = async () => {
-      const v = await dialog({ title: 'Erase all notes?', text: 'Without the password your notes cannot be decrypted. This deletes everything stored by Folio in this browser and cannot be undone.', fields: [{ id: 'sure', label: 'I understand my notes will be gone', type: 'checkbox' }], ok: 'Erase everything', danger: true });
+      const v = await dialog({ title: 'Erase all notes?', text: 'Without the password your notes cannot be decrypted. This deletes everything stored by Alcove in this browser and cannot be undone.', fields: [{ id: 'sure', label: 'I understand my notes will be gone', type: 'checkbox' }], ok: 'Erase everything', danger: true });
       if (v?.sure) { await store.wipe(); await bioOff(); keyring = null; showLock('setup'); }
     };
     bioStatus().then(st => {
@@ -332,9 +332,9 @@ async function bioEnable() {
 async function offerBio() {
   if (!bioH() || !cipher || document.querySelector('#scrim')) return;
   const st = await bioStatus(); if (!st.available || st.enabled) return;
-  const v = await dialog({ title: `Unlock with ${BIO}?`, text: `Open Folio with ${BIO === 'Face ID' ? 'your face' : 'your fingerprint'} instead of typing your password each time. Your password still works, and you can change this in Settings, under Security.`, ok: `Use ${BIO}`, cancel: 'Not Now' });
+  const v = await dialog({ title: `Unlock with ${BIO}?`, text: `Open Alcove with ${BIO === 'Face ID' ? 'your face' : 'your fingerprint'} instead of typing your password each time. Your password still works, and you can change this in Settings, under Security.`, ok: `Use ${BIO}`, cancel: 'Not Now' });
   if (!v || !cipher) return;
-  try { if (await bioEnable()) toast(`${BIO} is on. Use it next time Folio is locked.`); } catch (err) { toast(err?.message || `${BIO} couldn't be turned on.`); }
+  try { if (await bioEnable()) toast(`${BIO} is on. Use it next time Alcove is locked.`); } catch (err) { toast(err?.message || `${BIO} couldn't be turned on.`); }
 }
 async function bioOff() { const h = bioH(); if (h) try { await h.postMessage({ op: 'disable' }); } catch { /* nothing to remove */ } }
 async function bioUnlock() {
@@ -371,7 +371,7 @@ function enterApp() {
   if (keep > 0) for (const n of notes()) if (n.deletedAt && Date.now() - n.deletedAt > keep) removeItem(n.id);
   const dt = settings().defaultTab; if (dt && dt !== 'last') uiState().sideTab = dt;
   for (const n of notes()) if (n.daily && n.title !== dailyTitle(n.daily) && n.title === longDate(n.daily)) { n.title = dailyTitle(n.daily); save(n); }
-  for (const n of notes()) if (!n.deletedAt && !n.locked && n.title === 'Welcome to Folio' && ((n.html || '').includes(OLD_WELCOME_MARK) || n.html === PREV_WELCOME)) { n.html = WELCOME_HTML; n.text = new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent; save(n); }
+  for (const n of notes()) if (!n.deletedAt && !n.locked && n.title === 'Welcome to Folio' && ((n.html || '').includes(OLD_WELCOME_MARK) || n.html === PREV_WELCOME || n.html === WELCOME_HTML.replaceAll("Alcove", "Folio"))) { n.title = "Welcome to Alcove"; n.html = WELCOME_HTML; n.text = new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent; save(n); }
   for (const l of all('leaflet')) if (l.v !== 2) removeItem(l.id);
   ensureJournal(); ensureDailyNotebook(); ensureTemplates(); tidyStarter(); applyTheme(settings().theme, settings().mode);
   if (settings().calOpen === undefined) settings().calOpen = innerWidth > 1000;
@@ -384,7 +384,7 @@ function enterApp() {
   setTimeout(() => { if (cipher) gcFiles(); }, 5000);
 }
 
-// Leaving Folio with Settings open and coming back finds Settings where you left it, even if Folio
+// Leaving Alcove with Settings open and coming back finds Settings where you left it, even if Alcove
 // locked meanwhile or iPhone reloaded it in the background (it can, to free memory): after you unlock,
 // Settings opens again at the same section, if you were away less than 10 minutes.
 let setPlace = null; // { pane, inpane } while Settings is open
@@ -446,8 +446,8 @@ async function ensureVault(reason) {
 }
 
 // ---------- seed ----------
-const WELCOME_HTML = `<p>Folio keeps your notes private. Everything is locked with your password before it's saved, and only you can open it.</p>
-<h2>A few things to try</h2><ul class="checklist"><li data-checked="true">Create your password</li><li data-checked="false">${PHONE ? 'Tap' : 'Click'} today in the calendar to start today's note</li><li data-checked="false">Make a note with the pencil button above the note list</li><li data-checked="false">${PHONE ? 'Press and hold a note for its menu' : 'Press ⌘K to find any note or do anything in Folio'}</li><li data-checked="false">Start a line with <code># </code> for a heading, <code>- </code> for a list or <code>[] </code> for a checklist</li><li data-checked="false">Type <code>[[</code> to link to another note</li><li data-checked="false">Bring in notes from another app with Import Notes in Settings, under Data</li><li data-checked="false">Open Flashback in the right sidebar to see what you wrote on this day in years past</li></ul>
+const WELCOME_HTML = `<p>Alcove keeps your notes private. Everything is locked with your password before it's saved, and only you can open it.</p>
+<h2>A few things to try</h2><ul class="checklist"><li data-checked="true">Create your password</li><li data-checked="false">${PHONE ? 'Tap' : 'Click'} today in the calendar to start today's note</li><li data-checked="false">Make a note with the pencil button above the note list</li><li data-checked="false">${PHONE ? 'Press and hold a note for its menu' : 'Press ⌘K to find any note or do anything in Alcove'}</li><li data-checked="false">Start a line with <code># </code> for a heading, <code>- </code> for a list or <code>[] </code> for a checklist</li><li data-checked="false">Type <code>[[</code> to link to another note</li><li data-checked="false">Bring in notes from another app with Import Notes in Settings, under Data</li><li data-checked="false">Open Flashback in the right sidebar to see what you wrote on this day in years past</li></ul>
 <h2>Good to know</h2><ul><li>Nobody can reset your password. Keep it somewhere safe, and export a backup from Settings now and then.</li><li>Notes you lock with the lock button go in your vault, which has its own password.</li><li>Delete this note whenever you like.</li></ul>`;
 // Earlier welcome notes, replaced on unlock when they were never edited.
 const OLD_WELCOME_MARK = 'Your password runs through Argon2id (3 passes, 128 MiB)';
@@ -468,14 +468,14 @@ function seed() {
   const nbw = { id: C.uid(), type: 'notebook', title: 'Work', parentId: null, createdAt: now };
   [nbj, nbd, nbp, nbw].forEach(save);
   save({ id: C.uid(), type: 'settings', autolock: 15, vaultTimeout: 10, trashDays: 7, sort: 'edited', expanded: [nbj.id], shortcuts: [], sideTab: 'home', dailyNb: nbd.id, journalNb: nbj.id, listMode: 'cards', tidy: 1 });
-  save({ id: C.uid(), type: 'note', title: 'Welcome to Folio', html: WELCOME_HTML, text: new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent, notebooks: [], tags: [], color: 'blue', favorite: false, pinned: true, locked: false, createdAt: now, updatedAt: now, deletedAt: null });
+  save({ id: C.uid(), type: 'note', title: 'Welcome to Alcove', html: WELCOME_HTML, text: new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent, notebooks: [], tags: [], color: 'blue', favorite: false, pinned: true, locked: false, createdAt: now, updatedAt: now, deletedAt: null });
 }
 
 // One-time tidy for notebooks made by earlier versions: removes the sample notes, tags and the
 // Getting started notebook, but only the parts that were never changed.
 function tidyStarter() {
   const s = settings(); if (s.tidy) return;
-  const welcome = notes().find(n => !n.deletedAt && n.title === 'Welcome to Folio' && n.html === WELCOME_HTML);
+  const welcome = notes().find(n => !n.deletedAt && n.title === 'Welcome to Alcove' && n.html === WELCOME_HTML);
   for (const n of notes()) {
     if (n.locked) continue;
     if ((n.title === 'Ideas for this month' && n.html === OLD_IDEAS) || (n.daily && n.html === OLD_DAILY)) purge(n.id);
@@ -505,7 +505,7 @@ const VIEWS = {
 };
 const alive = () => notes().filter(n => !n.deletedAt);
 const nbExists = id => !!id && items.get(id)?.type === 'notebook';
-// The homepage is the view Folio opens on after unlocking: Notes, Daily Notes, Favorites or a notebook.
+// The homepage is the view Alcove opens on after unlocking: Notes, Daily Notes, Favorites or a notebook.
 function homeView() {
   const h = settings()?.homepage;
   if (h && VIEWS[h] && !['trash', 'reminders', 'leaflets'].includes(h)) return { kind: h };
@@ -775,15 +775,15 @@ let calMonth = null;
 // With "confirm before creating" off, a daily note opened from the calendar and left untouched is removed again.
 function dropBlankDaily(nextId) {
   const n = sel && items.get(sel);
-  // A daily note Folio opened by itself on start, and nobody typed in, goes away when you move on.
+  // A daily note Alcove opened by itself on start, and nobody typed in, goes away when you move on.
   if (n && startMade.has(n.id) && n.id !== nextId && !n.deletedAt && n.updatedAt === n.createdAt) { startMade.delete(n.id); return purge(n.id); }
   if (ds('confirmCreate')) return;
   if (n && (n.daily || n.period) && n.id !== nextId && !n.locked && !n.deletedAt && n.updatedAt === n.createdAt && !(n.text || '').trim()) purge(n.id);
 }
-// ---------- the note Folio opens on start ----------
+// ---------- the note Alcove opens on start ----------
 // Settings > General > Open on Start: today's daily note (the default), the last note you had open, one note you pick,
-// a new note, or just the homepage. By default it happens the first time you open Folio each day; later the same day
-// Folio goes back to the note you had open. The day and last note are kept on this device only, not synced.
+// a new note, or just the homepage. By default it happens the first time you open Alcove each day; later the same day
+// Alcove goes back to the note you had open. The day and last note are kept on this device only, not synced.
 const START_OPTS = [['daily', "Today's Daily Note"], ['last', 'Last Opened Note'], ['file', 'A Specific Note'], ['new', 'A New Note'], ['home', 'Just the Homepage']];
 const startMade = new Set();
 let startInfo = null, startBusy = false;
@@ -801,7 +801,7 @@ async function startNote(wake) {
   if (!cipher || startBusy) return;
   startBusy = true;
   try {
-    startInfo = null; // read afresh: another window may have opened Folio today
+    startInfo = null; // read afresh: another window may have opened Alcove today
     const s = settings(), m = await startMeta(), today = dayKey(new Date()), first = m.day !== today;
     if (wake && !first) return; // coming back on the same day: leave things as they are
     const mode = s.startOpen || 'daily', once = s.startOnce !== false;
@@ -1220,7 +1220,7 @@ async function insertTemplate(id) {
 }
 
 // ---------- themes ----------
-const THEMES = [['folio', 'Folio'], ['graphite', 'Graphite'], ['nord', 'Nord'], ['paper', 'Paper'], ['forest', 'Forest'], ['dusk', 'Dusk']];
+const THEMES = [['folio', 'Alcove'], ['graphite', 'Graphite'], ['nord', 'Nord'], ['paper', 'Paper'], ['forest', 'Forest'], ['dusk', 'Dusk']];
 function applyTheme(t = 'folio', m = 'system') {
   const r = document.documentElement;
   if (t && t !== 'folio') r.dataset.theme = t; else delete r.dataset.theme;
@@ -1294,7 +1294,7 @@ function notebookMenu(anchor, id) {
     { label: 'Rename', act: async () => { const v = await dialog({ title: 'Rename Notebook', fields: [{ id: 't', label: 'Name', value: nb.title }], ok: 'Rename' }); if (v?.t.trim()) { nb.title = v.t.trim(); save(nb); renderAll(); } } },
     '-',
     { label: 'Set as Default', check: st.defaultNb === id, act: () => { st.defaultNb = st.defaultNb === id ? '' : id; save(st); renderSide(); toast(st.defaultNb ? `New notes go to ${nb.title}` : 'No default notebook'); } },
-    { label: 'Set as Homepage', check: st.homepage === id, act: () => { st.homepage = st.homepage === id ? '' : id; save(st); renderSide(); toast(st.homepage ? `Folio opens on ${nb.title}` : 'Folio opens on Notes'); } },
+    { label: 'Set as Homepage', check: st.homepage === id, act: () => { st.homepage = st.homepage === id ? '' : id; save(st); renderSide(); toast(st.homepage ? `Alcove opens on ${nb.title}` : 'Alcove opens on Notes'); } },
     { label: hasShortcut(id) ? 'Remove Shortcut' : 'Add Shortcut to Home', act: () => toggleShortcut('notebook', id) },
     '-',
     { label: 'Move To…', act: () => moveNotebookDialog(id) },
@@ -1514,7 +1514,7 @@ async function editReminder(r, noteId) {
   const at = r?.at || (Date.now() + 3600e3 - (Date.now() % 900e3));
   const fields = [{ id: 'title', label: 'Remind Me To', value: r?.title || (noteId ? items.get(noteId)?.title : '') || '' }, { id: 'at', label: 'When', type: 'datetime-local', value: toLocalInput(at) }, { id: 'repeat', label: 'Repeat', type: 'select', value: r?.repeat || 'none', options: [{ value: 'none', label: 'Never' }, { value: 'daily', label: 'Every day' }, { value: 'weekly', label: 'Every week' }, { value: 'monthly', label: 'Every month' }] }];
   fields.validate = v => !v.at ? 'Pick a date and time.' : null;
-  const v = await dialog({ title: isNew ? 'New Reminder' : 'Edit Reminder', text: 'Reminders show here while Folio is open and unlocked.', fields, ok: 'Save', cancel: 'Cancel' });
+  const v = await dialog({ title: isNew ? 'New Reminder' : 'Edit Reminder', text: 'Reminders show here while Alcove is open and unlocked.', fields, ok: 'Save', cancel: 'Cancel' });
   if (!v) return;
   r = r || { id: C.uid(), type: 'reminder', done: false, noteId: noteId || null, createdAt: Date.now() };
   Object.assign(r, { title: v.title.trim(), at: new Date(v.at).getTime(), repeat: v.repeat }); if (r.at > Date.now()) r.done = false;
@@ -1954,7 +1954,7 @@ async function leafletHTML(n, { pw, exp }) {
   const json = JSON.stringify(data).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   const csp = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'`;
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="robots" content="noindex"><title>${pw ? 'Protected Note' : esc(title)}</title><style>${LEAF_CSS}</style></head>
-<body><main id="m"><noscript>Turn on JavaScript to read this note.</noscript></main><footer>Shared from Folio${pw ? ' · encrypted, opened in your browser' : ''}</footer>
+<body><main id="m"><noscript>Turn on JavaScript to read this note.</noscript></main><footer>Shared from Alcove${pw ? ' · encrypted, opened in your browser' : ''}</footer>
 <script type="application/json" id="d">${json}</script>
 <script>${LEAF_JS}</script></body></html>`;
 }
@@ -1965,7 +1965,7 @@ async function exportWebPage(n) {
   await commitBody();
   const fields = [{ id: 'pw', label: 'Password (Optional)', type: 'password', placeholder: 'Leave blank to let anyone with the file read it' }, { id: 'pw2', label: 'Confirm Password', type: 'password' }, { id: 'exp', label: 'Stops Opening', type: 'select', value: '0', options: EXPIRES.map(([value, label]) => ({ value, label })) }];
   fields.validate = v => v.pw && !crypto.subtle ? 'Passwords on web pages don’t work in this window yet. Leave the password blank.' : v.pw && v.pw.length < 8 ? 'Use at least 8 characters for the password.' : v.pw !== v.pw2 ? 'The passwords don’t match.' : null;
-  const v = await dialog({ title: 'Export as Web Page', text: 'Folio saves this note as one small web page file that opens in any browser. It’s a copy: later changes don’t reach it. With a password, the note inside is encrypted, so send the password a different way from the file.', fields, ok: 'Save Page' });
+  const v = await dialog({ title: 'Export as Web Page', text: 'Alcove saves this note as one small web page file that opens in any browser. It’s a copy: later changes don’t reach it. With a password, the note inside is encrypted, so send the password a different way from the file.', fields, ok: 'Save Page' });
   if (!v) return;
   const exp = +v.exp ? Date.now() + +v.exp * 864e5 : 0;
   await saveFile(`${fname(n)}.html`, await leafletHTML(n, { pw: v.pw, exp }));
@@ -1978,12 +1978,12 @@ const EXPIRES = [['0', 'Never'], ['1', 'In 1 Day'], ['7', 'In 7 Days'], ['30', '
 // so iCloud and anyone else who can see the folder sees only ciphertext. The code goes to the other person once;
 // after that each Mac keeps the key inside its own encrypted notes.
 // Every save writes a new revision id along with the revision it was based on. When both people change the note
-// before seeing the other's change, Folio keeps both versions and asks which to keep; it never merges silently.
+// before seeing the other's change, Alcove keeps both versions and asks which to keep; it never merges silently.
 const shareH = () => window.webkit?.messageHandlers?.folioShare;
 // A Mac app built before shared notes existed: it has the page update but not the file side.
 const shareOldApp = () => !!window.webkit?.messageHandlers?.folioStore && !shareH();
-const SHARE_OLD = 'Shared notes need the newest Folio Mac app. Install Folio.dmg from the Releases page on GitHub, and they turn on.';
-async function shareCall(op, args = {}) { const h = shareH(); if (!h) throw new Error('Shared notes work in the Folio Mac and iPhone apps.'); return h.postMessage({ op, ...args }); }
+const SHARE_OLD = 'Shared notes need the newest Alcove Mac app. Install Alcove.dmg from the Releases page on GitHub, and they turn on.';
+async function shareCall(op, args = {}) { const h = shareH(); if (!h) throw new Error('Shared notes work in the Alcove Mac and iPhone apps.'); return h.postMessage({ op, ...args }); }
 const shares = () => all('leaflet').filter(l => l.v === 2);
 const shareOf = id => shares().find(l => l.noteId === id);
 const CODE_ABC = 'ABCDEFGHJKMNPQRSTVWXYZ23456789'; // no 0/O, 1/I/L or U/V look-alikes
@@ -2084,14 +2084,14 @@ function renderShareBar() {
   let bar = $('#sharebar'); const n = sel && items.get(sel), l = n && !n.deletedAt && shareOf(n.id);
   if (!l?.conflict) { bar?.remove(); return; }
   if (!bar) { bar = document.createElement('div'); bar.id = 'sharebar'; $('#meta').after(bar); }
-  bar.innerHTML = `<div class="sb-t"><b>This note changed in both places.</b> The other person saved a version ${esc(whenLabel(l.conflict.at).replace(/^(Today|Yesterday|Tomorrow)/, m => m.toLowerCase()))} while you were also editing. Which one should Folio keep?</div><div class="sb-a"><button class="btn" data-sh="view">See Theirs</button><button class="btn" data-sh="theirs">Use Theirs</button><button class="btn" data-sh="both">Keep Both</button><button class="btn primary" data-sh="mine">Keep Mine</button></div>`;
+  bar.innerHTML = `<div class="sb-t"><b>This note changed in both places.</b> The other person saved a version ${esc(whenLabel(l.conflict.at).replace(/^(Today|Yesterday|Tomorrow)/, m => m.toLowerCase()))} while you were also editing. Which one should Alcove keep?</div><div class="sb-a"><button class="btn" data-sh="view">See Theirs</button><button class="btn" data-sh="theirs">Use Theirs</button><button class="btn" data-sh="both">Keep Both</button><button class="btn primary" data-sh="mine">Keep Mine</button></div>`;
   bar.onclick = e => { const b = e.target.closest('[data-sh]'); if (b) resolveShare(l, b.dataset.sh); };
 }
 async function shareDetails(l, fresh) {
   const where = l.folder ? ` It’s saved in ${l.folder}.` : '';
   await dialog({
     title: fresh ? 'Note Shared' : 'Share Code',
-    text: `${fresh ? `Folio saved this note as an encrypted file.${where} ` : ''}To let someone edit it, share that folder with them ${PHONE ? 'in the Files app (press and hold the folder, then Share)' : 'in Finder (Share > Share Folder…)'}. They open Folio, choose ${PHONE ? 'Open Shared Note in the Leaflets list' : 'File > Open Shared Note…'}, pick the file and enter this code. Send the code separately from the folder invite, for example by text.`,
+    text: `${fresh ? `Alcove saved this note as an encrypted file.${where} ` : ''}To let someone edit it, share that folder with them ${PHONE ? 'in the Files app (press and hold the folder, then Share)' : 'in Finder (Share > Share Folder…)'}. They open Alcove, choose ${PHONE ? 'Open Shared Note in the Leaflets list' : 'File > Open Shared Note…'}, pick the file and enter this code. Send the code separately from the folder invite, for example by text.`,
     html: `<input class="field sharecode" readonly value="${esc(showCode(l.code))}" aria-label="Share code">`,
     ok: 'Done', cancel: null,
     onOpen: f => {
@@ -2104,13 +2104,13 @@ async function shareDetails(l, fresh) {
 async function shareNote(n) {
   if (!n || n.deletedAt) return;
   if (!shareH()) {
-    const v = await dialog({ title: 'Share Note', text: shareOldApp() ? `${SHARE_OLD} Until then you can export this note as a web page.` : 'Shared notes, which you and another person can both edit, work in the Folio Mac and iPhone apps. Here you can export this note as a web page instead.', ok: 'Export as Web Page…' });
+    const v = await dialog({ title: 'Share Note', text: shareOldApp() ? `${SHARE_OLD} Until then you can export this note as a web page.` : 'Shared notes, which you and another person can both edit, work in the Alcove Mac and iPhone apps. Here you can export this note as a web page instead.', ok: 'Export as Web Page…' });
     if (v) exportWebPage(n); return;
   }
   const have = shareOf(n.id); if (have) return shareDetails(have);
   if (n.locked) return toast('Locked notes can’t be shared. Unlock the note first.');
   await commitBody();
-  const ok = await dialog({ title: 'Share Note', text: `You and one other person will both be able to edit this note. Folio saves it as a small encrypted file in an iCloud Drive folder that you share with them. Pick that folder next, then send them the share code Folio shows you. Pictures and attached files stay on your ${DEV}.`, ok: 'Choose Folder…' });
+  const ok = await dialog({ title: 'Share Note', text: `You and one other person will both be able to edit this note. Alcove saves it as a small encrypted file in an iCloud Drive folder that you share with them. Pick that folder next, then send them the share code Alcove shows you. Pictures and attached files stay on your ${DEV}.`, ok: 'Choose Folder…' });
   if (!ok) return;
   const { suite, kdf } = C.sharePrefs(), salt = C.b64e(C.rand(16)), code = newCode(), now = Date.now();
   const raw = await C.codeKey(code, salt, kdf);
@@ -2127,10 +2127,10 @@ async function shareNote(n) {
 }
 // Opens a note someone shared, or finds the file again for one this Mac already knows.
 async function openSharedNote(expect) {
-  if (!shareH()) return dialog({ title: 'Open Shared Note', text: shareOldApp() ? SHARE_OLD : 'Shared notes open in the Folio Mac and iPhone apps.', ok: 'OK', cancel: null });
+  if (!shareH()) return dialog({ title: 'Open Shared Note', text: shareOldApp() ? SHARE_OLD : 'Shared notes open in the Alcove Mac and iPhone apps.', ok: 'OK', cancel: null });
   let r; try { r = await shareCall('open', expect ? { sid: expect } : {}); } catch (e) { return toast(e?.message || String(e)); }
   if (!r) return;
-  const f = parseShare(r.text); if (!f) return toast('That file isn’t a Folio shared note.');
+  const f = parseShare(r.text); if (!f) return toast('That file isn’t an Alcove shared note.');
   r.name = String(r.name || '').replace(/\.folionote$/i, '');
   const have = shares().find(l => l.sid === f.sid);
   if (have) {
@@ -2182,7 +2182,7 @@ function renderLeaflets() {
     return `<button class="row leaf" data-leaf="${esc(l.id)}"><div class="t">${ic('share', l.conflict ? 'var(--red)' : 'var(--ink3)', 13)}<span>${esc(n?.title || l.name || 'Untitled')}</span></div><div class="m">${bits.map((b, i) => `<span${i && cls ? ' style="color:var(--red)"' : ''}>${esc(b)}</span>`).join('')}</div></button>`;
   };
   $('#listbody').innerHTML = ls.length ? ls.map(row).join('')
-    : `<div class="empty">${ic('share', 'currentColor', 36)}<div>${shareH() ? `No shared notes yet. A leaflet is a note you and one other person can both edit. Open a note and choose Share Note, or ${PHONE ? 'tap' : 'click'} + to open one someone shared with you.` : `A leaflet is a note you and one other person can both edit. ${shareOldApp() ? SHARE_OLD : 'Leaflets work in the Folio Mac and iPhone apps.'}`}</div></div>`;
+    : `<div class="empty">${ic('share', 'currentColor', 36)}<div>${shareH() ? `No shared notes yet. A leaflet is a note you and one other person can both edit. Open a note and choose Share Note, or ${PHONE ? 'tap' : 'click'} + to open one someone shared with you.` : `A leaflet is a note you and one other person can both edit. ${shareOldApp() ? SHARE_OLD : 'Leaflets work in the Alcove Mac and iPhone apps.'}`}</div></div>`;
 }
 async function openLeaflet(id) {
   const l = items.get(id); if (!l) return;
@@ -2203,7 +2203,7 @@ function leafletMenu(anchor, id) {
     ] : []),
     '-',
     { label: 'Stop Sharing', danger: true, act: async () => {
-      const v = await dialog({ title: 'Stop sharing this note?', text: `Your copy stays in Folio, and this ${DEV} stops sending and getting changes. The shared file stays in the iCloud Drive folder, so the other person keeps the last version. To cut them off completely, stop sharing the folder in ${PHONE ? 'the Files app' : 'Finder'} or delete the file.`, ok: 'Stop Sharing', danger: true });
+      const v = await dialog({ title: 'Stop sharing this note?', text: `Your copy stays in Alcove, and this ${DEV} stops sending and getting changes. The shared file stays in the iCloud Drive folder, so the other person keeps the last version. To cut them off completely, stop sharing the folder in ${PHONE ? 'the Files app' : 'Finder'} or delete the file.`, ok: 'Stop Sharing', danger: true });
       if (!v) return;
       await shareCall('forget', { sid: l.sid }).catch(() => {});
       shareCiphers.get(l.sid)?.wipe(); shareCiphers.delete(l.sid); shareState.delete(l.sid);
@@ -2240,14 +2240,14 @@ async function showText(name, text) {
 async function exportBackup() {
   await commitBody(); await flush();
   const backup = { format: 'folio-backup', v: 1, exportedAt: new Date().toISOString(), keyring, items: await store.all() };
-  saveFile(`folio-backup-${toLocalInput(Date.now()).slice(0, 10)}.json`, JSON.stringify(backup));
+  saveFile(`alcove-backup-${toLocalInput(Date.now()).slice(0, 10)}.json`, JSON.stringify(backup));
 }
 function restoreBackup() {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
   inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return;
-    let b; try { b = JSON.parse(await f.text()); } catch { return toast("That file isn't a Folio backup."); }
-    if (b?.format !== 'folio-backup' || !b.keyring || !Array.isArray(b.items)) return toast("That file isn't a Folio backup.");
+    let b; try { b = JSON.parse(await f.text()); } catch { return toast("That file isn't an Alcove backup."); }
+    if (b?.format !== 'folio-backup' || !b.keyring || !Array.isArray(b.items)) return toast("That file isn't an Alcove backup.");
     let bc = null;
     const fields = [{ id: 'pw', label: "The backup's password", type: 'password' }];
     fields.validate = async v => { try { bc = await C.openKeyring(b.keyring, v.pw); return null; } catch (e) { return e.message === 'Wrong password' ? "That password didn't open this backup." : e.message; } };
@@ -2274,12 +2274,12 @@ async function exportAll() {
   const l = alive(); const lockedN = l.filter(n => n.locked).length;
   const md = l.filter(n => !n.locked).sort((a, b) => b.updatedAt - a.updatedAt).map(noteMD).join('\n---\n\n');
   if (!md) return toast('No unlocked notes to export.');
-  await saveFile(`folio-notes-${toLocalInput(Date.now()).slice(0, 10)}.md`, md);
+  await saveFile(`alcove-notes-${toLocalInput(Date.now()).slice(0, 10)}.md`, md);
   if (lockedN) toast(`${lockedN} locked note${lockedN === 1 ? ' was' : 's were'} left out. Unlock them to export.`);
 }
 
 // ---------- updates (Mac app only) ----------
-// The Mac app checks Folio's GitHub repository for a newer, signed copy of these files (see Updater.swift).
+// The Mac app checks Alcove's GitHub repository for a newer, signed copy of these files (see Updater.swift).
 const updH = () => window.webkit?.messageHandlers?.folioUpdate;
 async function updStatus() {
   const h = updH(); if (!h) return null;
@@ -2289,7 +2289,7 @@ const updInstall = () => updH()?.postMessage({ op: 'install' });
 const updRepo = () => updH()?.postMessage({ op: 'openRepo' });
 // Mac app 1.0 and later can install a whole new app itself (Sparkle): this opens its window.
 const updApp = () => updH()?.postMessage({ op: 'checkApp' });
-window.folioUpdateReady = v => toast(`Folio version ${v} is ready.`, { label: 'Reload Now', run: updInstall });
+window.folioUpdateReady = v => toast(`Alcove version ${v} is ready.`, { label: 'Reload Now', run: updInstall });
 window.folioUpdateNeedsApp = v => toast(`Version ${v} needs a new download from GitHub.`, { label: 'Open GitHub', run: updRepo });
 async function updCheck(btn, note) {
   const h = updH(); if (!h) return;
@@ -2297,12 +2297,12 @@ async function updCheck(btn, note) {
   let r; try { r = await h.postMessage({ op: 'check' }); } catch (e) { r = { result: 'error', message: e?.message || String(e) }; }
   const say = t => { if (note) note.textContent = t; else toast(t); };
   if (btn) { btn.disabled = false; btn.textContent = 'Check Now'; }
-  if (r.result === 'ready') { say(`Version ${r.ready} is ready.`); if (btn) { btn.textContent = 'Reload Now'; btn.onclick = updInstall; } else toast(`Folio version ${r.ready} is ready.`, { label: 'Reload Now', run: updInstall }); }
-  else if (r.result === 'current' && r.appUpdates) { say(`You have version ${r.version}. Checking for a new Folio app too…`); updApp(); }
+  if (r.result === 'ready') { say(`Version ${r.ready} is ready.`); if (btn) { btn.textContent = 'Reload Now'; btn.onclick = updInstall; } else toast(`Alcove version ${r.ready} is ready.`, { label: 'Reload Now', run: updInstall }); }
+  else if (r.result === 'current' && r.appUpdates) { say(`You have version ${r.version}. Checking for a new Alcove app too…`); updApp(); }
   else if (r.result === 'current') say(`You have the latest version (${r.version}).`);
-  else if (r.result === 'newapp' && r.appUpdates) { say(`Version ${r.available} comes with a new Folio app.`); updApp(); }
+  else if (r.result === 'newapp' && r.appUpdates) { say(`Version ${r.available} comes with a new Alcove app.`); updApp(); }
   else if (r.result === 'newapp') say(`Version ${r.available} needs a new download from GitHub.`);
-  else if (r.result === 'off') say("This copy of Folio wasn't built with an update address.");
+  else if (r.result === 'off') say("This copy of Alcove wasn't built with an update address.");
   else say(r.message || "Couldn't check for updates.");
 }
 
@@ -2332,12 +2332,12 @@ async function syncSetup() {
   try { info = await syncCall('choose'); } catch (e) { return dialog({ title: "Couldn't Use That Folder", text: e?.message || String(e), ok: 'OK', cancel: null }); }
   if (!info) return false;
   if (info.state === 'empty') {
-    const v = await dialog({ title: 'Turn On iCloud Drive Sync?', text: `Folio will keep an encrypted copy of your notes in ${info.folder}. Turn on sync on your ${OTHER} and pick the same folder to see your notes there too.`, ok: 'Turn On' });
+    const v = await dialog({ title: 'Turn On iCloud Drive Sync?', text: `Alcove will keep an encrypted copy of your notes in ${info.folder}. Turn on sync on your ${OTHER} and pick the same folder to see your notes there too.`, ok: 'Turn On' });
     if (!v) return false;
     await commitBody(); await flush();
     return syncStart();
   }
-  if (!info.keyring) return dialog({ title: "Couldn't Use That Folder", text: "That Folio folder is missing its password file. Pick another folder, or turn on sync from your Mac first.", ok: 'OK', cancel: null });
+  if (!info.keyring) return dialog({ title: "Couldn't Use That Folder", text: "That sync folder is missing its password file. Pick another folder, or turn on sync from your Mac first.", ok: 'OK', cancel: null });
   const remoteKeyring = JSON.parse(info.keyring);
   await commitBody(); await flush();
   let recs; try { recs = (await syncCall('peek')).map(s => JSON.parse(s)); } catch (e) { return dialog({ title: "Couldn't Read That Folder", text: e?.message || String(e), ok: 'OK', cancel: null }); }
@@ -2349,7 +2349,7 @@ async function syncSetup() {
 async function syncJoin(remoteKeyring, recs, info) {
   if (notes().some(n => n.locked)) return dialog({ title: 'Unlock Your Vault Notes First', text: 'That folder already has notes from another device. Before combining them with the notes here, move the notes in your private vault out of it (Unlock Note), then turn on sync again.', ok: 'OK', cancel: null });
   let rc = null;
-  const v = await dialog({ title: 'Combine With Your Other Notes?', text: `${recs.length ? `${info.folder} already has ${recs.length} encrypted item${recs.length === 1 ? '' : 's'} from another device.` : `${info.folder} was set up by another device.`} Enter the password you use there. Folio adds the notes from this ${DEV} to them, and from then on both devices use that password.`,
+  const v = await dialog({ title: 'Combine With Your Other Notes?', text: `${recs.length ? `${info.folder} already has ${recs.length} encrypted item${recs.length === 1 ? '' : 's'} from another device.` : `${info.folder} was set up by another device.`} Enter the password you use there. Alcove adds the notes from this ${DEV} to them, and from then on both devices use that password.`,
     fields: Object.assign([{ id: 'pw', label: 'Password on Your Other Device', type: 'password' }], { validate: async v => { try { rc = await C.openKeyring(remoteKeyring, v.pw); return null; } catch (e) { return e.message === 'Wrong password' ? "That password didn't open those notes." : e.message; } } }), ok: 'Combine' });
   if (!v || !rc) return false;
   const theirs = new Map();
@@ -2399,7 +2399,7 @@ function syncMergePlan(theirs) {
     if (map.has(o.id) || (o.type === 'settings' && ts) || (o.type === 'vault' && T.some(x => x.type === 'vault'))) { drop.push(o.id); continue; }
     if (o.type === 'note') {
       c = { ...o, notebooks: (o.notebooks || []).map(R), tags: (o.tags || []).map(R) };
-      const untouchedWelcome = !o.locked && o.title === 'Welcome to Folio' && o.html === WELCOME_HTML;
+      const untouchedWelcome = !o.locked && o.title === 'Welcome to Alcove' && o.html === WELCOME_HTML;
       const twin = tNotes.some(t => t.title === c.title && t.html === c.html && sameList(t.notebooks || [], c.notebooks));
       if ((untouchedWelcome && tNotes.length) || twin) { drop.push(o.id); continue; }
     } else if (o.type === 'notebook') c = { ...o, parentId: o.parentId ? R(o.parentId) : null };
@@ -2423,12 +2423,12 @@ async function syncJoinFromLock() {
   let info;
   try { info = await syncCall('choose'); } catch (e) { msg.textContent = e?.message || String(e); return; }
   if (!info) return;
-  if (info.state !== 'existing' || !info.keyring) { msg.textContent = 'That folder has no Folio notes yet. Create your password here, then turn on sync in Settings, under Data.'; return; }
+  if (info.state !== 'existing' || !info.keyring) { msg.textContent = 'That folder has no Alcove notes yet. Create your password here, then turn on sync in Settings, under Data.'; return; }
   busy(true, 'Getting your notes…');
   try {
     await syncCall('start');
     keyring = await store.getMeta('keyring');
-    if (!keyring) throw new Error("Folio couldn't read the password file in that folder.");
+    if (!keyring) throw new Error("Alcove couldn't read the password file in that folder.");
     showLock('unlock');
     $('#locktext').textContent = 'Enter the password you use on your other device.';
   } catch (e) { msg.textContent = e?.message || String(e); }
@@ -2491,13 +2491,13 @@ async function openSettings(pane) {
   const look = s.theme || 'folio', mode = s.mode || 'system';
   const panes = [
     ['general', 'General', 'gear', `
-  ${line('Homepage', 'Where Folio opens after you unlock it', opt('s_home', settings().homepage || 'notes', [['notes', 'Notes'], ['daily', 'Daily Notes'], ['favorites', 'Favorites'], ...nbList.map(([v, l]) => [v, l])]))}
-  ${line('Open on Start', 'The note Folio opens for you, ready to type', opt('s_start', s.startOpen || 'daily', START_OPTS))}
-  ${line('Note to Open', 'Search for the note Folio opens', `<button type="button" class="btn npbtn" id="s_startfile">${esc(items.get(s.startFile)?.title || (s.startFile && items.get(s.startFile) ? 'Untitled' : 'No note chosen'))}</button>`, (s.startOpen || 'daily') === 'file' ? ' id="s_startfrow"' : ' id="s_startfrow" hidden')}
-  ${line('Only the First Time Each Day', 'On: the first time you open Folio each day. Later that day Folio goes back to the note you had open. Off: every time you unlock Folio.', sw('s_startonce', s.startOnce !== false, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
+  ${line('Homepage', 'Where Alcove opens after you unlock it', opt('s_home', settings().homepage || 'notes', [['notes', 'Notes'], ['daily', 'Daily Notes'], ['favorites', 'Favorites'], ...nbList.map(([v, l]) => [v, l])]))}
+  ${line('Open on Start', 'The note Alcove opens for you, ready to type', opt('s_start', s.startOpen || 'daily', START_OPTS))}
+  ${line('Note to Open', 'Search for the note Alcove opens', `<button type="button" class="btn npbtn" id="s_startfile">${esc(items.get(s.startFile)?.title || (s.startFile && items.get(s.startFile) ? 'Untitled' : 'No note chosen'))}</button>`, (s.startOpen || 'daily') === 'file' ? ' id="s_startfrow"' : ' id="s_startfrow" hidden')}
+  ${line('Only the First Time Each Day', 'On: the first time you open Alcove each day. Later that day Alcove goes back to the note you had open. Off: every time you unlock Alcove.', sw('s_startonce', s.startOnce !== false, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
   ${line('Default Notebook', 'New notes made outside a notebook go here', opt('s_defnb', defaultNb() || '', [['', 'None'], ...nbList]))}
   ${upd ? `${line('Updates', `<span id="s_updnote">${upd.ready ? `Version ${upd.ready} is ready.` : `You have version ${upd.version}.`}</span>`, upd.ready ? '<button type="button" class="btn" id="s_upd" data-ready>Reload Now</button>' : '<button type="button" class="btn" id="s_upd">Check Now</button>')}
-  ${line('Check Automatically', 'Looks for a new version every few hours. GitHub only sees that a copy of Folio checked, never your notes.', sw('s_updauto', !!upd.auto, 'Check for updates automatically'))}` : ''}`],
+  ${line('Check Automatically', 'Looks for a new version every few hours. GitHub only sees that a copy of Alcove checked, never your notes.', sw('s_updauto', !!upd.auto, 'Check for updates automatically'))}` : ''}`],
     ['appearance', 'Appearance', 'paint', `
   ${line('Mode', `Match your ${DEV}, or keep it light or dark`, opt('s_mode', mode, [['system', 'Match System'], ['light', 'Light'], ['dark', 'Dark']]))}
   ${line('Show Note Counts', 'Numbers beside each item in the sidebar', sw('s_counts', s.sideCounts !== false, 'Show note counts in the sidebar'))}
@@ -2526,11 +2526,11 @@ async function openSettings(pane) {
   ${line('Starter Templates', 'Add back any of the starter templates you deleted', '<button type="button" class="btn" id="s_tadd">Add</button>')}
   <div class="vars"><b>Variables you can use in a template</b><code>{{title}}</code> the note's title<br><code>{{date}}</code> the note's date, or today, in your daily note format<br><code>{{date:YYYY-MM-DD}}</code> the date in any format<br><code>{{time}}</code> the time now, or <code>{{time:HH:mm}}</code><br><code>{{weekstart:MMM D}}</code> and <code>{{weekend:MMM D}}</code> the first and last day of the week<br><code>{{monday:MMM D}}</code> any day of the note's week</div>`],
     ['security', 'Security', 'shield', `
-  ${line('Lock Folio After', 'You type your password again after this', opt('s_al', s.autolock, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [0, 'Never']]))}
+  ${line('Lock Alcove After', 'You type your password again after this', opt('s_al', s.autolock, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [0, 'Never']]))}
   ${bioH() ? line(`Unlock with ${BIO}`, bio.available ? `Use ${BIO === 'Face ID' ? 'your face' : 'your fingerprint'} instead of typing your password. The password still works.` : `${BIO} isn't set up on this ${DEV}`, bio.available ? sw('s_bio', bio.enabled, `Unlock with ${BIO}`) : '') : ''}
-  ${line('App Password', 'The password that opens Folio', '<button type="button" class="btn" id="s_pw">Change</button>')}
+  ${line('App Password', 'The password that opens Alcove', '<button type="button" class="btn" id="s_pw">Change</button>')}
   ${line('Private Vault', vm ? 'A second password for locked notes' : 'Not set up yet', `<button type="button" class="btn" id="s_vault">${vm ? 'Lock now' : 'Set up'}</button>`)}
-  ${line('Keep Vault Open For', 'After this, locked notes close again', opt('s_vt', s.vaultTimeout, [[1, '1 minute'], [5, '5 minutes'], [10, '10 minutes'], [30, '30 minutes'], [0, 'Until Folio locks']]))}
+  ${line('Keep Vault Open For', 'After this, locked notes close again', opt('s_vt', s.vaultTimeout, [[1, '1 minute'], [5, '5 minutes'], [10, '10 minutes'], [30, '30 minutes'], [0, 'Until Alcove locks']]))}
 `],
     ['data', 'Data', 'dl', `
   ${line('Keep Deleted Notes For', 'Then they are removed from Trash', opt('s_td', s.trashDays, [[1, '1 day'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'Never']]))}
@@ -2540,20 +2540,20 @@ async function openSettings(pane) {
   ${line('Import Notes', 'From Day One, Journey, Diarium, Daylio, Evernote, Google Keep, Bear, Obsidian, Notesnook and more', '<button type="button" class="btn" id="s_nn">Import</button>')}
   ${line('Storage', store.native ? `Encrypted records in one database file on this ${DEV}` : store.persistent ? 'Encrypted records in this browser (IndexedDB)' : 'Memory only. Notes vanish on reload.', store.native && !PHONE ? '<button type="button" class="btn" id="s_reveal">Show in Finder</button>' : '')}
   <h3>Danger Zone</h3>
-  ${line('Erase Everything', store.native ? `Deletes all Folio data on this ${DEV}` : 'Deletes all Folio data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`],
-    ['advanced', 'Advanced', 'more', `<p class="pintro">Extra controls for dates, new note titles and the sidebar. Folio works fine if you leave these as they are.</p>
+  ${line('Erase Everything', store.native ? `Deletes all Alcove data on this ${DEV}` : 'Deletes all Alcove data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`],
+    ['advanced', 'Advanced', 'more', `<p class="pintro">Extra controls for dates, new note titles and the sidebar. Alcove works fine if you leave these as they are.</p>
   <div class="phead"><span>Dates and Times</span></div>
-  ${line('Date Format', 'How dates show around Folio. Daily notes keep their own format.', opt('s_appdf', appDateFmt(), APP_DATE_FMTS.map(f => [f, esc(`${f}  ·  ${fmtDate(now, f)}`)])))}
+  ${line('Date Format', 'How dates show around Alcove. Daily notes keep their own format.', opt('s_appdf', appDateFmt(), APP_DATE_FMTS.map(f => [f, esc(`${f}  ·  ${fmtDate(now, f)}`)])))}
   ${line('Day Format', 'How days of the week show', opt('s_dayfmt', s.dayFormat || 'short', [['short', `Short (${esc(fmtWeekday(now, false))})`], ['long', `Long (${esc(fmtWeekday(now, true))})`]]))}
   ${line('Time Format', 'How times show', opt('s_timefmt', s.timeFormat || 'system', [['system', 'Match System'], ['12', `12-hour (${esc(new Date(now).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }))})`], ['24', `24-hour (${esc(new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }))})`]]))}
   ${line('Language for Dates', "Month and day names in a language other than your system's", opt('s_loc', ds('locale'), [['system', `Same as System (${esc(sysL.toLowerCase())})`], ...LOCALES]))}
   <div class="phead"><span>New Notes</span></div>
-  <div class="line col"><div>Title Format<small>The title Folio gives a note you leave untitled. Leave this empty to keep Untitled.</small></div>
+  <div class="line col"><div>Title Format<small>The title Alcove gives a note you leave untitled. Leave this empty to keep Untitled.</small></div>
   <input class="field" id="s_titlefmt" value="${esc(titleFmt())}" placeholder="Untitled" spellcheck="false" autocomplete="off" aria-label="Title format">
   <div class="tkeys" aria-label="Add to the title format">${TITLE_KEYS.map(([k, d]) => `<button type="button" class="tkey" data-tkey="${k}" title="${esc(d)}">${k.slice(1, -1)}</button>`).join('')}</div>
   <small class="tprev">Tap to add. headline is the first line of the note, count is the number of notes plus one. Looks like: <b class="prev" id="s_titleprev">${esc(autoTitle({ createdAt: Date.now() }, 'First line of the note') || 'Untitled')}</b></small></div>
   <div class="phead"><span>Sidebar</span></div>
-  ${line('Default Sidebar Tab', 'The sidebar tab Folio opens on', opt('s_deftab', s.defaultTab || 'last', [['last', 'Last Used'], ['home', 'Home'], ['notebooks', 'Notebooks'], ['tags', 'Tags and Colors']]))}`],
+  ${line('Default Sidebar Tab', 'The sidebar tab Alcove opens on', opt('s_deftab', s.defaultTab || 'last', [['last', 'Last Used'], ['home', 'Home'], ['notebooks', 'Notebooks'], ['tags', 'Tags and Colors']]))}`],
   ];
   const html = `<div class="setwrap"><nav class="setnav" role="tablist" aria-label="Settings sections">${panes.map(([id, label, icon]) => `<button type="button" role="tab" data-pane="${id}" aria-selected="${id === pane}" class="${id === pane ? 'on' : ''}">${ic(icon, 'currentColor', 14)}<span>${label}</span></button>`).join('')}</nav>
   <div class="set"><button type="button" class="setback" aria-label="Back to Settings">${ic('back', 'currentColor', 16)}<span>Settings</span></button>${panes.map(([id, label, , h]) => `<section data-pane="${id}"${id === pane ? '' : ' hidden'}><h4>${label}</h4>${h}</section>`).join('')}</div></div>`;
@@ -2676,7 +2676,7 @@ async function openSettings(pane) {
       try {
         if (box.checked) {
           const ok = await bioEnable();
-          if (!ok) box.checked = false; else toast(`${BIO} is on. Use it next time Folio is locked.`);
+          if (!ok) box.checked = false; else toast(`${BIO} is on. Use it next time Alcove is locked.`);
         } else { await bioOff(); toast(`${BIO} is off. Use your password to unlock.`); }
       } catch (err) { box.checked = false; toast(err?.message || `${BIO} couldn't be turned on.`); }
       finally { box.disabled = false; }
@@ -2887,7 +2887,7 @@ function linkifyFirst(x, target) {
 }
 
 // ---------- version history ----------
-// Before an edit, Folio keeps a copy of the note as it was, at most one every 5 minutes and 50 per note. Copies are sealed like any record.
+// Before an edit, Alcove keeps a copy of the note as it was, at most one every 5 minutes and 50 per note. Copies are sealed like any record.
 const VERSION_GAP = 5 * 60e3, VERSION_MAX = 50;
 const versionsOf = id => all('version').filter(v => v.noteId === id).sort((a, b) => b.at - a.at || b.savedAt - a.savedAt);
 function snapshot(n, force) {
@@ -2905,7 +2905,7 @@ async function showHistory(n) {
   if (n.locked) return toast('Locked notes keep no history, so no copy of them sits outside your vault.');
   await commitBody();
   const vs = versionsOf(n.id);
-  if (!vs.length) return toast('No earlier versions yet. Folio keeps one each time you come back to edit after 5 minutes.');
+  if (!vs.length) return toast('No earlier versions yet. Alcove keeps one each time you come back to edit after 5 minutes.');
   let cur = vs[0];
   const html = `<div class="vh"><div class="vh-list" role="listbox" aria-label="Versions">${vs.map((v, i) => `<button type="button" role="option" data-v="${esc(v.id)}" class="${i ? '' : 'on'}" aria-selected="${!i}"><b>${esc(longWhen(v.at))}</b><small>${esc(rel(v.at))} · ${(htmlText(v.html).match(/\S+/g) || []).length} words</small></button>`).join('')}</div><div class="vh-prev"><h3></h3><div class="vh-body"></div></div></div>`;
   const ok = await dialog({ title: 'Version History', text: `Earlier copies of “${n.title || 'Untitled'}”. Restoring keeps your current text as a version too.`, html, ok: 'Restore This Version', cancel: 'Close', wide: 'wide xwide', onOpen: f => {
@@ -2979,7 +2979,7 @@ function gcFiles() {
   return c;
 }
 const fileRefsIn = html => [...new Set([...String(html || '').matchAll(/data-file="([\w-]+)"/g)].map(m => m[1]))];
-// For files leaving Folio (leaflets, HTML export): pictures become data addresses, other attachments and note links become plain text.
+// For files leaving Alcove (leaflets, HTML export): pictures become data addresses, other attachments and note links become plain text.
 function embedFiles(html) {
   const d = new DOMParser().parseFromString(html, 'text/html');
   d.querySelectorAll('img[data-file]').forEach(img => { const f = items.get(img.dataset.file); if (f?.type === 'file' && IMG_TYPES.test(f.mime)) { img.setAttribute('src', fileURL(f)); img.removeAttribute('data-file'); } else img.remove(); });
@@ -2990,7 +2990,7 @@ function embedFiles(html) {
 
 // ---------- Notesnook import ----------
 // Reads what Notesnook exports: Markdown (with or without front matter), HTML and text files, a zip of them, and unencrypted backups.
-// Apps Folio can import from, with what to export there.
+// Apps Alcove can import from, with what to export there.
 const IMPORT_APPS = [['Day One', 'Export as JSON (a zip)'], ['Journey', 'Export as a zip'], ['Diarium', 'Export as JSON'], ['Daylio', 'Export as CSV'],
   ['Evernote', 'Export notebooks as .enex'], ['Google Keep', 'The zip from Google Takeout'], ['Bear', 'Export as Markdown or TextBundle'], ['Obsidian', 'A zip of your vault folder'],
   ['Notesnook', 'Export as Markdown, or a backup without a password'], ['Simplenote', 'Export notes (a zip)'], ['Standard Notes', 'A decrypted backup'], ['Anything else', 'Markdown, HTML or text files']];
@@ -3139,7 +3139,7 @@ function parseCSV(t) {
 }
 const textToHTML = t => String(t || '').replace(/\r\n?/g, '\n').trim().split(/\n{2,}/).filter(Boolean).map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
 const looksHTML = t => /<\/?(p|div|br|h[1-6]|ul|ol|li|b|i|u|strong|em|span|blockquote)\b[^>]*>/i.test(String(t || ''));
-// Notesnook checklists use their own class names; turn them into Folio's checklist markup before sanitizing.
+// Notesnook checklists use their own class names; turn them into Alcove's checklist markup before sanitizing.
 function nnChecklists(html) {
   const d = new DOMParser().parseFromString(html, 'text/html');
   d.querySelectorAll('ul.checklist, ul[data-type="taskList"], ul.contains-task-list, ul.task-list').forEach(ul => {
@@ -3438,7 +3438,7 @@ async function openDateNote() {
   if (!v?.d) return; const [y, m, d] = v.d.split('-').map(Number); if (y && m && d) openDaily(dayKey(new Date(y, m - 1, d)));
 }
 function shortcutsHelp() {
-  const rows = [['Command Palette', isMac ? '⌘K or ⌘P (⌥P)' : 'Ctrl+K or Ctrl+P (Alt+P)'], ['Quick Switcher', isMac ? '⌘O (⌥O)' : 'Ctrl+O (Alt+O)'], ['New Note', '⌥N'], ['New Note in New Tab', '⌥T'], ["Today's Daily Note", '⌥D'], ['Close Tab', '⌥W'], ['Toggle Calendar', '⌥C'], ['Search Notes', isMac ? '⌥F or ⌘F' : 'Alt+F or Ctrl+F'], ['Link to a Note', 'Type [['], ['Lock Folio', '⌥L'], ['Settings', KEYS.settings]];
+  const rows = [['Command Palette', isMac ? '⌘K or ⌘P (⌥P)' : 'Ctrl+K or Ctrl+P (Alt+P)'], ['Quick Switcher', isMac ? '⌘O (⌥O)' : 'Ctrl+O (Alt+O)'], ['New Note', '⌥N'], ['New Note in New Tab', '⌥T'], ["Today's Daily Note", '⌥D'], ['Close Tab', '⌥W'], ['Toggle Calendar', '⌥C'], ['Search Notes', isMac ? '⌥F or ⌘F' : 'Alt+F or Ctrl+F'], ['Link to a Note', 'Type [['], ['Lock Alcove', '⌥L'], ['Settings', KEYS.settings]];
   dialog({ title: 'Keyboard Shortcuts', html: `<div class="keys">${rows.map(([a, b]) => `<div><span>${esc(a)}</span><kbd>${esc(b)}</kbd></div>`).join('')}</div>`, ok: null, cancel: 'Close' });
 }
 function commandList() {
@@ -3513,7 +3513,7 @@ function commandList() {
   add('newtag', 'Create New Tag', 'Create', () => newTag(), { icon: 'hash' });
   add('newrem', 'Create New Reminder', 'Create', () => editReminder(null, null), { icon: 'bell' });
   // Security
-  add('lock', 'Lock Folio', 'Security', lock, { icon: 'lock' });
+  add('lock', 'Lock Alcove', 'Security', lock, { icon: 'lock' });
   add('lockvault', 'Lock Vault Now', 'Security', async () => { await commitBody(); lockVault(); }, { icon: 'lock', when: !!vaultC });
   add('vault', vaultMeta() ? 'Unlock Vault' : 'Set Up Vault', 'Security', async () => { if (await ensureVault()) { toast(vaultMeta() ? 'Vault open' : 'Vault ready'); renderEditor(); } }, { icon: 'unlock', when: !vaultC });
   // Data
@@ -3621,7 +3621,7 @@ function closePalette(keepFocus) {
 // ---------- render + shell ----------
 function renderAll() { renderSide(); renderList(); renderEditor(); }
 $('#setbtn').innerHTML = ic('gear', 'currentColor', 16); $('#lockbtn').innerHTML = ic('lock', 'currentColor', 16);
-$('#t_note').innerHTML = ic('newnote', 'currentColor', 16); $('#logo').innerHTML = ic('notes', '#fff', 13);
+$('#t_note').innerHTML = ic('newnote', 'currentColor', 16);
 document.querySelector('[data-tab=home]').innerHTML = ic('home', 'currentColor', 17);
 document.querySelector('[data-tab=notebooks]').innerHTML = ic('book', 'currentColor', 17);
 document.querySelector('[data-tab=tags]').innerHTML = ic('hash', 'currentColor', 17);
@@ -3665,7 +3665,7 @@ window.folioRun = id => {
 // The Mac app calls this before it quits, so the last edits reach the database.
 window.folioFlush = async () => { if (cipher) { await commitBody(); await flush(); } return true; };
 addEventListener('pagehide', () => { if (cipher) { commitBody(); flush(); keepStart(); } });
-// Coming back to Folio on a new day opens the start note, as if Folio had just been opened.
+// Coming back to Alcove on a new day opens the start note, as if Alcove had just been opened.
 addEventListener('focus', () => { if (cipher) startNote(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && cipher) startNote(true); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && cipher) { commitBody().then(flush); } });
@@ -3673,7 +3673,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) keepS
 addEventListener('pagehide', () => keepSettingsPlace());
 
 // ---------- iPhone ----------
-// The iPhone app calls folioWake when Folio comes back to the screen: lock if it was away too long, or offer Face ID.
+// The iPhone app calls folioWake when Alcove comes back to the screen: lock if it was away too long, or offer Face ID.
 window.folioWake = () => {
   if (cipher) { const s = settings(); if (s?.autolock && Date.now() - lastActive > s.autolock * 60000) lock(); else startNote(true); return true; }
   if (keyring && $('#bio') && !document.querySelector('#scrim')) bioUnlock();
@@ -3756,7 +3756,7 @@ if (PHONE) {
       ...(k === 'trash' && $('#empty') ? [{ label: 'Empty Trash', danger: true, act: emptyTrash }] : []),
       '-',
       { label: 'Settings', icon: ic('gear', 'currentColor', 15), act: () => openSettings() },
-      { label: 'Lock Folio', icon: ic('lock', 'currentColor', 15), act: lock }
+      { label: 'Lock Alcove', icon: ic('lock', 'currentColor', 15), act: lock }
     ]);
   };
   // the note screen's top bar

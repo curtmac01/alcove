@@ -1,7 +1,7 @@
 import UIKit
 import WebKit
 
-/// Hosts Folio's interface (the shared "web" folder) on iPhone and answers the page's native calls,
+/// Hosts Alcove's interface (the shared "web" folder) on iPhone and answers the page's native calls,
 /// the same ones the Mac app answers:
 ///   folioStore  reads and writes sealed records in the SQLite database
 ///   folioSave   saves an export or backup through the Files app
@@ -67,7 +67,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView.load(URLRequest(url: WebController.startURL))
     }
 
-    /// Folio is back on screen: the page locks if it was away longer than the lock setting, or offers Face ID.
+    /// Alcove is back on screen: the page locks if it was away longer than the lock setting, or offers Face ID.
     func wake() {
         webView.evaluateJavaScript("window.folioWake && window.folioWake()", completionHandler: nil)
         sync.syncSoon(after: 0.5)
@@ -75,7 +75,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
 
     // MARK: Updates
 
-    /// Checks shortly after launch, then every few hours while Folio is open, if updates are on.
+    /// Checks shortly after launch, then every few hours while Alcove is open, if updates are on.
     func startUpdateChecks() {
         updateTimer?.invalidate()
         updateTimer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] _ in self?.autoCheck() }
@@ -105,7 +105,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView.evaluateJavaScript("window.\(function) && window.\(function)(\(version))", completionHandler: nil)
     }
 
-    /// Saves the open note, swaps in the staged update and reloads (Folio opens on the lock screen).
+    /// Saves the open note, swaps in the staged update and reloads (Alcove opens on the lock screen).
     func installUpdate() {
         flush { [weak self] in
             guard let self = self else { return }
@@ -178,7 +178,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     // MARK: Messages from the page
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
-        // Only Folio's own page may use the database or the Files app.
+        // Only Alcove's own page may use the database or the Files app.
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.protocol == WebController.scheme else {
             replyHandler(nil, "Not allowed")
             return
@@ -225,7 +225,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
                 try database.wipe()
                 reply(NSNull(), nil)
             case "reveal":
-                // There's no Finder on iPhone; the database lives inside Folio.
+                // There's no Finder on iPhone; the database lives inside Alcove.
                 reply(false, nil)
             default:
                 reply(nil, "Unknown store call: \(op)")
@@ -344,11 +344,11 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             reply(nil, "Nothing to save")
             return
         }
-        var name = (body["name"] as? String ?? "Folio export")
+        var name = (body["name"] as? String ?? "Alcove export")
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.isEmpty || name.hasPrefix(".") { name = "Folio export" + name }
+        if name.isEmpty || name.hasPrefix(".") { name = "Alcove export" + name }
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appendingPathComponent("Export-" + UUID().uuidString, isDirectory: true)
         let file = folder.appendingPathComponent(name)
@@ -393,7 +393,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         decisionHandler(.cancel)
     }
 
-    /// If WebKit's page process stops (iPhone can end it while Folio is in the background), load Folio again.
+    /// If WebKit's page process stops (iPhone can end it while Alcove is in the background), load Alcove again.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         load()
     }

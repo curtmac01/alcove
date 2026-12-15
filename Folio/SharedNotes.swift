@@ -2,13 +2,13 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// Shared notes (Leaflets). A shared note is one small file ("<title>.folionote") that the person keeps
-/// in an iCloud Drive folder they share with someone else. Both people's Folio read and write that file.
+/// in an iCloud Drive folder they share with someone else. Both people's Alcove read and write that file.
 ///
 /// The file is JSON. Its note is sealed with a key made from a share code, which the page creates and the
 /// person sends separately; this side never sees the code or the key, only the sealed text. The page
 /// decides what to write and how to settle edits made in two places at once (see app.js, "shared notes").
 ///
-/// Folio remembers where each file is with a security-scoped bookmark, kept per Mac in UserDefaults
+/// Alcove remembers where each file is with a security-scoped bookmark, kept per Mac in UserDefaults
 /// under the note's share id ("sid" in the file).
 final class SharedNotes {
     struct Failure: LocalizedError {
@@ -78,7 +78,7 @@ final class SharedNotes {
                     guard let data = text.data(using: .utf8),
                           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                           let fileSid = obj["sid"] as? String, !fileSid.isEmpty else {
-                        throw Failure(message: "That file isn't a Folio shared note.")
+                        throw Failure(message: "That file isn't an Alcove shared note.")
                     }
                     if let sid = sid, sid != fileSid { throw Failure(message: "That's a different shared note.") }
                     self.remember(sid: fileSid, url: url)
@@ -162,7 +162,7 @@ final class SharedNotes {
         NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &coordError) { u in
             result = Result {
                 let data = try Data(contentsOf: u)
-                guard let text = String(data: data, encoding: .utf8) else { throw Failure(message: "\(url.lastPathComponent) isn't a Folio shared note.") }
+                guard let text = String(data: data, encoding: .utf8) else { throw Failure(message: "\(url.lastPathComponent) isn't an Alcove shared note.") }
                 return text
             }
         }

@@ -5,7 +5,7 @@ import Security
 
 /// Unlock with Face ID (or Touch ID on an iPhone with a Home button).
 ///
-/// When it's on, Folio keeps a copy of its data key that the iPhone hands back to the page only
+/// When it's on, Alcove keeps a copy of its data key that the iPhone hands back to the page only
 /// after Face ID. Your password still works, and still protects the database itself.
 ///
 /// Two ways of keeping the key, picked automatically, the same as the Mac app:
@@ -95,7 +95,7 @@ final class BiometricUnlock {
                 }
                 if let saved = self.defaults.data(forKey: self.stateKey), let now = context.evaluatedPolicyDomainState, saved != now {
                     self.disable()
-                    completion(.failure(Failure(message: "\(name) on this iPhone changed, so Folio needs your password. You can turn \(name) back on in Settings.")))
+                    completion(.failure(Failure(message: "\(name) on this iPhone changed, so Alcove needs your password. You can turn \(name) back on in Settings.")))
                     return
                 }
                 completion(self.read(context: context))
@@ -169,7 +169,7 @@ final class BiometricUnlock {
               let peer = defaults.data(forKey: enclavePeerKey),
               let sealed = defaults.data(forKey: enclaveBoxKey) else {
             disable()
-            return .failure(Failure(message: "Folio's \(name) key is gone, so it needs your password. You can turn \(name) back on in Settings."))
+            return .failure(Failure(message: "Alcove's \(name) key is gone, so it needs your password. You can turn \(name) back on in Settings."))
         }
         do {
             let enclaveKey = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: blob, authenticationContext: context)
@@ -178,7 +178,7 @@ final class BiometricUnlock {
             return .success(key)
         } catch {
             disable()
-            return .failure(Failure(message: "Folio couldn't use its \(name) key, so it needs your password. You can turn \(name) back on in Settings."))
+            return .failure(Failure(message: "Alcove couldn't use its \(name) key, so it needs your password. You can turn \(name) back on in Settings."))
         }
     }
 
@@ -202,14 +202,14 @@ final class BiometricUnlock {
         switch status {
         case errSecSuccess:
             if let data = result as? Data { return .success(data) }
-            return .failure(Failure(message: "Folio's \(name) key couldn't be read."))
+            return .failure(Failure(message: "Alcove's \(name) key couldn't be read."))
         case errSecUserCanceled, errSecAuthFailed:
             return .success(nil)
         case errSecItemNotFound:
             disable()
-            return .failure(Failure(message: "Folio's \(name) key is gone, so it needs your password. You can turn \(name) back on in Settings."))
+            return .failure(Failure(message: "Alcove's \(name) key is gone, so it needs your password. You can turn \(name) back on in Settings."))
         default:
-            return .failure(Failure(message: "Folio couldn't read its \(name) key: the Keychain said \(status)."))
+            return .failure(Failure(message: "Alcove couldn't read its \(name) key: the Keychain said \(status)."))
         }
     }
 }

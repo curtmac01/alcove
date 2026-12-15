@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-/// Hosts Folio's interface (the files in the bundle's "web" folder) and answers
+/// Hosts Alcove's interface (the files in the bundle's "web" folder) and answers
 /// the page's native calls:
 ///   folioStore  reads and writes sealed records in the SQLite database
 ///   folioSave   shows a Save panel and writes an export or backup to disk
@@ -67,7 +67,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
 
     // MARK: Updates
 
-    /// Checks shortly after launch, then every few hours while Folio is open, if updates are on.
+    /// Checks shortly after launch, then every few hours while Alcove is open, if updates are on.
     func startUpdateChecks() {
         updateTimer?.invalidate()
         updateTimer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] _ in self?.autoCheck() }
@@ -82,7 +82,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             case .ready(let version):
                 notifyPage("folioUpdateReady", version)
             case .needsNewApp(let version):
-                // This version needs a new Folio app: Sparkle offers it in its own window.
+                // This version needs a new Alcove app: Sparkle offers it in its own window.
                 if let appUpdates = self.appUpdates { appUpdates.checkInBackground(); return }
                 let key = "newAppNotice"
                 if UserDefaults.standard.integer(forKey: key) != version {
@@ -99,7 +99,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView.evaluateJavaScript("window.\(function) && window.\(function)(\(version))", completionHandler: nil)
     }
 
-    /// Saves the open note, swaps in the staged update and reloads (Folio opens on the lock screen).
+    /// Saves the open note, swaps in the staged update and reloads (Alcove opens on the lock screen).
     func installUpdate() {
         flush { [weak self] in
             guard let self = self else { return }
@@ -108,7 +108,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         }
     }
 
-    /// Folio > Check for Updates…: a newer copy of the pages first (it only needs a reload), then a new Folio app.
+    /// Alcove > Check for Updates…: a newer copy of the pages first (it only needs a reload), then a new Alcove app.
     func checkForUpdatesFromMenu() {
         Task { @MainActor in
             let outcome = await updater.check()
@@ -118,21 +118,21 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             let alert = NSAlert()
             switch outcome {
             case .upToDate(let version):
-                alert.messageText = "Folio is up to date"
+                alert.messageText = "Alcove is up to date"
                 alert.informativeText = "You have version \(version)."
             case .ready(let version):
                 alert.messageText = "Version \(version) is ready"
-                alert.informativeText = "Reload now to start using it. Folio will save your note and ask you to unlock again. Otherwise it loads the next time you open Folio."
+                alert.informativeText = "Reload now to start using it. Alcove will save your note and ask you to unlock again. Otherwise it loads the next time you open Alcove."
                 alert.addButton(withTitle: "Reload Now")
                 alert.addButton(withTitle: "Later")
             case .needsNewApp(let version):
                 alert.messageText = "Version \(version) needs a new download"
-                alert.informativeText = "This update changes the Mac side of Folio, so it can't install itself. Download the new project from GitHub and build it in Xcode as before. Your notes stay where they are."
+                alert.informativeText = "This update changes the Mac side of Alcove, so it can't install itself. Download the new project from GitHub and build it in Xcode as before. Your notes stay where they are."
                 alert.addButton(withTitle: "Open GitHub")
                 alert.addButton(withTitle: "Later")
             case .notConfigured:
                 alert.messageText = "Updates aren't set up"
-                alert.informativeText = "This copy of Folio wasn't built with an update address."
+                alert.informativeText = "This copy of Alcove wasn't built with an update address."
             case .failed(let message):
                 alert.messageText = "Couldn't check for updates"
                 alert.informativeText = message
@@ -226,7 +226,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     // MARK: Messages from the page
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
-        // Only Folio's own page may use the database or the Save panel.
+        // Only Alcove's own page may use the database or the Save panel.
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.protocol == WebController.scheme else {
             replyHandler(nil, "Not allowed")
             return
@@ -392,7 +392,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             reply(nil, "Nothing to save")
             return
         }
-        let name = (body["name"] as? String ?? "Folio export")
+        let name = (body["name"] as? String ?? "Alcove export")
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
 
@@ -461,7 +461,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         decisionHandler(.cancel)
     }
 
-    /// If WebKit's page process stops, load Folio again (it opens on the lock screen).
+    /// If WebKit's page process stops, load Alcove again (it opens on the lock screen).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         load()
     }

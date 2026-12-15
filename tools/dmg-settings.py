@@ -1,4 +1,4 @@
-# Layout of Folio.dmg for dmgbuild (https://github.com/dmgbuild/dmgbuild): Folio on the left,
+# Layout of Alcove.dmg for dmgbuild (https://github.com/dmgbuild/dmgbuild): Alcove on the left,
 # Applications on the right, with an arrow between them. Run by .github/workflows/mac-release.yml.
 import os.path
 

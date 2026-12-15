@@ -5,7 +5,7 @@ import Security
 
 /// Unlock with Touch ID.
 ///
-/// When you turn it on, Folio keeps a copy of its data key in the Mac's Keychain and
+/// When you turn it on, Alcove keeps a copy of its data key in the Mac's Keychain and
 /// hands it back to the page only after a fingerprint. Your password still works, and
 /// still protects the notes file itself.
 ///
@@ -17,10 +17,10 @@ import Security
 ///    data key is sealed (ChaChaPoly) with a key agreed with a Secure Enclave key, the way
 ///    ECIES works. The Secure Enclave key never leaves the chip, works only on this Mac, only
 ///    after a fingerprint, and stops working if the fingerprints change. What's saved in
-///    Folio's settings is useless without it. No Keychain item is used, so macOS never asks
+///    Alcove's settings is useless without it. No Keychain item is used, so macOS never asks
 ///    for your login keychain password, even after a rebuild.
 ///  - "login" (older builds only): kept the key in the login keychain, which made macOS ask
-///    for the login password after every rebuild. Folio stops using it and asks you to turn
+///    for the login password after every rebuild. Alcove stops using it and asks you to turn
 ///    Touch ID on again.
 final class TouchIDUnlock {
     struct Failure: LocalizedError {
@@ -93,7 +93,7 @@ final class TouchIDUnlock {
                 }
                 if let saved = self.defaults.data(forKey: self.stateKey), let now = context.evaluatedPolicyDomainState, saved != now {
                     self.disable()
-                    completion(.failure(Failure(message: "The fingerprints on this Mac changed, so Folio needs your password. You can turn Touch ID back on in Settings.")))
+                    completion(.failure(Failure(message: "The fingerprints on this Mac changed, so Alcove needs your password. You can turn Touch ID back on in Settings.")))
                     return
                 }
                 completion(self.read(context: context))
@@ -177,7 +177,7 @@ final class TouchIDUnlock {
               let peer = defaults.data(forKey: enclavePeerKey),
               let sealed = defaults.data(forKey: enclaveBoxKey) else {
             disable()
-            return .failure(Failure(message: "Folio's Touch ID key is gone, so it needs your password. You can turn Touch ID back on in Settings."))
+            return .failure(Failure(message: "Alcove's Touch ID key is gone, so it needs your password. You can turn Touch ID back on in Settings."))
         }
         do {
             let enclaveKey = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: blob, authenticationContext: context)
@@ -187,7 +187,7 @@ final class TouchIDUnlock {
         } catch {
             // Fingerprints changed (the key no longer works) or the saved copy is damaged.
             disable()
-            return .failure(Failure(message: "Folio couldn't use its Touch ID key, so it needs your password. You can turn Touch ID back on in Settings."))
+            return .failure(Failure(message: "Alcove couldn't use its Touch ID key, so it needs your password. You can turn Touch ID back on in Settings."))
         }
     }
 
@@ -211,14 +211,14 @@ final class TouchIDUnlock {
         switch status {
         case errSecSuccess:
             if let data = result as? Data { return .success(data) }
-            return .failure(Failure(message: "Folio's Touch ID key couldn't be read."))
+            return .failure(Failure(message: "Alcove's Touch ID key couldn't be read."))
         case errSecUserCanceled, errSecAuthFailed:
             return .success(nil)
         case errSecItemNotFound:
             disable()
-            return .failure(Failure(message: "Folio's Touch ID key is gone, so it needs your password. You can turn Touch ID back on in Settings."))
+            return .failure(Failure(message: "Alcove's Touch ID key is gone, so it needs your password. You can turn Touch ID back on in Settings."))
         default:
-            return .failure(Failure(message: "Folio couldn't read its Touch ID key: the Keychain said \(status)."))
+            return .failure(Failure(message: "Alcove couldn't read its Touch ID key: the Keychain said \(status)."))
         }
     }
 }

@@ -22,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             database = try Database.openDefault()
         } catch {
             let alert = NSAlert()
-            alert.messageText = "Folio couldn't open its database"
+            alert.messageText = "Alcove couldn't open its database"
             alert.informativeText = error.localizedDescription
             alert.runModal()
             NSApp.terminate(nil)
@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false)
-        window.title = "Folio"
+        window.title = "Alcove"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
@@ -78,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         true
     }
 
-    /// Lets the page save the note you're typing in, and sync send it, before Folio quits.
+    /// Lets the page save the note you're typing in, and sync send it, before Alcove quits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let web = web, !quitting else { return .terminateNow }
         quitting = true
@@ -121,12 +121,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func showAbout(_ sender: Any?) {
         let credits = NSAttributedString(
-            string: "Private notes, encrypted on this Mac before they're saved.",
+            string: "Your private place to think.",
             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
         NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
     }
 
-    /// A menu item that runs one of Folio's own commands in the page.
+    /// A menu item that runs one of Alcove's own commands in the page.
     /// Shortcuts the page already handles (⌘N, ⌘K, ⌘O, ⌘L, ⌘F, ⌘,) are shown here too;
     /// the page takes them first, so they never run twice.
     private func command(_ title: String, _ id: String, key: String = "", _ modifiers: NSEvent.ModifierFlags = .command) -> NSMenuItem {
@@ -155,27 +155,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func buildMenu() -> NSMenu {
         let main = NSMenu()
 
-        let about = NSMenuItem(title: "About Folio", action: #selector(showAbout(_:)), keyEquivalent: "")
+        let about = NSMenuItem(title: "About Alcove", action: #selector(showAbout(_:)), keyEquivalent: "")
         about.target = self
         let services = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
         services.submenu = NSMenu(title: "Services")
         NSApp.servicesMenu = services.submenu
-        main.addItem(menu("Folio", [
+        main.addItem(menu("Alcove", [
             about,
             checkUpdates(),
             .separator(),
             command("Settings…", "settings", key: ","),
             .separator(),
-            command("Lock Folio", "lock", key: "l"),
+            command("Lock Alcove", "lock", key: "l"),
             command("Lock Vault Now", "lockvault"),
             .separator(),
             services,
             .separator(),
-            system("Hide Folio", #selector(NSApplication.hide(_:)), key: "h"),
+            system("Hide Alcove", #selector(NSApplication.hide(_:)), key: "h"),
             system("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), key: "h", [.command, .option]),
             system("Show All", #selector(NSApplication.unhideAllApplications(_:))),
             .separator(),
-            system("Quit Folio", #selector(NSApplication.terminate(_:)), key: "q"),
+            system("Quit Alcove", #selector(NSApplication.terminate(_:)), key: "q"),
         ]))
 
         main.addItem(menu("File", [
