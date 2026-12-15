@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>Folio</title>
+    <title>Alcove</title>
     <item>
-      <title>Folio 1.0</title>
-      <pubDate>Mon, 14 Dec 2026 07:41:05 GMT</pubDate>
-      <sparkle:version>5</sparkle:version>
-      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <title>Alcove 1.1</title>
+      <pubDate>Tue, 15 Dec 2026 09:40:11 GMT</pubDate>
+      <sparkle:version>6</sparkle:version>
+      <sparkle:shortVersionString>1.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <sparkle:fullReleaseNotesLink>https://github.com/curtmac01/folio/releases/tag/mac-v1.0</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/curtmac01/folio/releases/download/mac-v1.0/Folio.zip" length="1792326" type="application/octet-stream" sparkle:edSignature="2WjBgu8necfAA9YaB8+NqC8eoDHbv+Kw3OEzzLYsR2CAExD71gcNPbduovNhVeXoblsjGPu4eEzCODqGBAq+Dg=="/>
+      <sparkle:fullReleaseNotesLink>https://github.com/curtmac01/folio/releases/tag/mac-v1.1</sparkle:fullReleaseNotesLink>
+      <enclosure url="https://github.com/curtmac01/folio/releases/download/mac-v1.1/Alcove.zip" length="3229202" type="application/octet-stream" sparkle:edSignature="QzooFfuYbY79GPSMicgBrvWBpGFYqS1HHjPAIm60Ha1bKEWWfCItdBlaLaJw1k3WevZjyWHOi6wFZ6+uYW+fCg=="/>
     </item>
   </channel>
 </rss>
