@@ -1,0 +1,55 @@
+name: Publish Alcove interface
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: alcove-interface-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'curtmac01/alcove' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Check for unpublished interface changes
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          ref="$(node -p "require('./updates/manifest.json').ref")"
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
+          if git diff --quiet "$ref" HEAD -- Alcove/web ':!Alcove/web/manifest.json'; then
+            echo "Already published. No new interface changes."
+            exit 0
+          fi
+          node tools/publish-interface.mjs --check
+          echo "pending=true" >> "$GITHUB_OUTPUT"
+
+      - name: Sign and publish to Mac and iPhone
+        if: steps.check.outputs.pending == 'true'
+        env:
+          SIGNING_PEM: ${{ secrets.ALCOVE_SIGNING_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$SIGNING_PEM" ]]; then
+            echo "::error::Missing ALCOVE_SIGNING_KEY repository secret"
+            exit 1
+          fi
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/alcove.XXXXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_PEM" > "$key"
+          unset SIGNING_PEM
+          ALCOVE_SIGNING_KEY="$key" node tools/publish-interface.mjs --publish
