@@ -610,8 +610,8 @@ const OLD_IDEAS = `<p>A few things I want to try this month:</p><ul class="check
 const OLD_DAILY = `<p>This is today's daily note. Click any day in the calendar to open or start that day's note.</p><ul class="checklist"><li data-checked="false">Write three things on my mind</li></ul>`;
 
 // A new install opens on today's page, which shows Alcove around: the calendar, a checklist, a link, tags and ⌘K.
-// Beside it, Getting Started holds a note about privacy and three short examples, all marked example so Remove Examples
-// can clear them in one go. Daily Notes and Templates are made as usual.
+// Beside it, Getting Started holds a note about privacy and three short examples, all marked example.
+// They're ordinary notes, so you delete them like any other. Daily Notes and Templates are made as usual.
 const exLink = (id, title) => `<a class="wikilink" data-note="${id}">${title}</a>`;
 function tourHTML(ids) {
   const cal = PHONE
@@ -626,7 +626,7 @@ function tourHTML(ids) {
 <h2>Thoughts that connect</h2><p>Type <code>[[</code> to link one note to another. This one leads to ${exLink(ids.priv, 'A Private Place to Think')}, about how Alcove keeps your words yours.</p>
 <p>Tags gather related notes from any notebook. ${exLink(ids.trip, 'Weekend Away')} and ${exLink(ids.read, 'Reading List')} each carry one. Add your own in the tag field under a note's title, and find them all in the sidebar.</p>
 <h2>Anything, in a few keystrokes</h2>${find}
-<hr><p><i>That's all there is to it. Clear this page and make today yours. The examples live in Getting Started, and Remove Examples ${PHONE ? 'in Settings' : 'in ⌘K'} clears them away whenever you like.</i></p>`;
+<hr><p><i>That's all there is to it. Clear this page and make today yours. The examples live in Getting Started, and you can delete them whenever you like.</i></p>`;
 }
 function privacyHTML() {
   const open = dev.stored && dev.canPresence ? `Alcove can ask for ${presenceWord()} each time it opens. You choose in Settings, under Security.`
@@ -684,30 +684,7 @@ function seed() {
   const tour = tourHTML({ priv: priv.id, trip: trip.id, read: read.id });
   save(blankNote({ title: dailyTitle(today), daily: today, html: tour, text: htmlText(tour), notebooks: [nbd.id], seedWords: wordsOf(tour), ...ex }));
 }
-// Remove Examples: the example notes go to Trash, and the example notebook, tags and reminder go once nothing else uses them.
-// Today's tour page stays if you wrote in it (ticking its boxes doesn't count).
-const hasExamples = () => !!settings()?.examples && alive().some(n => n.example);
 const wordsOf = h => htmlText(h || '').replace(/\s+/g, ' ').trim();
-function removeExamples() {
-  const s = settings(), now = Date.now(); let c = 0;
-  for (const n of alive().filter(n => n.example)) {
-    if (n.daily && wordsOf(n.html) !== n.seedWords) { delete n.example; delete n.seedWords; save(n); continue; }
-    n.deletedAt = now; save(n); c++;
-  }
-  const used = id => alive().some(n => n.notebooks.includes(id) || n.tags.includes(id)) || all('notebook').some(x => x.parentId === id);
-  for (const r of all('reminder').filter(r => r.example)) removeItem(r.id);
-  for (const t of all('tag').filter(t => t.example)) if (!used(t.id)) { removeItem(t.id); dropShortcut(t.id); }
-  for (const nb of all('notebook').filter(x => x.example)) if (!used(nb.id)) {
-    for (const n of notes().filter(n => n.notebooks.includes(nb.id))) { n.notebooks = n.notebooks.filter(x => x !== nb.id); save(n); }
-    removeItem(nb.id); dropShortcut(nb.id);
-    s.expanded = (s.expanded || []).filter(x => x !== nb.id);
-    for (const k of ['defaultNb', 'homepage']) if (s[k] === nb.id) s[k] = '';
-  }
-  s.examples = false; save(s);
-  if (sel && items.get(sel)?.deletedAt) sel = null;
-  if (view.kind === 'notebook' && !items.has(view.id)) view = homeView();
-  renderAll(); toast(c ? `Examples removed. They stay in Trash for a while if you want one back.` : 'Examples removed.');
-}
 
 // One-time tidy for notebooks made by earlier versions: removes the sample notes, tags and the
 // Getting started notebook, but only the parts that were never changed.
@@ -1432,6 +1409,16 @@ function ensureTemplates() {
       }
     }
     s.v31 = true; save(s);
+  }
+  if (!s.v33) {
+    // One-time update (December 15): Remove Examples is gone, so today's untouched tour page stops pointing to it.
+    const ends = ['in Settings', 'in ⌘K'].map(w => `The examples live in Getting Started, and Remove Examples ${w} clears them away whenever you like.`);
+    for (const n of notes()) {
+      if (!n.example || !n.daily || n.locked || n.deletedAt || !n.seedWords || wordsOf(n.html) !== n.seedWords) continue;
+      const old = ends.find(x => (n.html || '').includes(x)); if (!old) continue;
+      n.html = n.html.split(old).join('The examples live in Getting Started, and you can delete them whenever you like.'); n.text = htmlText(n.html); n.seedWords = wordsOf(n.html); save(n);
+    }
+    s.v33 = true; save(s);
   }
   if (s.v6) return;
   // One-time update from earlier versions: title case for starter templates, and no template preset for daily and periodic notes.
@@ -2738,6 +2725,17 @@ async function syncOff() {
 }
 
 // ---------- settings ----------
+// A tap that acts as the finger lifts (iPhone). A drag or a long press doesn't count, and the click that follows is skipped.
+function quickTap(root, sel, act) {
+  let st = null;
+  root.addEventListener('touchstart', e => { const t = e.touches[0]; st = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, at: Date.now(), el: e.target.closest(sel) } : null; }, { passive: true });
+  root.addEventListener('touchend', e => {
+    const t = e.changedTouches[0], s0 = st; st = null;
+    if (!s0?.el || Date.now() - s0.at > 600 || Math.hypot(t.clientX - s0.x, t.clientY - s0.y) > 10) return;
+    if (e.target.closest(sel) !== s0.el) return;
+    e.preventDefault(); act(s0.el);
+  });
+}
 async function openSettings(pane) {
   const direct = !!pane; pane ||= 'general';
   const s = settings(); const vm = vaultMeta(); const bio = await bioStatus(); const upd = await updStatus(); const sy = syncH() ? await syncStatus() : null; await devStatus();
@@ -2774,7 +2772,6 @@ async function openSettings(pane) {
   ${line('Note to Open', 'Search for the note Alcove opens', `<button type="button" class="btn npbtn" id="s_startfile">${esc(items.get(s.startFile)?.title || (s.startFile && items.get(s.startFile) ? 'Untitled' : 'No note chosen'))}</button>`, (s.startOpen || 'daily') === 'file' ? ' id="s_startfrow"' : ' id="s_startfrow" hidden')}
   ${line('Only the First Time Each Day', 'On: the first time you open Alcove each day. Later that day Alcove goes back to the note you had open. Off: every time you unlock Alcove.', sw('s_startonce', s.startOnce !== false, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
   ${line('Default Notebook', 'New notes made outside a notebook go here', opt('s_defnb', defaultNb() || '', [['', 'None'], ...nbList]))}
-  ${hasExamples() ? line('Examples', 'The sample notes in Getting Started, and the tour on your first day', '<button type="button" class="btn" id="s_ex">Remove</button>') : ''}
   ${upd ? `${line('Updates', `<span id="s_updnote">${upd.ready ? `Version ${upd.ready} is ready.` : `You have version ${upd.version}.`}</span>`, upd.ready ? '<button type="button" class="btn" id="s_upd" data-ready>Reload Now</button>' : '<button type="button" class="btn" id="s_upd">Check Now</button>')}
   ${line('Check Automatically', 'Looks for a new version every few hours. GitHub only sees that a copy of Alcove checked, never your notes.', sw('s_updauto', !!upd.auto, 'Check for updates automatically'))}` : ''}`],
     ['appearance', 'Appearance', 'paint', `
@@ -2840,15 +2837,19 @@ async function openSettings(pane) {
   dialog({ title: 'Settings', html, ok: null, cancel: 'Done', wide: 'wide xwide setdlg', onOpen: f => {
     const place = () => { setPlace = { pane: f.querySelector('.setnav .on')?.dataset.pane || 'general', inpane: f.classList.contains('inpane') }; };
     const $f = x => f.querySelector(x);
-    f.querySelector('.setnav').addEventListener('click', e => {
-      const b = e.target.closest('[data-pane]'); if (!b) return;
+    const openPane = b => {
       f.querySelectorAll('.setnav [data-pane]').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-selected', on); });
       f.querySelectorAll('section[data-pane]').forEach(x => { x.hidden = x.dataset.pane !== b.dataset.pane; });
       $f('.set').scrollTop = 0; f.classList.add('inpane'); place();
-    });
+    };
+    f.querySelector('.setnav').addEventListener('click', e => { const b = e.target.closest('[data-pane]'); if (b) openPane(b); });
+    // iPhone: open a section as the finger lifts. iOS sometimes swallowed the first tap on this freshly shown list.
+    if (PHONE) quickTap(f.querySelector('.setnav'), '[data-pane]', openPane);
     if (direct) f.classList.add('inpane');
     place();
-    $f('.setback').onclick = () => { f.classList.remove('inpane'); $f('.setnav').scrollTop = 0; place(); };
+    const back = () => { f.classList.remove('inpane'); $f('.setnav').scrollTop = 0; place(); };
+    $f('.setback').onclick = back;
+    if (PHONE) quickTap(f.querySelector('.set'), '.setback', back);
     // general
     $f('#s_home').onchange = e => { s.homepage = e.target.value === 'notes' ? '' : e.target.value; save(s); renderSide(); };
     $f('#s_defnb').onchange = e => { s.defaultNb = e.target.value; save(s); renderSide(); };
@@ -2952,7 +2953,6 @@ async function openSettings(pane) {
       } catch (err) { box.value = openMode; toast(err?.message || String(err)); }
       finally { box.disabled = false; }
     };
-    if ($f('#s_ex')) $f('#s_ex').onclick = () => { f.close(); removeExamples(); };
     $f('#s_vt').onchange = e => { s.vaultTimeout = +e.target.value; save(s); if (vaultC) armVault(); };
     $f('#s_td').onchange = e => { s.trashDays = +e.target.value; save(s); };
     $f('#s_bk').onclick = exportBackup;
@@ -3808,7 +3808,6 @@ function commandList() {
   add('newrem', 'Create New Reminder', 'Create', () => editReminder(null, null), { icon: 'bell' });
   // Security
   add('lock', 'Lock Alcove', 'Security', lock, { icon: 'lock' });
-  add('examples', 'Remove Examples', 'Notes', removeExamples, { icon: 'trash', when: hasExamples() });
   add('lockvault', 'Lock Vault Now', 'Security', async () => { await commitBody(); lockVault(); }, { icon: 'lock', when: !!vaultC });
   add('vault', vaultMeta() ? 'Unlock Vault' : 'Set Up Vault', 'Security', async () => { if (await ensureVault()) { toast(vaultMeta() ? 'Vault open' : 'Vault ready'); renderEditor(); } }, { icon: 'unlock', when: !vaultC });
   // Data
