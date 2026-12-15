@@ -77,14 +77,19 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
         blur.frame = window.bounds
         blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        let logo = UIImageView(image: UIImage(systemName: "doc.text.fill"))
-        logo.tintColor = UIColor(named: "AccentColor") ?? .systemBlue
-        logo.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 44, weight: .regular)
+        // The folded A, as on the Home Screen, so the app switcher shows Alcove while notes are hidden.
+        let logo = UIImageView(image: UIImage(named: "AlcoveMark"))
+        logo.contentMode = .scaleAspectFill
+        logo.layer.cornerRadius = 15
+        logo.layer.cornerCurve = .continuous
+        logo.clipsToBounds = true
         logo.translatesAutoresizingMaskIntoConstraints = false
         blur.contentView.addSubview(logo)
         NSLayoutConstraint.activate([
             logo.centerXAnchor.constraint(equalTo: blur.contentView.centerXAnchor),
             logo.centerYAnchor.constraint(equalTo: blur.contentView.centerYAnchor),
+            logo.widthAnchor.constraint(equalToConstant: 64),
+            logo.heightAnchor.constraint(equalToConstant: 64),
         ])
         window.addSubview(blur)
         cover = blur
