@@ -1797,10 +1797,12 @@ function trashNote(n) {
 }
 
 // ---------- editor ----------
+const indentIcon = right => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18M12 9h9M12 15h9M3 20h18"/><path d="${right ? 'M4 9l3 3-3 3' : 'M7 9l-3 3 3 3'}"/></svg>`;
 const TB = [
   ['bold', '<b>B</b>', 'Bold'], ['italic', '<i>I</i>', 'Italic'], ['underline', '<u>U</u>', 'Underline'], ['strikeThrough', '<s>S</s>', 'Strikethrough'], '|',
   ['h1', 'H1', 'Heading 1'], ['h2', 'H2', 'Heading 2'], ['h3', 'H3', 'Heading 3'], ['p', '¶', 'Body text'], '|',
-  ['insertUnorderedList', '•', 'Bulleted list'], ['insertOrderedList', '1.', 'Numbered list'], ['checklist', '☐', 'Checklist'], ['toggle', '▸', 'Toggle list (>> )'], '|',
+  ['insertUnorderedList', '•', 'Bulleted list'], ['insertOrderedList', '1.', 'Numbered list'], ['checklist', '☐', 'Checklist'], ['toggle', '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M5 2.5L17 10 5 17.5Z"/></svg>', 'Toggle list (>> )'],
+  ['outdent', indentIcon(false), 'Outdent'], ['indent', indentIcon(true), 'Indent'], '|',
   ['blockquote', '“', 'Quote'], ['pre', '{ }', 'Code block'], ['link', ic('edit', 'currentColor', 14), 'Web Link'], ['wikilink', ic('link', 'currentColor', 14), 'Link to Note ([[)'], ['attach', ic('clip', 'currentColor', 14), 'Attach File'], ['insertHorizontalRule', '—', 'Divider'], ['removeFormat', 'Tx', 'Clear formatting']
 ];
 $('#tb').innerHTML = TB.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
@@ -1817,6 +1819,7 @@ function curBlock() {
 }
 function run(cmd) {
   $('#body').focus();
+  if (cmd === 'indent' || cmd === 'outdent') return changeIndent(cmd);
   if (/^(h1|h2|h3|p|blockquote|pre)$/.test(cmd)) { const b = curBlock(); document.execCommand('formatBlock', false, b && b.tagName.toLowerCase() === cmd && cmd !== 'p' ? 'p' : cmd); }
   else if (cmd === 'checklist') {
     let li = curBlock()?.closest?.('li'); const ul = li?.closest('ul');
@@ -1868,6 +1871,7 @@ function applyFolds() {
   }
 }
 function setFold(el, open) {
+  if (!open) moveCaretBeforeFold(el);
   if (el.tagName === 'LI') { if (open) el.removeAttribute('data-open'); else el.dataset.open = 'false'; }
   else { if (open) el.removeAttribute('data-folded'); else el.dataset.folded = 'true'; applyFolds(); }
   if ($('#body').isContentEditable) bodyChanged();
@@ -1881,7 +1885,7 @@ function foldHit(e) {
   const li = e.target.closest('ul.toggle > li');
   if (li) {
     const r = li.getBoundingClientRect(), lh = parseFloat(getComputedStyle(li).lineHeight) || 26;
-    if (e.clientX - r.left < (PHONE ? 30 : 24) && e.clientY - r.top < lh + 4) return li;
+    if (e.clientX >= r.left && e.clientY >= r.top && e.clientX - r.left < (PHONE ? 28 : 24) && e.clientY - r.top < lh + 4) return li;
   }
   const h = e.target.closest('#body > h1, #body > h2, #body > h3');
   if (h && e.clientX < h.getBoundingClientRect().left + 2) return h;
@@ -1890,8 +1894,9 @@ function foldHit(e) {
 function foldAll(open) {
   const b = $('#body'); let changed = false;
   for (const el of b.querySelectorAll(':scope > h1, :scope > h2, :scope > h3, ul.toggle > li')) {
-    if (el.tagName === 'LI' && !el.querySelector(':scope > ul, :scope > ol, :scope > p, :scope > div, :scope > blockquote, :scope > pre')) continue;
+    if (el.tagName === 'LI' && !Array.from(el.children).some(n => n.matches(toggleBlocks))) continue;
     if (isClosed(el) === !open) continue;
+    if (!open) moveCaretBeforeFold(el);
     if (el.tagName === 'LI') { if (open) el.removeAttribute('data-open'); else el.dataset.open = 'false'; }
     else if (open) el.removeAttribute('data-folded');
     else if (foldable(el)) el.dataset.folded = 'true';
@@ -1902,10 +1907,110 @@ function foldAll(open) {
   if (changed && b.isContentEditable) bodyChanged();
 }
 
+// A toggle title is inline content in the LI. Its body is made of direct
+// block children, so folding never hides the next independent list item.
+const toggleBlocks = 'p,div,ul,ol,blockquote,pre,h1,h2,h3,hr';
+function moveCaretBeforeFold(li) {
+  const sel = getSelection();
+  if (li.tagName !== 'LI' || !sel.isCollapsed || !li.contains(sel.anchorNode)) return;
+  const first = Array.from(li.children).find(n => n.matches(toggleBlocks));
+  if (!first) return;
+  const r = document.createRange(); r.setStartBefore(first); r.collapse(true);
+  if (r.comparePoint(sel.anchorNode, sel.anchorOffset) > 0) {
+    sel.removeAllRanges(); sel.addRange(r);
+  }
+}
+function blankLine(el) {
+  return !el.textContent.replace(/\u200b/g, '').trim() && !el.querySelector('img,hr,a[data-file],ul,ol');
+}
+function finishLine(el) {
+  if (blankLine(el) && !el.querySelector('br') && !el.textContent) el.append(document.createElement('br'));
+  applyFolds();
+  const range = document.createRange();
+  range.selectNodeContents(el); range.collapse(true);
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+  el.scrollIntoView?.({ block: 'nearest' });
+  bodyChanged();
+}
+// Split the list rather than moving the new paragraph past following toggles.
+function leaveToggle(li, line) {
+  const list = li.parentElement;
+  if (li.nextElementSibling) {
+    const rest = list.cloneNode(false);
+    while (li.nextSibling) rest.append(li.nextSibling);
+    list.after(rest);
+  }
+  list.after(line);
+  finishLine(line);
+}
+function toggleReturn(e) {
+  const sel = getSelection();
+  if (!e.cancelable || e.isComposing || !sel.rangeCount || !sel.isCollapsed || !body.isContentEditable) return false;
+  const b = curBlock(), li = b?.closest('ul.toggle > li');
+  if (!li) {
+    if (b?.parentElement === body && /^H[123]$/.test(b.tagName) && isClosed(b)) setFold(b, true);
+    return false;
+  }
+  if (b !== li && (b.parentElement !== li || !b.matches('p,div'))) return false;
+  e.preventDefault();
+  li.removeAttribute('data-open');
+  if (b !== li && !b.nextSibling && blankLine(b)) {
+    leaveToggle(li, b);
+    return true;
+  }
+  const p = document.createElement('p');
+  const tail = sel.getRangeAt(0).cloneRange();
+  if (b === li) {
+    const first = Array.from(li.children).find(n => n.matches(toggleBlocks));
+    if (first) tail.setEndBefore(first); else tail.setEnd(li, li.childNodes.length);
+    p.append(tail.extractContents());
+    li.insertBefore(p, first || null);
+    if (li.firstChild === p) li.prepend(document.createElement('br'));
+  } else {
+    tail.setEnd(b, b.childNodes.length);
+    p.append(tail.extractContents());
+    b.after(p);
+    if (!b.hasChildNodes()) b.append(document.createElement('br'));
+  }
+  finishLine(p);
+  return true;
+}
+function changeIndent(cmd) {
+  const b = curBlock();
+  if (getSelection().isCollapsed && b?.matches('p,div')) {
+    if (cmd === 'outdent' && b.parentElement.matches('ul.toggle > li')) {
+      const li = b.parentElement;
+      // Keep the text after the caret in reading order when leaving mid-body.
+      const after = [];
+      while (b.nextSibling) after.push(b.nextSibling);
+      leaveToggle(li, b);
+      b.after(...after);
+      return;
+    }
+    const prev = b.previousElementSibling;
+    if (cmd === 'indent' && prev?.matches('ul.toggle')) {
+      const li = prev.lastElementChild;
+      if (li?.matches('li')) {
+        li.removeAttribute('data-open'); li.append(b); finishLine(b); return;
+      }
+    }
+  }
+  document.execCommand(cmd);
+  bodyChanged();
+}
+
 const body = $('#body');
 body.addEventListener('input', bodyChanged);
+// iOS virtual keyboards may send only beforeinput, without a usable keydown.
+body.addEventListener('beforeinput', e => {
+  if (e.inputType === 'insertParagraph') toggleReturn(e);
+});
 // Tapping an arrow folds without moving the caret there.
 body.addEventListener('mousedown', e => { if (foldHit(e)) e.preventDefault(); });
+if (PHONE) {
+  quickTap(body, (target, t) => foldHit({ target, clientX: t.clientX, clientY: t.clientY }), flip);
+  quickTap($('#tb'), '[data-cmd=indent],[data-cmd=outdent],[data-cmd=toggle]', b => run(b.dataset.cmd));
+}
 body.addEventListener('paste', e => {
   e.preventDefault();
   const files = [...(e.clipboardData.files || [])];
@@ -1942,10 +2047,10 @@ body.addEventListener('keydown', e => {
   if (e.key === 'Enter') {
     const b = curBlock(), el = b?.closest?.('ul.toggle > li') || (b && /^H[123]$/.test(b.tagName) && b.parentNode === body ? b : null);
     if (el && (e.metaKey || e.ctrlKey)) { e.preventDefault(); return flip(el); }
-    if (el && isClosed(el)) setFold(el, true);
+    if (!e.shiftKey && !e.altKey && toggleReturn(e)) return;
   }
   if (e.key === 'Enter') { setTimeout(() => { const li = curBlock()?.closest?.('ul.checklist > li'); if (li && !li.textContent.trim()) li.dataset.checked = 'false'; }, 0); }
-  if (e.key === 'Tab') { e.preventDefault(); document.execCommand(e.shiftKey ? 'outdent' : 'indent'); }
+  if (e.key === 'Tab') { e.preventDefault(); changeIndent(e.shiftKey ? 'outdent' : 'indent'); }
   if (e.key !== ' ') return;
   const s = getSelection(); if (!s.isCollapsed) return;
   const node = s.anchorNode; if (node?.nodeType !== 3) return;
@@ -2794,14 +2899,16 @@ async function syncOff() {
 // ---------- settings ----------
 // A tap that acts as the finger lifts (iPhone). A drag or a long press doesn't count, and the click that follows is skipped.
 function quickTap(root, sel, act) {
+  const hit = (target, point) => typeof sel === 'function' ? sel(target, point) : target.closest(sel);
   let st = null;
-  root.addEventListener('touchstart', e => { const t = e.touches[0]; st = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, at: Date.now(), el: e.target.closest(sel) } : null; }, { passive: true });
+  root.addEventListener('touchcancel', () => { st = null; });
+  root.addEventListener('touchstart', e => { const t = e.touches[0]; st = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, at: Date.now(), el: hit(e.target, t) } : null; }, { passive: true });
   root.addEventListener('touchend', e => {
     const t = e.changedTouches[0], s0 = st; st = null;
     if (!s0?.el || Date.now() - s0.at > 600 || Math.hypot(t.clientX - s0.x, t.clientY - s0.y) > 10) return;
-    if (e.target.closest(sel) !== s0.el) return;
+    if (!e.cancelable || hit(e.target, t) !== s0.el) return;
     e.preventDefault(); act(s0.el);
-  });
+  }, { passive: false });
 }
 async function openSettings(pane) {
   const direct = !!pane; pane ||= 'general';
@@ -2911,6 +3018,10 @@ async function openSettings(pane) {
     };
     f.querySelector('.setnav').addEventListener('click', e => { const b = e.target.closest('[data-pane]'); if (b) openPane(b); });
     // iPhone: open a section as the finger lifts. iOS sometimes swallowed the first tap on this freshly shown list.
+    if (PHONE) quickTap(f, '.acts [data-x]', () => {
+      f.querySelector(':focus')?.blur();
+      f.close();
+    });
     if (PHONE) quickTap(f.querySelector('.setnav'), '[data-pane]', openPane);
     if (direct) f.classList.add('inpane');
     place();
