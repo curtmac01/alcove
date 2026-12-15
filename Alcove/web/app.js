@@ -271,9 +271,8 @@ function showLock(mode) {
   if (mode === 'setup') {
     $('#locktitle').textContent = 'Welcome to Alcove';
     $('#locktext').textContent = '';
-    fields.innerHTML = `<button class="btn primary wide" id="go">Start Writing</button>
-      ${syncH() ? `<button type="button" class="btn wide lkalt" id="joinsync">I Have Notes on Another Device</button>` : ''}
-      <button type="button" class="btn wide lkalt" id="restore">Restore a Backup</button>`;
+    fields.innerHTML = `<button class="startbox" id="go"><span class="sbico">${ic('edit', 'currentColor', 20)}</span><span class="sbtxt"><b>Start Writing</b><small>Begin with today's page</small></span>${ic('chev', 'currentColor', 16)}</button>
+      <div class="lklinks">${syncH() ? linkBtn('joinsync', 'I Have Notes on Another Device') : ''}${linkBtn('restore', 'Restore a Backup')}</div>`;
     if ($('#joinsync')) $('#joinsync').onclick = () => syncJoinFromLock();
     $('#restore').onclick = () => restoreFromStart();
     f.onsubmit = e => { e.preventDefault(); startFresh(); };
@@ -619,7 +618,7 @@ function tourHTML(ids) {
     ? `<p>Swipe in from the right edge to see the calendar. It holds every day you write, so you can tap a date to look back or plan ahead. A small dot marks each day with a note, and the month and year at the top open pages of their own.</p>`
     : `<p>The calendar beside this note holds every day you write. Click a date to look back or plan ahead. A small dot marks each day with a note, and the month and year at the top open pages of their own. Show or hide the calendar with the button at the top right.</p>`;
   const find = PHONE
-    ? `<p>Tap the ⌘ button at the top of the sidebar to jump to any note, or to do almost anything: make a note, change the theme, open Settings. Start typing and Alcove finds it.</p>`
+    ? `<p>Tap the ⌘ button at the top of any note, or beside the search bar in your note list, to jump to any note, or to do almost anything: make a note, change the theme, open Settings. Start typing and Alcove finds it.</p>`
     : `<p>Press <b>⌘K</b> to jump to any note, or to do almost anything: make a note, change the theme, open Settings. Start typing and Alcove finds it.</p>`;
   return `<p>This is today's page. Each day begins with a clean one, ready for plans, passing thoughts and anything worth keeping. Tomorrow, a fresh page will be waiting.</p>
 <h2>Your days, side by side</h2>${cal}
@@ -3996,7 +3995,7 @@ if (PHONE) {
 
 // ---------- iPhone screens ----------
 // The list is the home screen: ☰ opens the sidebar, the search bar searches this list, ⋮ has the rest, + makes a note.
-// A note has Back, Undo, Redo, its tabs and ⋮ along the top, and the formatting bar sits on the keyboard.
+// A note has Back, Undo, Redo, its tabs, ⌘ and ⋮ along the top, (the list has ⌘ too) and the formatting bar sits on the keyboard.
 function phoneBars() {
   const tn = $('#phtabs'); if (!tn) return;
   tn.querySelector('b').textContent = Math.max(1, tabs.length);
@@ -4013,7 +4012,8 @@ if (PHONE) {
   const head = $('#listhead'), top = head.querySelector('.lhrow'), srch = head.querySelector('.search');
   top.classList.add('phtop');
   top.insertBefore(srch, $('#listtitle'));
-  top.insertAdjacentHTML('beforeend', `<button class="ib" id="listmore" aria-label="More">${ic('vmore', 'currentColor', 18)}</button>`);
+  top.insertAdjacentHTML('beforeend', `<button class="ib" id="phpal" aria-label="Find or do anything">${ic('cmd', 'currentColor', 18)}</button><button class="ib" id="listmore" aria-label="More">${ic('vmore', 'currentColor', 18)}</button>`);
+  $('#phpal').onclick = () => openPalette();
   const ph = document.createElement('div'); ph.className = 'phhead'; ph.innerHTML = '<span id="phico"></span>'; ph.append($('#listtitle'));
   const sub = document.createElement('div'); sub.className = 'psub'; sub.append($('#listsub'), $('#tools'));
   top.after(ph); ph.after(sub);
@@ -4036,6 +4036,7 @@ if (PHONE) {
     + `<button class="ib" id="phundo" aria-label="Undo">${ic('undo', 'currentColor', 19)}</button>`
     + `<button class="ib" id="phredo" aria-label="Redo">${ic('redo', 'currentColor', 19)}</button>`
     + `<button class="ib" id="phtabs" aria-label="Open notes"><b>1</b></button>`
+    + `<button class="ib" id="phedpal" aria-label="Find or do anything">${ic('cmd', 'currentColor', 18)}</button>`
     + `<button class="ib" id="phmore" aria-label="Note options">${ic('vmore', 'currentColor', 19)}</button></span>`);
   // Undo and Redo keep the keyboard up: the tap doesn't take focus from the note.
   for (const c of ['undo', 'redo']) {
@@ -4044,6 +4045,7 @@ if (PHONE) {
     b.addEventListener('mousedown', e => e.preventDefault());
     b.onclick = () => { document.execCommand(c); phoneBars(); };
   }
+  $('#phedpal').onclick = async () => { await commitBody(); openPalette(); };
   let barT = null; const later = () => { clearTimeout(barT); barT = setTimeout(phoneBars, 120); };
   $('#body').addEventListener('input', later); $('#title').addEventListener('input', later);
   document.addEventListener('selectionchange', later);

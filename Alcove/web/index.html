@@ -58,6 +58,15 @@ svg{flex:none}
 .lockfoot{margin-top:22px;font-size:11.5px;color:var(--ink3);display:flex;gap:5px;justify-content:center;align-items:center;flex-wrap:wrap}
 .lkalt{background:none;margin-top:8px}
 .lkalt:hover{background:var(--fill)}
+.startbox{display:flex;align-items:center;gap:14px;width:100%;padding:16px 16px 16px 14px;border-radius:14px;background:var(--blue);color:var(--onacc);text-align:left;box-shadow:0 6px 18px light-dark(rgba(40,46,140,.2),rgba(0,0,0,.35));transition:transform .12s,filter .12s}
+.startbox:hover{filter:brightness(1.06)} .startbox:active{transform:scale(.985)}
+.startbox .sbico{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;background:light-dark(rgba(255,255,255,.18),rgba(0,0,0,.12));flex:none}
+.startbox .sbtxt{flex:1;display:flex;flex-direction:column;gap:2px;min-width:0}
+.startbox b{font-size:16px;font-weight:600} .startbox small{font-size:12.5px;opacity:.8}
+.startbox>svg{flex:none;opacity:.7}
+.lklinks{margin-top:18px;display:flex;flex-direction:column;align-items:center;gap:2px}
+.lklinks .lklink{margin:0;padding:6px 8px}
+html.phone .startbox{padding:18px 18px 18px 16px} html.phone .startbox b{font-size:17px} html.phone .lklinks .lklink{font-size:14.5px;padding:9px 10px}
 .lklink{display:block;margin:14px auto 0;background:none;border:0;color:var(--ink3);font-weight:500;font-size:13px;height:auto;padding:2px 6px}
 .lklink:hover{background:none;color:var(--ink)}
 .pwwrap{position:relative}
