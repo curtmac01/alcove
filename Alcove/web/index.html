@@ -650,6 +650,22 @@ html.phone .npin{height:46px}html.phone .npin input{font-size:16px}
 /* iPhone: the command palette sits inside what the keyboard leaves visible */
 html.phone #palscrim{bottom:auto;padding:calc(env(safe-area-inset-top) + 14px) 10px 10px}
 html.phone .pal{max-height:100%}
+.dlg.reorder{display:flex;flex-direction:column;max-height:80dvh;min-width:0}
+.reorder .blockRows{overflow:auto;overscroll-behavior:contain;min-height:0;padding:3px 0}
+.blockRow{position:relative;display:flex;align-items:center;min-height:52px;border-bottom:1px solid var(--line);background:var(--bg)}
+.blockRow>span{flex:1;min-width:0}
+.blockRow>span>span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px}
+.blockRow small,.blockStatus{color:var(--ink2);font-size:12px}
+.blockStatus{min-height:16px;margin-top:6px}
+.blockRow button{min-width:44px;min-height:44px;color:var(--blue);font-size:19px;touch-action:manipulation}
+.blockRow .inside{font-size:12px}
+.blockRow .grip{touch-action:none;cursor:grab;display:grid;place-items:center;color:var(--ink2);-webkit-touch-callout:none}
+.blockRow.moving{cursor:grabbing;z-index:2;box-shadow:var(--shadow);border-radius:9px;opacity:.86}
+.blockRow.dropBefore{box-shadow:inset 0 3px var(--blue)}
+.blockRow.dropAfter{box-shadow:inset 0 -3px var(--blue)}
+.reorder .acts button:first-child{margin-right:auto}
+html.phone .reorder .acts button{min-height:44px}
+html.phone .dlg.reorder{padding:14px;width:min(100%,580px)}
 </style>
 </head>
 <body>

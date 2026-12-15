@@ -579,6 +579,7 @@ function tick() {
 function lockVault(silent) {
   clearTimeout(vaultTimer);
   if (!vaultC) return;
+  if (openLocked) document.querySelector('#scrim .reorder')?.close();
   vaultC.wipe(); vaultC = null; openLocked = null;
   if (!silent) { toast('Vault locked'); if (sel && items.get(sel)?.locked) renderEditor(); renderEditorIcons(); }
 }
@@ -1798,7 +1799,152 @@ function trashNote(n) {
 
 // ---------- editor ----------
 const indentIcon = right => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18M12 9h9M12 15h9M3 20h18"/><path d="${right ? 'M4 9l3 3-3 3' : 'M7 9l-3 3 3 3'}"/></svg>`;
+// Keep handles and draft order outside the editable DOM and encrypted note.
+function blockGroups(root) {
+  const groups = [];
+  let inline = null, folded = 0;
+  for (const node of root.childNodes) {
+    const tag = node.nodeName;
+    const level = /^H[123]$/.test(tag) ? Number(tag[1]) : 0;
+    if (folded && level && level <= folded) folded = 0;
+    if (folded) { groups.at(-1).nodes.push(node); continue; }
+    if (!inline && groups.length && node.nodeType === 3 && !node.textContent.trim()) {
+      groups.at(-1).nodes.push(node); continue;
+    }
+    if (root === body && !node.matches?.(toggleBlocks)) {
+      if (!inline) { inline = { inline: true, nodes: [] }; groups.push(inline); }
+      inline.nodes.push(node);
+      if (tag === 'BR') inline = null;
+      continue;
+    }
+    inline = null;
+    if (root !== body && tag !== 'LI') {
+      if (groups.length) groups.at(-1).nodes.push(node);
+      continue;
+    }
+    if (level && node.dataset.folded === 'true') folded = level;
+    groups.push({ nodes: [node], folded });
+  }
+  return groups;
+}
+const gripIcon = '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">' +
+  [4,10,16].map(y => `<circle cx="7" cy="${y}" r="1.75"/><circle cx="13" cy="${y}" r="1.75"/>`).join('') + '</svg>';
+function blockLabel(group) {
+  const first = group.nodes[0], tag = first.nodeName;
+  const kind = group.folded ? 'Section' : group.inline ? 'Text' : first.matches('ul.toggle') ? 'Toggles' :
+    first.matches('ul.checklist') ? 'Checklist' : ({ H1:'H1', H2:'H2', H3:'H3', UL:'List', OL:'Numbered list', LI:'Item', BLOCKQUOTE:'Quote', PRE:'Code', HR:'Divider' })[tag] || 'Text';
+  const text = (group.folded ? [first] : group.nodes).map(n => n.textContent).join(' ').replace(/\s+/g,' ').trim();
+  return [kind, text.slice(0,120) || (tag === 'HR' ? '——' : group.nodes.some(n => n.matches?.('img') || n.querySelector?.('img')) ? 'Image' : 'Blank line')];
+}
+async function arrangeBlocks(root = body) {
+  if (!body.isContentEditable || !body.contains(root) || !sel || loadedId !== sel || $('#scrim')) return;
+  const id = sel, original = blockGroups(root), order = [...original], history = [];
+  if (!order.length) return toast('Add some text first.');
+  const childNodes = [...root.childNodes];
+  const leading = childNodes.slice(0, childNodes.indexOf(original[0].nodes[0]));
+  const initial = clean(body.innerHTML);
+  const valid = () => sel === id && loadedId === id && body.isContentEditable && body.contains(root) &&
+    childNodes.length === root.childNodes.length && childNodes.every((n,i) => n === root.childNodes[i]) && clean(body.innerHTML) === initial;
+  document.activeElement?.blur();
+  let sublist = null;
+  const ok = await dialog({ title: root === body ? 'Move blocks' : 'Move list items', wide: 'wide reorder',
+    text:'Drag the dots or use the arrows. Nested content moves with its parent.',
+    html:'<div class="blockRows"></div><div class="blockStatus" aria-live="polite"></div>', ok:'Done',
+    onOpen: f => {
+      const rows = f.querySelector('.blockRows'), status = f.querySelector('.blockStatus');
+      const undo = document.createElement('button'); undo.type = 'button'; undo.className = 'btn'; undo.textContent = 'Undo move';
+      undo.disabled = true; f.querySelector('.acts').prepend(undo);
+      function move(from, to, record = true) {
+        if (from === to || to < 0 || to >= order.length) return;
+        const row = rows.children[from];
+        if (record) history.push([to, from]);
+        undo.disabled = !history.length;
+        order.splice(to, 0, order.splice(from, 1)[0]);
+        rows.insertBefore(row, from < to ? rows.children[to].nextSibling : rows.children[to]);
+        row.scrollIntoView?.({block:'nearest'});
+        status.textContent = `Moved to position ${to + 1} of ${order.length}.`;
+      }
+      undo.onclick = () => { if (history.length) move(...history.pop(), false); };
+      for (const group of order) {
+        const row = document.createElement('div'); row.className = 'blockRow';
+        const [kind, text] = blockLabel(group);
+        const el = group.nodes[0], list = el.matches?.('ul,ol') && el.children.length > 1;
+        row.innerHTML = `<button class="grip" type="button" aria-label="Drag or use up and down keys">${gripIcon}</button><span><small>${kind}</small><span></span></span>` +
+          (list ? '<button type="button" aria-label="Reorder items in this list" class="inside">Items</button>' : '') +
+          '<button type="button" aria-label="Move up">↑</button><button type="button" aria-label="Move down">↓</button>';
+        row.querySelector('span span').textContent = text;
+        const step = delta => { const i = order.indexOf(group); move(i, i + delta); };
+        row.lastChild.onclick = () => step(1); row.lastChild.previousSibling.onclick = () => step(-1);
+        row.firstChild.onkeydown = e => {
+          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); step(e.key === 'ArrowUp' ? -1 : 1); }
+        };
+        if (list) row.querySelector('.inside').onclick = () => {
+          if (history.length) { status.textContent = 'Finish or undo your moves before editing list items.'; return; }
+          sublist = el; f.close();
+        };
+        rows.append(row);
+      }
+      let drag = null;
+      function update() {
+        if (!drag || !rows.isConnected) return;
+        const box = rows.getBoundingClientRect(), y = drag.y;
+        const speed = y < box.top + 36 ? -9 : y > box.bottom - 36 ? 9 : 0;
+        const oldScroll = rows.scrollTop;
+        if (speed) rows.scrollTop += speed;
+        const top = drag.row.getBoundingClientRect().top - drag.dy;
+        drag.dy = y - drag.offset - top;
+        drag.row.style.transform = 'translateY(' + drag.dy + 'px)';
+        drag.mark?.classList.remove('dropBefore','dropAfter');
+        const rest = [...rows.children].filter(r => r !== drag.row);
+        const i = rest.findIndex(r => { const b = r.getBoundingClientRect(); return y < b.top + b.height / 2; });
+        drag.to = i < 0 ? rest.length : i;
+        drag.mark = rest[i] || rest.at(-1);
+        if (drag.to !== drag.from) drag.mark?.classList.add(i < 0 ? 'dropAfter' : 'dropBefore');
+        if (rows.scrollTop !== oldScroll) drag.frame = requestAnimationFrame(update);
+      }
+      rows.onpointerdown = e => {
+        const grip = e.target.closest('.grip');
+        if (!grip || drag || e.button !== 0 || !e.isPrimary) return;
+        e.preventDefault();
+        const row = grip.parentElement, from = [...rows.children].indexOf(row);
+        rows.setPointerCapture(e.pointerId);
+        drag = {row, from, to:from, pointer:e.pointerId, offset:e.clientY-row.getBoundingClientRect().top, dy:0};
+        row.classList.add('moving');
+      };
+      rows.onpointermove = e => {
+        if (drag?.pointer !== e.pointerId) return;
+        drag.y = e.clientY; cancelAnimationFrame(drag.frame); update();
+      };
+      rows.onpointerup = rows.onpointercancel = rows.onlostpointercapture = e => {
+        if (drag?.pointer !== e.pointerId) return;
+        const d = drag; drag = null; cancelAnimationFrame(d.frame);
+        d.row.classList.remove('moving'); d.row.style.transform = '';
+        d.mark?.classList.remove('dropBefore','dropAfter');
+        if (e.type === 'pointerup') move(d.from,d.to);
+      };
+    }
+  });
+  if (sublist && valid()) return arrangeBlocks(sublist);
+  if (!ok || order.every((g,i) => g === original[i])) return;
+  if (!valid()) return toast('The note changed. Open Move blocks again.');
+  const fragment = document.createDocumentFragment();
+  for (const node of leading) fragment.append(node);
+  for (const [i,group] of order.entries()) {
+    // A new neighbor must not disappear under a previously folded heading.
+    const next = order[i + 1]?.nodes[0].nodeName;
+    if (group.folded && next && !(/^H[123]$/.test(next) && Number(next[1]) <= group.folded))
+      group.nodes[0].removeAttribute('data-folded');
+    if (group.inline && root === body) {
+      const p = document.createElement('p'); for (const node of group.nodes) p.append(node); fragment.append(p);
+    } else for (const node of group.nodes) fragment.append(node);
+  }
+  root.replaceChildren(fragment);
+  applyFolds(); bodyChanged();
+  await commitBody();
+}
+
 const TB = [
+  ['blocks', gripIcon, 'Move blocks'], '|',
   ['bold', '<b>B</b>', 'Bold'], ['italic', '<i>I</i>', 'Italic'], ['underline', '<u>U</u>', 'Underline'], ['strikeThrough', '<s>S</s>', 'Strikethrough'], '|',
   ['h1', 'H1', 'Heading 1'], ['h2', 'H2', 'Heading 2'], ['h3', 'H3', 'Heading 3'], ['p', '¶', 'Body text'], '|',
   ['insertUnorderedList', '•', 'Bulleted list'], ['insertOrderedList', '1.', 'Numbered list'], ['checklist', '☐', 'Checklist'], ['toggle', '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M5 2.5L17 10 5 17.5Z"/></svg>', 'Toggle list (>> )'],
@@ -1818,6 +1964,7 @@ function curBlock() {
   return n === body ? null : n;
 }
 function run(cmd) {
+  if (cmd === 'blocks') return arrangeBlocks();
   $('#body').focus();
   if (cmd === 'indent' || cmd === 'outdent') return changeIndent(cmd);
   if (/^(h1|h2|h3|p|blockquote|pre)$/.test(cmd)) { const b = curBlock(); document.execCommand('formatBlock', false, b && b.tagName.toLowerCase() === cmd && cmd !== 'p' ? 'p' : cmd); }
@@ -3994,6 +4141,7 @@ function commandList() {
   add('newtab', 'New Note in New Tab', 'Notes', () => newNote(true), { icon: 'newnote' });
   add('newtpl', 'New Note from Template…', 'Notes', null, { icon: 'tpl', sub: () => ({ ph: 'Pick a template', items: tpls().map(x => ({ ...x, run: async () => { await newNote(); await insertTemplate(x.run.id); } })) }) });
   add('instpl', 'Insert Template…', 'Note', null, { icon: 'tpl', when: ed, sub: () => ({ ph: 'Pick a template', items: tpls().map(x => ({ ...x, run: () => insertTemplate(x.run.id) })) }) });
+  add('blocks', 'Move Blocks', 'Note', () => arrangeBlocks(), { icon: 'chev', when: ed });
   add('togglelist', 'Insert Toggle List', 'Note', () => { body.focus(); run('toggle'); }, { icon: 'chev', when: ed });
   add('foldall', 'Collapse All Toggles and Headings', 'Note', () => foldAll(false), { icon: 'chev', when: !!n });
   add('unfoldall', 'Expand All Toggles and Headings', 'Note', () => foldAll(true), { icon: 'chev', when: !!n });
