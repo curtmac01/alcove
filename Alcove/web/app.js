@@ -131,16 +131,18 @@ function touch(n) { n.updatedAt = Date.now(); save(n); queueList(); if (n.type =
 let listQ = null; function queueList() { clearTimeout(listQ); listQ = setTimeout(() => { if (cipher) { renderList(); renderSide(); } }, 250); }
 
 // ---------- sanitizing ----------
-const PUR = { ALLOWED_TAGS: ['p', 'div', 'br', 'h1', 'h2', 'h3', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'a', 'hr', 'span', 'img'], ALLOWED_ATTR: ['href', 'data-checked', 'class', 'data-note', 'data-file', 'alt'], ALLOW_DATA_ATTR: false };
+const PUR = { ALLOWED_TAGS: ['p', 'div', 'br', 'h1', 'h2', 'h3', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'a', 'hr', 'span', 'img'], ALLOWED_ATTR: ['href', 'data-checked', 'data-open', 'data-folded', 'class', 'data-note', 'data-file', 'alt'], ALLOW_DATA_ATTR: false };
 const REF_ID = /^[\w-]{6,64}$/;
 if (window.DOMPurify) {
   // Pictures are kept only as references to an encrypted attachment; their data is filled in when shown, never stored in the note.
   DOMPurify.addHook('uponSanitizeElement', (n, d) => { if (d.tagName === 'img' && !REF_ID.test(n.getAttribute?.('data-file') || '')) n.parentNode?.removeChild(n); });
   DOMPurify.addHook('afterSanitizeAttributes', n => {
     const t = n.tagName;
-    const keep = t === 'UL' ? ['checklist'] : t === 'A' ? ['wikilink', 'attach'] : [];
+    const keep = t === 'UL' ? ['checklist', 'toggle'] : t === 'A' ? ['wikilink', 'attach'] : [];
     if (n.hasAttribute('class')) { const c = n.getAttribute('class').split(/\s+/).filter(x => keep.includes(x)); c.length ? n.setAttribute('class', c[0]) : n.removeAttribute('class'); }
     if (n.hasAttribute('data-checked') && t !== 'LI') n.removeAttribute('data-checked');
+    if (n.hasAttribute('data-open') && (t !== 'LI' || n.getAttribute('data-open') !== 'false')) n.removeAttribute('data-open');
+    if (n.hasAttribute('data-folded') && (!/^H[123]$/.test(t) || n.getAttribute('data-folded') !== 'true')) n.removeAttribute('data-folded');
     if (n.hasAttribute('alt') && t !== 'IMG') n.removeAttribute('alt');
     const note = n.getAttribute('data-note'), file = n.getAttribute('data-file');
     if (note !== null && !(t === 'A' && REF_ID.test(note) && n.getAttribute('class') === 'wikilink')) n.removeAttribute('data-note');
@@ -1798,7 +1800,7 @@ function trashNote(n) {
 const TB = [
   ['bold', '<b>B</b>', 'Bold'], ['italic', '<i>I</i>', 'Italic'], ['underline', '<u>U</u>', 'Underline'], ['strikeThrough', '<s>S</s>', 'Strikethrough'], '|',
   ['h1', 'H1', 'Heading 1'], ['h2', 'H2', 'Heading 2'], ['h3', 'H3', 'Heading 3'], ['p', '¶', 'Body text'], '|',
-  ['insertUnorderedList', '•', 'Bulleted list'], ['insertOrderedList', '1.', 'Numbered list'], ['checklist', '☐', 'Checklist'], '|',
+  ['insertUnorderedList', '•', 'Bulleted list'], ['insertOrderedList', '1.', 'Numbered list'], ['checklist', '☐', 'Checklist'], ['toggle', '▸', 'Toggle list (>> )'], '|',
   ['blockquote', '“', 'Quote'], ['pre', '{ }', 'Code block'], ['link', ic('edit', 'currentColor', 14), 'Web Link'], ['wikilink', ic('link', 'currentColor', 14), 'Link to Note ([[)'], ['attach', ic('clip', 'currentColor', 14), 'Attach File'], ['insertHorizontalRule', '—', 'Divider'], ['removeFormat', 'Tx', 'Clear formatting']
 ];
 $('#tb').innerHTML = TB.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
@@ -1822,7 +1824,15 @@ function run(cmd) {
     else {
       if (!ul) document.execCommand('insertUnorderedList');
       const u2 = curBlock()?.closest?.('ul');
-      if (u2) { u2.classList.add('checklist'); u2.querySelectorAll(':scope>li').forEach(l => { if (!l.dataset.checked) l.dataset.checked = 'false'; }); }
+      if (u2) { u2.classList.remove('toggle'); u2.classList.add('checklist'); u2.querySelectorAll(':scope>li').forEach(l => { if (!l.dataset.checked) l.dataset.checked = 'false'; }); }
+    }
+  } else if (cmd === 'toggle') {
+    const li = curBlock()?.closest?.('li'), ul = li?.closest('ul');
+    if (ul?.classList.contains('toggle')) { ul.classList.remove('toggle'); ul.querySelectorAll(':scope>li').forEach(l => l.removeAttribute('data-open')); }
+    else {
+      if (!ul) document.execCommand('insertUnorderedList');
+      const u2 = curBlock()?.closest?.('ul');
+      if (u2) { u2.classList.remove('checklist'); u2.classList.add('toggle'); u2.querySelectorAll(':scope>li').forEach(l => l.removeAttribute('data-checked')); }
     }
   } else if (cmd === 'link') return addLink();
   else if (cmd === 'wikilink') return openLinkPicker(false);
@@ -1843,8 +1853,59 @@ async function addLink() {
   bodyChanged();
 }
 
+// ---------- toggles ----------
+// A toggle list (ul.toggle) is a list whose items open and close: what's nested under an item (press Tab to nest)
+// shows only while it's open. Any heading folds too: the arrow beside it hides everything down to the next heading
+// of the same or a larger size. Both are saved with the note (data-open="false", data-folded="true"), so they stay
+// as you left them on every device.
+function applyFolds() {
+  let fold = 0;
+  for (const el of $('#body').children) {
+    const lv = /^H[123]$/.test(el.tagName) ? +el.tagName[1] : 0;
+    if (fold && lv && lv <= fold) fold = 0;
+    el.classList.toggle('fh', !!fold);
+    if (!fold && lv && el.dataset.folded === 'true') fold = lv;
+  }
+}
+function setFold(el, open) {
+  if (el.tagName === 'LI') { if (open) el.removeAttribute('data-open'); else el.dataset.open = 'false'; }
+  else { if (open) el.removeAttribute('data-folded'); else el.dataset.folded = 'true'; applyFolds(); }
+  if ($('#body').isContentEditable) bodyChanged();
+}
+const isClosed = el => el.tagName === 'LI' ? el.dataset.open === 'false' : el.dataset.folded === 'true';
+// A heading folds only when something sits under it before the next heading of its size or larger.
+const foldable = el => { if (el.tagName === 'LI') return true; const nx = el.nextElementSibling; return !!nx && !(/^H[123]$/.test(nx.tagName) && +nx.tagName[1] <= +el.tagName[1]); };
+const flip = el => { if (isClosed(el) || foldable(el)) setFold(el, isClosed(el)); };
+// The arrow sits in the first line's left edge for a toggle item, and just left of a heading.
+function foldHit(e) {
+  const li = e.target.closest('ul.toggle > li');
+  if (li) {
+    const r = li.getBoundingClientRect(), lh = parseFloat(getComputedStyle(li).lineHeight) || 26;
+    if (e.clientX - r.left < (PHONE ? 30 : 24) && e.clientY - r.top < lh + 4) return li;
+  }
+  const h = e.target.closest('#body > h1, #body > h2, #body > h3');
+  if (h && e.clientX < h.getBoundingClientRect().left + 2) return h;
+  return null;
+}
+function foldAll(open) {
+  const b = $('#body'); let changed = false;
+  for (const el of b.querySelectorAll(':scope > h1, :scope > h2, :scope > h3, ul.toggle > li')) {
+    if (el.tagName === 'LI' && !el.querySelector(':scope > ul, :scope > ol, :scope > p, :scope > div, :scope > blockquote, :scope > pre')) continue;
+    if (isClosed(el) === !open) continue;
+    if (el.tagName === 'LI') { if (open) el.removeAttribute('data-open'); else el.dataset.open = 'false'; }
+    else if (open) el.removeAttribute('data-folded');
+    else if (foldable(el)) el.dataset.folded = 'true';
+    else continue;
+    changed = true;
+  }
+  applyFolds();
+  if (changed && b.isContentEditable) bodyChanged();
+}
+
 const body = $('#body');
 body.addEventListener('input', bodyChanged);
+// Tapping an arrow folds without moving the caret there.
+body.addEventListener('mousedown', e => { if (foldHit(e)) e.preventDefault(); });
 body.addEventListener('paste', e => {
   e.preventDefault();
   const files = [...(e.clipboardData.files || [])];
@@ -1863,6 +1924,7 @@ body.addEventListener('drop', e => {
   attachFiles(e.dataTransfer.files, r && body.contains(r.startContainer) ? r : null);
 });
 body.addEventListener('click', e => {
+  const fh = foldHit(e); if (fh) { e.preventDefault(); return flip(fh); }
   const li = e.target.closest('ul.checklist > li');
   if (li && e.clientX - li.getBoundingClientRect().left < 24 && body.isContentEditable) { li.dataset.checked = li.dataset.checked === 'true' ? 'false' : 'true'; bodyChanged(); }
   const wl = e.target.closest('a.wikilink[data-note]');
@@ -1877,6 +1939,11 @@ body.addEventListener('click', e => {
   const a = e.target.closest('a[href]'); if (a && (e.metaKey || e.ctrlKey)) { e.preventDefault(); window.open(a.href, '_blank', 'noopener'); }
 });
 body.addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    const b = curBlock(), el = b?.closest?.('ul.toggle > li') || (b && /^H[123]$/.test(b.tagName) && b.parentNode === body ? b : null);
+    if (el && (e.metaKey || e.ctrlKey)) { e.preventDefault(); return flip(el); }
+    if (el && isClosed(el)) setFold(el, true);
+  }
   if (e.key === 'Enter') { setTimeout(() => { const li = curBlock()?.closest?.('ul.checklist > li'); if (li && !li.textContent.trim()) li.dataset.checked = 'false'; }, 0); }
   if (e.key === 'Tab') { e.preventDefault(); document.execCommand(e.shiftKey ? 'outdent' : 'indent'); }
   if (e.key !== ' ') return;
@@ -1885,12 +1952,12 @@ body.addEventListener('keydown', e => {
   const blk = curBlock(); const first = blk ? (function f(n) { for (const c of n.childNodes) { if (c.nodeType === 3 && c.textContent) return c; if (c.nodeType === 1) { const r = f(c); if (r) return r; } } return null; })(blk) : null;
   if (blk && first !== node) return;
   const before = node.textContent.slice(0, s.anchorOffset);
-  const map = { '#': 'h1', '##': 'h2', '###': 'h3', '-': 'ul', '*': 'ul', '1.': 'ol', '[]': 'check', '[ ]': 'check', '>': 'blockquote', '```': 'pre', '---': 'hr' };
+  const map = { '#': 'h1', '##': 'h2', '###': 'h3', '-': 'ul', '*': 'ul', '1.': 'ol', '[]': 'check', '[ ]': 'check', '>>': 'toggle', '>': 'blockquote', '```': 'pre', '---': 'hr' };
   const act = map[before]; if (!act) return;
   e.preventDefault();
   node.textContent = node.textContent.slice(s.anchorOffset);
   const r = document.createRange(); r.setStart(node, 0); r.collapse(true); s.removeAllRanges(); s.addRange(r);
-  if (act === 'ul') document.execCommand('insertUnorderedList'); else if (act === 'ol') document.execCommand('insertOrderedList'); else if (act === 'check') run('checklist'); else if (act === 'hr') document.execCommand('insertHorizontalRule'); else document.execCommand('formatBlock', false, act);
+  if (act === 'ul') document.execCommand('insertUnorderedList'); else if (act === 'ol') document.execCommand('insertOrderedList'); else if (act === 'check') run('checklist'); else if (act === 'toggle') run('toggle'); else if (act === 'hr') document.execCommand('insertHorizontalRule'); else document.execCommand('formatBlock', false, act);
   bodyChanged();
 });
 // Markdown shortcuts as you type: **bold**, *italic* or _italic_,
@@ -1948,7 +2015,7 @@ async function commitBody() {
   clearTimeout(bodyTimer); bodyTimer = null;
   const n = sel && items.get(sel); if (!n || n.deletedAt) return;
   if (n.locked && (!openLocked || openLocked.id !== n.id || !vaultC)) return;
-  const html = clean(body.innerHTML), text = body.innerText.replace(/​/g, '');
+  const html = clean(body.innerHTML), text = (body.querySelector('.fh, ul.toggle > li[data-open=false]') ? htmlText(html) : body.innerText).replace(/​/g, '');
   if (n.locked) {
     if (openLocked.html === html) return;
     openLocked.html = html; n.lockbox = await C.sealJSON(vaultC, { html, text }, C.lockAD(n.id)); n.fileRefs = fileRefsIn(html);
@@ -2024,7 +2091,7 @@ function renderEditor() {
   }
   ln.classList.add('hidden'); content.classList.remove('hidden'); $('#tb').classList.remove('hidden');
   // Only reload the editor when a different note is shown, so pending edits and the caret survive re-renders.
-  if (loadedId !== n.id) { body.innerHTML = clean(n.locked ? openLocked.html : n.html); loadedId = n.id; }
+  if (loadedId !== n.id) { body.innerHTML = clean(n.locked ? openLocked.html : n.html); loadedId = n.id; applyFolds(); }
   hydrate();
   body.contentEditable = ro ? 'false' : 'true'; $('#tb').classList.toggle('hidden', ro);
   renderBacklinks(); renderFoot();
@@ -3745,6 +3812,9 @@ function commandList() {
   add('newtab', 'New Note in New Tab', 'Notes', () => newNote(true), { icon: 'newnote' });
   add('newtpl', 'New Note from Template…', 'Notes', null, { icon: 'tpl', sub: () => ({ ph: 'Pick a template', items: tpls().map(x => ({ ...x, run: async () => { await newNote(); await insertTemplate(x.run.id); } })) }) });
   add('instpl', 'Insert Template…', 'Note', null, { icon: 'tpl', when: ed, sub: () => ({ ph: 'Pick a template', items: tpls().map(x => ({ ...x, run: () => insertTemplate(x.run.id) })) }) });
+  add('togglelist', 'Insert Toggle List', 'Note', () => { body.focus(); run('toggle'); }, { icon: 'chev', when: ed });
+  add('foldall', 'Collapse All Toggles and Headings', 'Note', () => foldAll(false), { icon: 'chev', when: !!n });
+  add('unfoldall', 'Expand All Toggles and Headings', 'Note', () => foldAll(true), { icon: 'chev', when: !!n });
   add('link', 'Insert Link to Note…', 'Note', () => { body.focus(); openLinkPicker(false); }, { icon: 'link', when: ed });
   add('attach', 'Attach File…', 'Note', pickAttachment, { icon: 'clip', when: ed && !n?.locked });
   add('history', 'Show Version History…', 'Note', () => showHistory(n), { icon: 'history', when: !!n && !n.locked });

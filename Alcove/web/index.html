@@ -298,6 +298,23 @@ body.dnd-nb .dropspace.drop{border-color:var(--blue);background:var(--sel);box-s
 #body h2{font-size:18px;line-height:1.35;margin:20px 0 4px;font-weight:600}
 #body h3{font-size:15.5px;margin:16px 0 2px;font-weight:600}
 #body p,#body div{margin:0 0 6px}
+/* Toggles: a toggle list's items open and close; any heading folds what's under it */
+#body ul.toggle{list-style:none;padding-left:2px}
+#body ul.toggle>li{position:relative;padding-left:24px;margin:2px 0}
+#body ul.toggle>li::before{content:"";position:absolute;left:4px;top:.42em;width:6px;height:6px;border:solid var(--ink2);border-width:0 1.7px 1.7px 0;transform:rotate(45deg);transition:transform .15s;cursor:pointer}
+#body ul.toggle>li[data-open=false]::before{transform:rotate(-45deg);top:.5em;left:2px}
+#body ul.toggle>li:not(:has(>ul,>ol,>p,>div,>blockquote,>pre))::before{opacity:.4}
+#body ul.toggle>li[data-open=false]>:is(ul,ol,p,div,blockquote,pre,h1,h2,h3,img,hr){display:none}
+#body>:is(h1,h2,h3){position:relative}
+#body>:is(h1,h2,h3)::before{content:"";position:absolute;left:-22px;top:0;bottom:0;width:22px;background:var(--ink3);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 6l3.5 3.5L11.5 6' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/13px no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 6l3.5 3.5L11.5 6' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/13px no-repeat;opacity:0;transition:opacity .15s,transform .15s;cursor:pointer}
+#body>:is(h1,h2,h3):hover::before{opacity:.8}
+#body>:is(h1,h2,h3)[data-folded=true]::before{opacity:.9;transform:rotate(-90deg)}
+#body>:is(h1,h2,h3)[data-folded=true]::after{content:" …";color:var(--ink3);font-weight:400}
+#body .fh{display:none!important}
+html.phone #body ul.toggle>li{padding-left:28px}
+html.phone #body ul.toggle>li::before{width:7px;height:7px;left:5px}
+html.phone #body>:is(h1,h2,h3)::before{opacity:.35;left:-19px;width:19px}
+html.phone #body>:is(h1,h2,h3)[data-folded=true]::before{opacity:.9}
 #body blockquote{margin:8px 0;padding:0 0 0 12px;border-left:2px solid var(--blue);color:var(--ink2)}
 #body pre{background:var(--fill);border-radius:7px;padding:10px 12px;font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-x:auto;white-space:pre-wrap}
 #body code{background:var(--fill);border-radius:4px;padding:1px 4px;font:.88em ui-monospace,SFMono-Regular,Menlo,monospace}
