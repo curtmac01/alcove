@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Alcove</title>
+    <item>
+      <title>Alcove 2.0</title>
+      <pubDate>Tue, 15 Dec 2026 16:30:29 GMT</pubDate>
+      <sparkle:version>8</sparkle:version>
+      <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/curtmac01/alcove/releases/tag/mac-v2.0</sparkle:fullReleaseNotesLink>
+      <enclosure url="https://github.com/curtmac01/alcove/releases/download/mac-v2.0/Alcove.zip" length="3250788" type="application/octet-stream" sparkle:edSignature="nV+xsZQeiuhQgUhKxc+DcAz2oyMN+AIXyT2adlEfd31M7IiJky778i10nEbOw32aJ+D5LlFlf2OwNB3QTSwhAQ=="/>
+    </item>
+  </channel>
+</rss>
