@@ -1,14 +1,14 @@
 {
   "app": "folio",
-  "version": 27,
+  "version": 28,
   "minShell": 2,
-  "ref": "d9e8290d3aac70dc7881382354ee150e818ed130",
+  "ref": "e9d7d9c4cd1857aa7f37255885c0afeec42b2493",
   "base": "Folio/web",
   "files": {
     "alcove.jpg": "bc5529b2ed11e7e21e739874c12b47557629b0cda23b96e172e7990f18cb33ee",
-    "app.js": "0b34006f72dcfce426f0436ad71db31177ed063348a0be01d2328e1570c3b633",
+    "app.js": "5a9e8c71c298b56cd584f553b1c2f6a03afd1d9a7c27c6799443d764c5622ca7",
     "crypto.js": "7f1fccbae619dbb0da7721e0056173e43e2268c41a539f93a1a09f6f6c43ca78",
-    "index.html": "31cd7cdd8e2f1f6008d106e5d550729833d64e56e853e110a6847873513e4994",
+    "index.html": "82f8f5ee5cadf07b78d5e9351eda514ac8b1cc8ab901ec7e5ed197ee6a066478",
     "vendor/LICENSE-dompurify": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "vendor/LICENSE-libsodium": "ce7b8ba14db085aadb72359226ccf7273225db31dad653242a7726a10dabbbd4",
     "vendor/libsodium-sumo.mjs": "4c94708f7e78eac7a32b29e2ce0ff96f4bd599d78c129f27bf8a061e20776c8c",
