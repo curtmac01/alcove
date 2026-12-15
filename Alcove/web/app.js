@@ -1830,13 +1830,27 @@ function run(cmd) {
       if (u2) { u2.classList.remove('toggle'); u2.classList.add('checklist'); u2.querySelectorAll(':scope>li').forEach(l => { if (!l.dataset.checked) l.dataset.checked = 'false'; }); }
     }
   } else if (cmd === 'toggle') {
-    const li = curBlock()?.closest?.('li'), ul = li?.closest('ul');
-    if (ul?.classList.contains('toggle')) { ul.classList.remove('toggle'); ul.querySelectorAll(':scope>li').forEach(l => l.removeAttribute('data-open')); }
-    else {
-      if (!ul) document.execCommand('insertUnorderedList');
-      const u2 = curBlock()?.closest?.('ul');
-      if (u2) { u2.classList.remove('checklist'); u2.classList.add('toggle'); u2.querySelectorAll(':scope>li').forEach(l => l.removeAttribute('data-checked')); }
+    const b = curBlock(), li = b?.closest('li'), list = li?.parentElement;
+    if (b?.matches('p,div') && (b.parentElement === body || b.parentElement.matches('ul.toggle > li')) && getSelection().isCollapsed) {
+      // A paragraph inside a toggle becomes a child, never a change to its parent.
+      const ul = document.createElement('ul'), item = document.createElement('li');
+      ul.className = 'toggle'; ul.append(item);
+      item.append(...b.childNodes); b.replaceWith(ul);
+      finishLine(item, true); return;
     }
+    if (list?.matches('ul.toggle')) {
+      // Convert just this item back to text. Keep its children and both neighboring lists.
+      const line = document.createElement('p');
+      while (li.firstChild && !li.firstChild.matches?.(toggleBlocks)) line.append(li.firstChild);
+      const children = [...li.childNodes];
+      leaveToggle(li, line);
+      line.after(...children); li.remove();
+      if (!list.children.length) list.remove();
+      applyFolds(); return;
+    }
+    if (!list?.matches('ul')) document.execCommand('insertUnorderedList');
+    const u2 = curBlock()?.closest('ul');
+    if (u2) { u2.classList.remove('checklist'); u2.classList.add('toggle'); u2.querySelectorAll(':scope>li').forEach(l => l.removeAttribute('data-checked')); }
   } else if (cmd === 'link') return addLink();
   else if (cmd === 'wikilink') return openLinkPicker(false);
   else if (cmd === 'attach') return pickAttachment();
@@ -1923,11 +1937,12 @@ function moveCaretBeforeFold(li) {
 function blankLine(el) {
   return !el.textContent.replace(/\u200b/g, '').trim() && !el.querySelector('img,hr,a[data-file],ul,ol');
 }
-function finishLine(el) {
+function finishLine(el, atEnd = false) {
   if (blankLine(el) && !el.querySelector('br') && !el.textContent) el.append(document.createElement('br'));
   applyFolds();
   const range = document.createRange();
-  range.selectNodeContents(el); range.collapse(true);
+  range.selectNodeContents(el);
+  range.collapse(!atEnd || blankLine(el));
   const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
   el.scrollIntoView?.({ block: 'nearest' });
   bodyChanged();
@@ -1977,6 +1992,28 @@ function toggleReturn(e) {
 }
 function changeIndent(cmd) {
   const b = curBlock();
+  if (getSelection().isCollapsed && b?.matches('ul.toggle > li')) {
+    const list = b.parentElement, prev = b.previousElementSibling, parent = list.parentElement;
+    if (cmd === 'indent' && prev) {
+      const inner = document.createElement('ul'); inner.className = 'toggle';
+      prev.removeAttribute('data-open'); prev.append(inner); inner.append(b);
+    } else if (cmd === 'outdent' && parent.matches('ul.toggle > li')) {
+      // Move later siblings with this item so their order is unchanged.
+      if (b.nextElementSibling) {
+        const rest = list.cloneNode(false);
+        while (b.nextSibling) rest.append(b.nextSibling);
+        b.append(rest);
+      }
+      while (list.nextSibling) b.append(list.nextSibling);
+      parent.after(b);
+      if (!list.children.length) list.remove();
+    } else if (cmd === 'outdent') return run('toggle');
+    else return;
+    const r = document.createRange(), first = Array.from(b.children).find(n => n.matches(toggleBlocks));
+    if (first) r.setStartBefore(first); else r.setStart(b, b.childNodes.length);
+    r.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(r);
+    bodyChanged(); return;
+  }
   if (getSelection().isCollapsed && b?.matches('p,div')) {
     if (cmd === 'outdent' && b.parentElement.matches('ul.toggle > li')) {
       const li = b.parentElement;
@@ -2004,12 +2041,13 @@ body.addEventListener('input', bodyChanged);
 // iOS virtual keyboards may send only beforeinput, without a usable keydown.
 body.addEventListener('beforeinput', e => {
   if (e.inputType === 'insertParagraph') toggleReturn(e);
+  if (e.inputType === 'insertText' && e.data === ' ') toggleBlockShortcut(e);
 });
 // Tapping an arrow folds without moving the caret there.
 body.addEventListener('mousedown', e => { if (foldHit(e)) e.preventDefault(); });
 if (PHONE) {
   quickTap(body, (target, t) => foldHit({ target, clientX: t.clientX, clientY: t.clientY }), flip);
-  quickTap($('#tb'), '[data-cmd=indent],[data-cmd=outdent],[data-cmd=toggle]', b => run(b.dataset.cmd));
+  quickTap($('#tb'), 'button[data-cmd]', b => run(b.dataset.cmd));
 }
 body.addEventListener('paste', e => {
   e.preventDefault();
@@ -2043,7 +2081,28 @@ body.addEventListener('click', e => {
   if (at) { e.preventDefault(); return attachmentMenu(at, at.dataset.file); }
   const a = e.target.closest('a[href]'); if (a && (e.metaKey || e.ctrlKey)) { e.preventDefault(); window.open(a.href, '_blank', 'noopener'); }
 });
+// Software keyboards often skip keydown for spaces.
+function toggleBlockShortcut(e) {
+  const s = getSelection();
+  if (e.isComposing || !e.cancelable || !s.isCollapsed) return false;
+  // WebKit starts a new note with a bare text node before the first Return.
+  if (s.anchorNode?.parentNode === body && s.anchorNode.nodeType === 3 &&
+      s.anchorOffset === s.anchorNode.length && ['>>', '/toggle'].includes(s.anchorNode.data)) {
+    const text = s.anchorNode, line = document.createElement('p');
+    text.replaceWith(line); line.append(text); s.collapse(text, text.length);
+  }
+  const b = curBlock();
+  if (!b?.matches('p,div') ||
+      !['>>', '/toggle'].includes(b.textContent) || b.querySelector('img,hr,a')) return false;
+  if (b.parentElement !== body && !b.parentElement.matches('ul.toggle > li')) return false;
+  const tail = s.getRangeAt(0).cloneRange(); tail.setEnd(b, b.childNodes.length);
+  if (tail.toString()) return false;
+  e.preventDefault(); b.replaceChildren(document.createElement('br'));
+  s.collapse(b, 0); run('toggle'); return true;
+}
 body.addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  if (e.key === ' ' && toggleBlockShortcut(e)) return;
   if (e.key === 'Enter') {
     const b = curBlock(), el = b?.closest?.('ul.toggle > li') || (b && /^H[123]$/.test(b.tagName) && b.parentNode === body ? b : null);
     if (el && (e.metaKey || e.ctrlKey)) { e.preventDefault(); return flip(el); }
@@ -2116,14 +2175,21 @@ function applyAutoTitle(n, text) {
   if (sel === n.id) $('#title').value = t;
   renderCrumb(); relinkTitles(n); renderTabs();
 }
+// A background flush and a note switch can arrive during an encrypted save.
+// Wait for that write before comparing the next edit or clearing the vault.
+let pendingSeal = null;
 async function commitBody() {
   clearTimeout(bodyTimer); bodyTimer = null;
-  const n = sel && items.get(sel); if (!n || n.deletedAt) return;
+  while (pendingSeal) await pendingSeal;
+  const n = sel && items.get(sel); if (!n || n.deletedAt || loadedId !== n.id) return;
   if (n.locked && (!openLocked || openLocked.id !== n.id || !vaultC)) return;
   const html = clean(body.innerHTML), text = (body.querySelector('.fh, ul.toggle > li[data-open=false]') ? htmlText(html) : body.innerText).replace(/​/g, '');
   if (n.locked) {
     if (openLocked.html === html) return;
-    openLocked.html = html; n.lockbox = await C.sealJSON(vaultC, { html, text }, C.lockAD(n.id)); n.fileRefs = fileRefsIn(html);
+    const unlocked = openLocked;
+    pendingSeal = C.sealJSON(vaultC, { html, text }, C.lockAD(n.id));
+    try { n.lockbox = await pendingSeal; } finally { pendingSeal = null; }
+    unlocked.html = html; n.fileRefs = fileRefsIn(html);
   } else {
     if (n.html === html) return;
     snapshot(n);
@@ -2144,7 +2210,7 @@ function renderCrumb() {
 }
 function renderFoot() {
   const n = items.get(sel); if (!n) return;
-  const words = n.locked ? (openLocked ? (body.innerText.match(/\S+/g) || []).length : null) : ((n.text || '').match(/\S+/g) || []).length;
+  const words = n.locked ? (openLocked ? (htmlText(openLocked.html).match(/\S+/g) || []).length : null) : ((n.text || '').match(/\S+/g) || []).length;
   $('#edfoot').innerHTML = `${words != null ? `<span>${words} word${words === 1 ? '' : 's'}</span>` : ''}<span>Edited ${esc(rel(n.updatedAt))}</span><span class="ok" title="${n.locked ? 'Locked with your password and your vault password' : 'Locked with your password'}">${ic(n.locked ? 'lock' : 'shield', 'var(--green)', 12)}${n.locked ? 'Vault encrypted' : 'Encrypted'}</span><span id="savestate">${dirty.size || bodyTimer ? 'Saving…' : 'Saved'}</span>`;
 }
 function renderEditorIcons() {
@@ -2202,7 +2268,12 @@ function renderEditor() {
   renderBacklinks(); renderFoot();
 }
 async function openLockedNote(n) {
-  try { const d = await C.openJSON(vaultC, n.lockbox, C.lockAD(n.id)); openLocked = { id: n.id, html: clean(d.html) }; renderEditor(); }
+  const key = vaultC;
+  try {
+    const d = await C.openJSON(key, n.lockbox, C.lockAD(n.id));
+    if (key !== vaultC || sel !== n.id || items.get(n.id) !== n || !n.locked) return;
+    openLocked = { id: n.id, html: clean(d.html) }; renderEditor();
+  }
   catch { toast("This locked note couldn't be decrypted."); }
 }
 
@@ -4139,7 +4210,7 @@ window.folioRun = id => {
 };
 // The Mac app calls this before it quits, so the last edits reach the database.
 window.folioFlush = async () => { if (cipher) { await commitBody(); await flush(); } return true; };
-addEventListener('pagehide', () => { if (cipher) { commitBody(); flush(); keepStart(); } });
+addEventListener('pagehide', () => { if (cipher) { commitBody().then(flush); keepStart(); } });
 // Coming back to Alcove on a new day opens the start note, as if Alcove had just been opened.
 addEventListener('focus', () => { if (cipher) startNote(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && cipher) startNote(true); });
@@ -4160,6 +4231,9 @@ if (PHONE) {
   const dropHold = () => { if (hold) { clearTimeout(hold.t); hold = null; } };
   addEventListener('touchstart', e => {
     dropHold();
+    if (e.target.closest?.('#tb, #tabbar, #scrim, #palscrim, .pop, input, textarea')) {
+      swipe = null; return;
+    }
     const t = e.touches[0], el = e.target.closest?.('#listbody .row, #sidescroll .nav');
     // A swipe starts at either edge, or anywhere while a sidebar is open (to close it).
     const app = $('#app'), open = app.classList.contains('sideopen') || app.classList.contains('calopen');
