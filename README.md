@@ -1,10 +1,12 @@
-# Alcove for Mac and iPhone
+<p align="center"><img src="Folio/Assets.xcassets/AppIcon.appiconset/icon_256x256.png" width="128" height="128" alt="Alcove icon"></p>
 
-**Your private place to think.**
+<h1 align="center">Alcove</h1>
 
-Encrypted notes for Mac and [iPhone](#iphone-app). Alcove was previously called Folio. The project names, bundle identifiers, database location, sync folder and file formats stay the same so existing installations can keep their notes.
+<p align="center"><b>Your private place to think.</b><br>Encrypted notes for Mac and iPhone.</p>
 
-Until the first Alcove release, published downloads may still be labeled Folio. Back up your notes and quit Folio before opening Alcove. Avoid running both versions together.
+Alcove keeps every note encrypted on your own devices, syncs through an iCloud Drive folder you pick, and has an [iPhone app](#iphone-app) too. It was called Folio until December 2026; a few names behind the scenes still say Folio so that existing copies keep their notes and updates ([why](#why-some-names-still-say-folio)).
+
+**Already have Folio?** Choose **Check for Updates…** in the app menu to get Alcove, or install the DMG below over it. Your notes, settings and sync stay as they are.
 
 ## Install it (no Xcode)
 
@@ -134,20 +136,20 @@ Interface updates from this repository reach the iPhone app too, the same way as
 | `tools/release.mjs`, `tools/appcast.mjs` | Sign a new interface, and a new Mac app, with the private update key |
 | `Folio/web/` | Alcove's interface: the same files as the browser version, minus the web font |
 | `Folio/Folio.entitlements` | Sandbox settings: Alcove can only touch files and folders you pick in a Save or Open panel, and can remember the sync folder. Also lets Sparkle's installer helper replace the app |
-| `Folio/Assets.xcassets` | A placeholder app icon |
+| `Folio/Assets.xcassets` | The app icon, the folded A |
 | `FolioPhone.xcodeproj` | The iPhone app's project. It uses `Folio/Database.swift`, `Folio/Updater.swift` and `Folio/web/` from the Mac app |
 | `FolioPhone/App.swift` | Starts the iPhone app, keeps the page above the keyboard, and hides your notes in the app switcher |
 | `FolioPhone/WebController.swift` | The iPhone version of the Mac's WebController, with the Files app in place of Save and Open panels |
 | `FolioPhone/BiometricUnlock.swift` | Unlock with Face ID or Touch ID |
 | `FolioPhone/SyncEngine.swift`, `FolioPhone/SharedNotes.swift` | iCloud Drive sync and shared notes, the same file format as the Mac |
 
-## Known limits in this first build
+## Known limits
 
 - Automatic updates need this repository to be public, because the app downloads updates without signing in to GitHub.
 - Passwords on exported web pages may not work in the Mac window. If they don't, Alcove tells you so, and pages without a password still work.
 - If **File > Restore Encrypted Backup…** or **Import Notes…** doesn't open a file picker, use the buttons in **Settings > Data** instead.
 - Copy Note as Markdown may show the text in a box to copy, instead of copying it straight away.
-- The iPhone app hasn't been built on an iPhone yet either. With a free Apple ID it has to be renewed from Xcode every 7 days (see [iPhone app](#iphone-app)).
+- With a free Apple ID the iPhone app has to be renewed from Xcode every 7 days (see [iPhone app](#iphone-app)).
 - Sync uses a folder you pick, so it works without the membership. A locked vault note can't be combined from a second Mac; move it out of the vault first.
 - The interface is the web version in a native window. Rebuilding every screen in SwiftUI is a possible later step.
 
@@ -162,7 +164,7 @@ Alcove checks this repository for a newer interface when it opens and every six 
 
 ### Publishing an update (for whoever holds the key)
 
-1. Copy the new interface files into `Folio/web/` (leave out the two `fonts.googleapis.com` lines in `index.html`). Commit and push them.
+1. Copy the new interface files into `Folio/web/`. Commit and push them.
 2. Run `FOLIO_SIGNING_KEY=/path/to/update-key.pem node tools/release.mjs <version>` with a version number higher than the last one. Add a second number when the update needs a newer Mac app (it matches `shellVersion` in `Updater.swift`). The manifest points at the commit from step 1.
 3. Commit the manifest files and push.
 
@@ -172,3 +174,14 @@ Alcove checks this repository for a newer interface when it opens and every six 
 2. Start **Mac app release** on the Actions tab (Run workflow) with a tag such as `mac-v1.1`, or push that tag. GitHub builds Alcove on a Mac (`.github/workflows/mac-release.yml`), checks that it opens, and puts **Alcove.dmg** and **Alcove.zip** on the Releases page. It also puts the same Alcove.zip on the `mac-builds` branch.
 3. Fetch that zip (`git fetch origin mac-builds` and `git show origin/mac-builds:Alcove.zip > Alcove.zip`), check that its SHA-256 matches the one on the Releases page, and run `FOLIO_SIGNING_KEY=/path/to/update-key.pem node tools/appcast.mjs Alcove.zip mac-v1.1`.
 4. Commit `updates/appcast.xml` and push. Copies of Alcove offer the new version from then on.
+
+## Why some names still say Folio
+
+Alcove was called Folio at first. These names stay on purpose, because changing them would cut existing copies off from their notes or their updates:
+
+- **This repository, `curtmac01/folio`:** every installed copy looks here for updates.
+- **The bundle identifiers `app.folionotes.Folio` and `app.folionotes.FolioPhone`:** macOS and iOS keep each app's notes, keychain items and permissions under these.
+- **The `Folio` folder in iCloud Drive and the `.folionote` shared-note files:** your other devices and the people you share notes with look for these names.
+- **`Folio.xcodeproj`, `FolioPhone.xcodeproj` and the `Folio/` source folder:** only people building the app see these. Keeping them means the build steps above and your Xcode settings keep working.
+
+Everything you see in the app, the downloads and the Releases page says Alcove.
