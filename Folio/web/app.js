@@ -1925,8 +1925,8 @@ var key=await crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt:b(d.sal
 var pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:b(d.iv),additionalData:te.encode("folio-leaflet-v1")},key,b(d.ct));
 var o=JSON.parse(new TextDecoder().decode(pt));if(o.exp&&Date.now()>o.exp)return gone();show(o.title,o.html,o.exp)}
 catch(x){e.textContent=window.crypto&&crypto.subtle?"That password didn\\u2019t work.":"This browser can\\u2019t open protected notes. Try Safari or Chrome.";btn.disabled=false;btn.textContent="Open"}})})();`;
-const LEAF_CSS = `:root{color-scheme:light dark;--bg:#fff;--ink:#1d1d1f;--ink2:#6e6e73;--line:rgba(0,0,0,.1);--blue:#1b7cf2;--fill:#f2f2f4}
-@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--ink:#f2f2f4;--ink2:#a1a1a6;--line:rgba(255,255,255,.1);--fill:#2c2c2e;--blue:#3d8ef5}}
+const LEAF_CSS = `:root{color-scheme:light dark;--bg:#fff;--ink:#1d1d1f;--ink2:#6e6e73;--line:rgba(0,0,0,.1);--blue:#4c56d0;--fill:#f2f2f4}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--ink:#f2f2f4;--ink2:#a1a1a6;--line:rgba(255,255,255,.1);--fill:#2c2c2e;--blue:#9daaff}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 main{max-width:720px;margin:0 auto;padding:56px 24px 40px}h1{font-size:30px;line-height:1.2;letter-spacing:-.02em;margin:0 0 20px}
 h2{font-size:20px;margin:28px 0 8px}h3{font-size:17px;margin:22px 0 6px}a{color:var(--blue)}
