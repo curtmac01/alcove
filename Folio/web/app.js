@@ -81,16 +81,32 @@ const colorHex = id => COLORS.find(c => c.id === id)?.hex;
 
 // ---------- state ----------
 let store, keyring, cipher = null, vaultC = null, vaultTimer = null, hasSodium = false;
-const items = new Map();
+// Every decrypted record, also filed by type, so "all notes" or "the settings" don't walk every record
+// (version history included) each time. Records never change type once made.
+class ItemMap extends Map {
+  constructor() { super(); this.byType = new Map(); }
+  set(id, o) {
+    const old = super.get(id);
+    if (old && old.type !== o?.type) this.byType.get(old.type)?.delete(id);
+    super.set(id, o);
+    if (o?.type) { let m = this.byType.get(o.type); if (!m) this.byType.set(o.type, m = new Map()); m.set(id, o); }
+    return this;
+  }
+  delete(id) { const old = super.get(id); if (old) this.byType.get(old.type)?.delete(id); return super.delete(id); }
+  clear() { this.byType.clear(); super.clear(); }
+  ofType(t) { const m = this.byType.get(t); return m ? [...m.values()] : []; }
+  firstOf(t) { const m = this.byType.get(t); if (m) for (const v of m.values()) return v; return undefined; }
+}
+const items = new ItemMap();
 let view = { kind: 'notes' }, sel = null, q = '', openLocked = null, loadedId = null;
 const dirty = new Set(); let flushTimer = null, flushing = null, bodyTimer = null;
 let lastActive = Date.now(), ticker = null;
 const downloadsP = (async () => { try { return await window.claude?.use?.('downloads'); } catch { return null; } })();
 
-const all = t => [...items.values()].filter(i => i.type === t);
+const all = t => items.ofType(t);
 const notes = () => all('note');
-const settings = () => all('settings')[0];
-const vaultMeta = () => all('vault')[0];
+const settings = () => items.firstOf('settings');
+const vaultMeta = () => items.firstOf('vault');
 const byTitle = (a, b) => (a.title || '').localeCompare(b.title || '');
 
 // ---------- persistence ----------
@@ -354,7 +370,7 @@ function enterApp() {
   const keep = settings().trashDays * 864e5;
   if (keep > 0) for (const n of notes()) if (n.deletedAt && Date.now() - n.deletedAt > keep) removeItem(n.id);
   const dt = settings().defaultTab; if (dt && dt !== 'last') uiState().sideTab = dt;
-  for (const n of notes()) if (n.daily && n.title === longDate(n.daily)) { n.title = dailyTitle(n.daily); save(n); }
+  for (const n of notes()) if (n.daily && n.title !== dailyTitle(n.daily) && n.title === longDate(n.daily)) { n.title = dailyTitle(n.daily); save(n); }
   for (const n of notes()) if (!n.deletedAt && !n.locked && n.title === 'Welcome to Folio' && ((n.html || '').includes(OLD_WELCOME_MARK) || n.html === PREV_WELCOME)) { n.html = WELCOME_HTML; n.text = new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent; save(n); }
   for (const l of all('leaflet')) if (l.v !== 2) removeItem(l.id);
   ensureJournal(); ensureDailyNotebook(); ensureTemplates(); tidyStarter(); applyTheme(settings().theme, settings().mode);
@@ -528,13 +544,23 @@ const hb = (act, icon, label) => `<button class="ib" data-act="${act}" title="${
 function renderSide() {
   const live = alive(), s = uiState(), tab = s.sideTab;
   document.querySelectorAll('#tabs [data-tab]').forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
-  const nbCount = id => live.filter(x => x.notebooks.includes(id)).length;
-  const tagCount = id => live.filter(n => n.tags.includes(id)).length;
+  // One pass over the notes for every count, rather than one pass per notebook, tag and color.
+  const nbC = new Map(), tagC = new Map(), colC = new Map(), bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+  const tplNb = templatesNb(); let nTpl = 0, nDaily = 0, nFav = 0;
+  for (const n of live) {
+    for (const b of n.notebooks) bump(nbC, b);
+    for (const t of n.tags) bump(tagC, t);
+    if (n.color) bump(colC, n.color);
+    if (tplNb && n.notebooks.includes(tplNb)) nTpl++;
+    if (n.daily) nDaily++;
+    if (n.favorite) nFav++;
+  }
+  const nbCount = id => nbC.get(id) || 0, tagCount = id => tagC.get(id) || 0;
   const cnt = n => s.sideCounts !== false && n ? n : '';
   let h = '';
   if (tab === 'home') {
     // Counts show by default and can be hidden in Settings > General. Reminders show only how many are due, in blue.
-    const counts = { notes: live.filter(n => !isTpl(n)).length, daily: live.filter(n => n.daily).length, favorites: live.filter(n => n.favorite).length, leaflets: shares().length, trash: notes().filter(n => n.deletedAt).length };
+    const counts = { notes: live.length - nTpl, daily: nDaily, favorites: nFav, leaflets: shares().length, trash: notes().length - live.length };
     const eod = new Date(); eod.setHours(23, 59, 59, 999);
     const due = all('reminder').filter(r => !r.done && r.at <= eod.getTime()).length;
     const row = (k, extra = {}) => navRow({ kind: k, icon: ic(VIEWS[k].icon, 'currentColor', 15), label: VIEWS[k].label, count: cnt(counts[k]), ...extra });
@@ -570,8 +596,8 @@ function renderSide() {
     h += head('Tags', hb('newtag', 'plus', 'New tag'));
     h += all('tag').sort(byTitle).map(t => navRow({ kind: 'tag', id: t.id, icon: ic('hash', 'currentColor', 14), label: t.title, count: cnt(tagCount(t.id)), more: true })).join('') || `<div class="muted">No tags yet</div>`;
     h += head('Colors');
-    const used = COLORS.filter(c => live.some(n => n.color === c.id));
-    h += used.map(c => navRow({ kind: 'color', id: c.id, icon: `<span class="dot" style="background:${c.hex}"></span>`, label: c.name, count: cnt(live.filter(n => n.color === c.id).length) })).join('') || `<div class="muted">Give a note a color and it shows here.</div>`;
+    const used = COLORS.filter(c => colC.has(c.id));
+    h += used.map(c => navRow({ kind: 'color', id: c.id, icon: `<span class="dot" style="background:${c.hex}"></span>`, label: c.name, count: cnt(colC.get(c.id)) })).join('') || `<div class="muted">Give a note a color and it shows here.</div>`;
   }
   $('#sidescroll').innerHTML = h;
   renderCal();
@@ -1336,6 +1362,13 @@ function tagMenu(anchor, id) {
 }
 
 // ---------- list ----------
+// Search keeps a lowercase copy of each note's words, made again only when the title or text changes.
+const hayCache = new WeakMap();
+function haystack(n) {
+  const t = n.title || '', x = n.locked ? '' : n.text || '', c = hayCache.get(n);
+  if (c && c.t === t && c.x === x) return c.h;
+  const h = (t + ' ' + x).toLowerCase(); hayCache.set(n, { t, x, h }); return h;
+}
 function filtered() {
   let l = notes();
   switch (view.kind) {
@@ -1348,7 +1381,7 @@ function filtered() {
     default: l = l.filter(n => !n.deletedAt && (!isTpl(n) || q));
   }
   const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
-  if (terms.length) l = l.filter(n => { const hay = ((n.title || '') + ' ' + (n.locked ? '' : n.text || '')).toLowerCase(); return terms.every(t => hay.includes(t)); });
+  if (terms.length) l = l.filter(n => { const hay = haystack(n); return terms.every(t => hay.includes(t)); });
   const s = settings()?.sort || 'edited';
   const key = s === 'title' ? null : s === 'created' ? 'createdAt' : 'updatedAt';
   l.sort((a, b) => view.kind === 'daily' ? b.daily.localeCompare(a.daily) : key ? b[key] - a[key] : byTitle(a, b));
@@ -1367,6 +1400,11 @@ function snippet(n) {
   return (i > 40 ? '…' + t.slice(i - 30) : t).slice(0, 160);
 }
 const listMode = () => settings()?.listMode || 'cards';
+// The notes list draws ROWS_STEP rows at a time (see renderList and moreRows).
+const ROWS_STEP = 80;
+const listRows = { key: '', shown: 0, seq: [] };
+const seqHTML = ([n, name]) => n ? rowHTML(n) : `<div class="grp">${name === 'Pinned' ? ic('pin', 'currentColor', 12) : ''}${name}</div>`;
+let remindIds = new Set();
 function rowHTML(n) {
   const nbs = n.notebooks.map(id => items.get(id)?.title).filter(Boolean);
   const tags = n.tags.map(id => items.get(id)?.title).filter(Boolean);
@@ -1375,7 +1413,7 @@ function rowHTML(n) {
   else meta.push(`<span>${esc(rel(n.updatedAt))}</span>`);
   if (view.kind !== 'notebook') nbs.slice(0, 1).forEach(b => meta.push(`<span class="chip">${ic('folder', 'currentColor', 11)}${esc(b)}</span>`));
   tags.slice(0, 3).forEach(t => meta.push(`<span class="chip">#${esc(t)}</span>`));
-  const marks = (n.favorite ? ic('star', 'var(--yellow)', 12, true) : '') + (n.locked ? ic('lock', 'var(--ink3)', 12) : '') + (all('reminder').some(r => r.noteId === n.id && !r.done) ? ic('bell', 'var(--ink3)', 13) : '');
+  const marks = (n.favorite ? ic('star', 'var(--yellow)', 12, true) : '') + (n.locked ? ic('lock', 'var(--ink3)', 12) : '') + (remindIds.has(n.id) ? ic('bell', 'var(--ink3)', 13) : '');
   const dg = view.kind === 'trash' || PHONE ? '' : ' draggable="true"';
   const more = `<span class="rmore" data-rmore role="button" aria-label="Options for ${esc(n.title || 'Untitled')}">${ic('more', 'currentColor', 14)}</span>`;
   if (listMode() === 'list') return `<button class="row compact${n.id === sel ? ' on' : ''}" data-id="${esc(n.id)}"${dg}>${more}<div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}<time>${esc(rel(view.kind === 'trash' ? n.deletedAt : n.updatedAt))}</time></div></button>`;
@@ -1426,8 +1464,27 @@ function renderList() {
     for (const [name, f] of b) { const g = rest.filter(n => !used.has(n) && f(n)); g.forEach(n => used.add(n)); if (g.length) dated.push([name, g]); }
     groups.push(...(settings().sortRev ? dated.reverse() : dated));
   }
-  $('#listbody').innerHTML = groups.map(([name, g]) => (name ? `<div class="grp">${name === 'Pinned' ? ic('pin', 'currentColor', 12) : ''}${name}</div>` : '') + g.map(rowHTML).join('')).join('');
+  // Only the first notes are drawn now; more are added as you scroll near the end (see moreRows). Drawing the list
+  // again for the same view keeps as many rows as were showing, so the list doesn't jump back while you work.
+  remindIds = new Set(all('reminder').filter(r => !r.done && r.noteId).map(r => r.noteId));
+  const seq = [];
+  for (const [name, g] of groups) { if (name) seq.push([null, name]); for (const n of g) seq.push([n]); }
+  const key = [view.kind, view.id, q, settings().sort, settings().sortRev, listMode()].join('|');
+  if (key !== listRows.key) { listRows.key = key; listRows.shown = 0; $('#listbody').scrollTop = 0; }
+  let want = Math.max(ROWS_STEP, listRows.shown);
+  const at = sel ? seq.findIndex(([n]) => n?.id === sel) : -1;
+  if (at >= want) want = at + ROWS_STEP; // keep the open note's row in the list
+  listRows.seq = seq; listRows.shown = Math.min(want, seq.length);
+  $('#listbody').innerHTML = seq.slice(0, listRows.shown).map(seqHTML).join('') + (listRows.shown < seq.length ? '<div class="more-rows"></div>' : '');
 }
+function moreRows() {
+  const lb = $('#listbody'), more = lb.querySelector('.more-rows'); if (!more) return;
+  if (lb.scrollTop + lb.clientHeight < lb.scrollHeight - 1200) return;
+  const from = listRows.shown; listRows.shown = Math.min(from + ROWS_STEP, listRows.seq.length);
+  more.insertAdjacentHTML('beforebegin', listRows.seq.slice(from, listRows.shown).map(seqHTML).join(''));
+  if (listRows.shown >= listRows.seq.length) more.remove();
+}
+$('#listbody').addEventListener('scroll', moreRows, { passive: true });
 $('#listbody').addEventListener('click', e => {
   const lf = e.target.closest('.leaf'); if (lf) return openLeaflet(lf.dataset.leaf);
   const rmo = e.target.closest('[data-rmore]');
@@ -1483,8 +1540,13 @@ async function newNote(newTab) {
 }
 async function select(id) {
   if (sel === id) { $('#app').classList.add('editing'); return; }
-  await commitBody(); dropBlankDaily(id); sel = id; openLocked = null;
-  renderList(); renderEditor(); $('#app').classList.add('editing');
+  await commitBody(); const had = items.size; dropBlankDaily(id); sel = id; openLocked = null;
+  const row = [...document.querySelectorAll('#listbody .row')].find(r => r.dataset.id === id);
+  if (row && items.size === had && view.kind !== 'reminders' && view.kind !== 'leaflets') {
+    document.querySelectorAll('#listbody .row.on').forEach(r => r.classList.remove('on')); row.classList.add('on');
+    if (PHONE) queueMicrotask(phoneList);
+  } else renderList();
+  renderEditor(); $('#app').classList.add('editing');
   if (shareH() && shareOf(id)) shareSoon(300);
 }
 function purge(id) { removeItem(id); for (const r of all('reminder').filter(r => r.noteId === id)) { r.noteId = null; save(r); } for (const v of all('version').filter(v => v.noteId === id)) removeItem(v.id); scheduleGC(); }

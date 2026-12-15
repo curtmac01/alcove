@@ -19,8 +19,11 @@ export async function loadSodium() {
   } catch (e) { console.warn('libsodium unavailable', e); return false; }
 }
 
-export const b64e = u => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
-export const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+// Base64 for sealed records. Newer Safari has it built in, which is much faster when thousands of notes open at once.
+export const b64e = typeof Uint8Array.prototype.toBase64 === 'function' ? u => u.toBase64()
+  : u => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+export const b64d = typeof Uint8Array.fromBase64 === 'function' ? s => Uint8Array.fromBase64(s)
+  : s => { const b = atob(s), n = b.length, u = new Uint8Array(n); for (let i = 0; i < n; i++) u[i] = b.charCodeAt(i); return u; };
 export const rand = n => crypto.getRandomValues(new Uint8Array(n));
 export const uid = () => b64e(rand(12)).replace(/[+/=]/g, c => ({ '+': '-', '/': '_', '=': '' }[c]));
 
