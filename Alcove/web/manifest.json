@@ -1,12 +1,12 @@
 {
   "app": "folio",
-  "version": 31,
+  "version": 32,
   "minShell": 2,
-  "ref": "8bcd08983258f683a2249576c18ac2599e00f1dc",
+  "ref": "f39222db5bdaec22904f46b83777b86326d13ab9",
   "base": "Alcove/web",
   "files": {
     "alcove.jpg": "bc5529b2ed11e7e21e739874c12b47557629b0cda23b96e172e7990f18cb33ee",
-    "app.js": "976dc10516bdde77ad8a5e08ed7dd44d7947f5ec07db2643a23e2d2636f1b391",
+    "app.js": "8fdd5586182eb2cc34c85c29ee1a0fc04acdc2d1dbc686a152f4531c16a2954b",
     "crypto.js": "d47cefc6a3eb525cb54ec4523429484d051cd05d6cef2f1b601d5aba69edb130",
     "index.html": "6d3f7e2f18790b619455ea6796983d44860f483ed290fc43fb7f4724ae81fa3a",
     "vendor/LICENSE-dompurify": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
