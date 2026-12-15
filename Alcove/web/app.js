@@ -618,7 +618,7 @@ function tourHTML(ids) {
     ? `<p>Swipe in from the right edge to see the calendar. It holds every day you write, so you can tap a date to look back or plan ahead. A small dot marks each day with a note, and the month and year at the top open pages of their own.</p>`
     : `<p>The calendar beside this note holds every day you write. Click a date to look back or plan ahead. A small dot marks each day with a note, and the month and year at the top open pages of their own. Show or hide the calendar with the button at the top right.</p>`;
   const find = PHONE
-    ? `<p>Tap the ⌘ button at the top of any note, or beside the search bar in your note list, to jump to any note, or to do almost anything: make a note, change the theme, open Settings. Start typing and Alcove finds it.</p>`
+    ? `<p>${tourFind()}, or to do almost anything: make a note, change the theme, open Settings. Start typing and Alcove finds it.</p>`
     : `<p>Press <b>⌘K</b> to jump to any note, or to do almost anything: make a note, change the theme, open Settings. Start typing and Alcove finds it.</p>`;
   return `<p>This is today's page. Each day begins with a clean one, ready for plans, passing thoughts and anything worth keeping. Tomorrow, a fresh page will be waiting.</p>
 <h2>Your days, side by side</h2>${cal}
@@ -629,18 +629,29 @@ function tourHTML(ids) {
 <hr><p><i>That's all there is to it. Clear this page and make today yours. The examples live in Getting Started, and Remove Examples ${PHONE ? 'in Settings' : 'in ⌘K'} clears them away whenever you like.</i></p>`;
 }
 function privacyHTML() {
-  const open = dev.stored && dev.canPresence ? `Alcove can ask for ${presenceWord()} each time it opens. Choose how in Settings, under Security.`
-    : dev.stored ? 'The key that opens Alcove stays on this device and never leaves it.'
+  const open = dev.stored && dev.canPresence ? `Alcove can ask for ${presenceWord()} each time it opens. You choose in Settings, under Security.`
+    : dev.stored ? 'The key that opens Alcove never leaves this device.'
     : 'Alcove opens only with your password.';
-  return `<p><b>al·cove</b> <i>noun</i><br>A small, sheltered space set back from a larger room. A quiet corner of your own.</p>
+  return `<p><b>al·cove</b> <i>noun</i><br>A small, sheltered space set back from a larger room.</p>
+<p>Alcove is that kind of space for your notes.</p>
+<ul><li>Your notes stay on your own devices. There's no account, no ads and no tracking.</li><li>Every note is encrypted when it's saved.</li><li>iCloud sync moves your notes between your Mac and iPhone, still encrypted, so Apple can't read them.</li><li>The vault gives any note a second password.</li><li>${open}</li></ul>
+<p>If you add a password for sync or backups, keep it somewhere safe. Nobody can reset it for you.</p>
+<hr><p><i>Your thoughts should be safe, secure and yours alone. Welcome to your alcove.</i></p>`;
+}
+// The privacy note's wording before December 15 (interface 31), to update copies nobody has edited.
+function oldPrivacyWords() {
+  const opens = [`Alcove can ask for ${presenceWord()} each time it opens. Choose how in Settings, under Security.`, 'The key that opens Alcove stays on this device and never leaves it.', 'Alcove opens only with your password.'];
+  return opens.map(open => wordsOf(`<p><b>al·cove</b> <i>noun</i><br>A small, sheltered space set back from a larger room. A quiet corner of your own.</p>
 <p>Everyone needs somewhere to think out loud. A place where half-formed ideas can rest until they're ready, where worries can be set down for a while, and where nobody reads over your shoulder. Alcove is that place.</p>
 <h2>Kept with you</h2><p>Your notes live on your own devices, not on someone else's server. There's no account to create, no ads, and nothing watching what you write.</p>
 <h2>Sealed as you write</h2><p>Every note is encrypted the moment it's saved. To anyone but you, the file that holds your notes reads as noise.</p>
 <h2>Carried quietly between devices</h2><p>Turn on iCloud sync and your notes travel between your Mac and iPhone through your own iCloud Drive, still sealed along the way. Apple carries them, but only you can read them.</p>
 <h2>A second lock for what matters most</h2><p>Put any note in your private vault and it gets a password of its own, opened only when you need it.</p>
 <h2>Only you hold the key</h2><p>${open} If you add a password, for sync or backups, keep it somewhere safe. Nobody can reset it for you, and that's the point.</p>
-<hr><p><i>Your thoughts should be safe, secure and yours alone. Welcome to your alcove.</i></p>`;
+<hr><p><i>Your thoughts should be safe, secure and yours alone. Welcome to your alcove.</i></p>`));
 }
+const OLD_FIND = 'Tap the ⌘ button at the top of the sidebar to jump to any note';
+const tourFind = () => 'Tap the ⌘ button at the top of any note, or beside the search bar in your note list, to jump to any note';
 const TRIP_HTML = `<p><b>Friday to Sunday</b>, somewhere quiet with a trail and a good breakfast.</p>
 <h2>Pack</h2><ul class="checklist"><li data-checked="true">Phone charger</li><li data-checked="false">Hiking boots</li><li data-checked="false">Rain jacket</li><li data-checked="false">Camera</li><li data-checked="false">Snacks for the drive</li></ul>
 <h2>Plan</h2><ul><li>Friday: leave after lunch, dinner in town</li><li>Saturday: trail at sunrise, then the farmers market</li><li>Sunday: slow breakfast, home by evening</li></ul>
@@ -1408,6 +1419,19 @@ function ensureTemplates() {
     const t = templatesNb(), d = s.dailyTemplate && items.get(s.dailyTemplate), starter = Object.fromEntries(STARTER_TEMPLATES)['Daily Note'];
     if (d && d.title === 'Daily Note' && (!t || d.notebooks.includes(t)) && d.html === starter) s.dailyTemplate = '';
     s.v21 = true; save(s);
+  }
+  if (!s.v31) {
+    // One-time update (December 15): the starter privacy note gets its plainer wording, and today's tour page on iPhone says
+    // where the ⌘ button is now. Only copies nobody has edited change; ticked boxes don't count as edits.
+    const NEW_FIND = PHONE ? tourFind() : '', oldPriv = oldPrivacyWords();
+    for (const n of notes()) {
+      if (!n.example || n.locked || n.deletedAt) continue;
+      if (n.title === 'A Private Place to Think' && oldPriv.includes(wordsOf(n.html))) { n.html = privacyHTML(); n.text = htmlText(n.html); save(n); }
+      else if (PHONE && n.daily && n.seedWords && wordsOf(n.html) === n.seedWords && (n.html || '').includes(OLD_FIND)) {
+        n.html = n.html.split(OLD_FIND).join(NEW_FIND); n.text = htmlText(n.html); n.seedWords = wordsOf(n.html); save(n);
+      }
+    }
+    s.v31 = true; save(s);
   }
   if (s.v6) return;
   // One-time update from earlier versions: title case for starter templates, and no template preset for daily and periodic notes.
