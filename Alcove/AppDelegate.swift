@@ -65,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ])
         window.contentView = content
         window.center()
-        window.setFrameAutosaveName("FolioMainWindow")
+        window.setFrameAutosaveName("AlcoveMainWindow")
         self.window = window
 
         web.load()

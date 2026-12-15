@@ -1,23 +1,25 @@
-import AppKit
+import UIKit
+import UniformTypeIdentifiers
 
-/// iCloud Drive sync. Alcove keeps a copy of every sealed record as its own small file in a folder
+/// iCloud Drive sync, iPhone version: the same folder format and passes as the Mac app's SyncEngine.swift.
+/// Alcove keeps a copy of every sealed record as its own small file in a folder
 /// the person picks (usually in iCloud Drive), and takes in the files that other devices write there.
 ///
 /// The files hold the same ciphertext as the database, so iCloud only ever sees sealed records.
-/// Inside the picked folder, everything lives in a folder named "Folio":
+/// Inside the picked folder, everything lives in a folder named "Alcove":
 ///
-///   folio-sync.json          marks the folder as Folio's: {"app": "Folio", "format": 1}
+///   alcove-sync.json          marks the folder as Alcove's: {"app": "Alcove", "format": 1}
 ///   keyring.json             {"t": ms, "v": "<wrapped keyring JSON>"}
 ///   records/<hex id>.json    {"id": "...", "t": ms, "rec": "<sealed record JSON>"}
 ///                            or {"id": "...", "t": ms, "del": true} for a deleted record
 ///
 /// One file per record means two devices editing different notes never write the same file, and a
 /// note changed on both keeps the newer copy (by change time, "t"). File names are the record id in
-/// hex, because iCloud Drive folders don't tell upper and lower case apart. An iPhone app can read
-/// and write the same files later.
+/// hex, because iCloud Drive folders don't tell upper and lower case apart. The Mac app reads and
+/// writes the same files.
 ///
-/// No iCloud entitlement or paid developer membership is needed: the person picks the folder in an
-/// Open panel, and a security-scoped bookmark lets Alcove use it again after a restart.
+/// No iCloud entitlement or paid developer membership is needed: the person picks the folder in the
+/// Files app's picker, and a bookmark lets Alcove use it again after a restart.
 final class SyncEngine {
     struct Failure: LocalizedError {
         let message: String
@@ -28,11 +30,11 @@ final class SyncEngine {
     private static let bookmarkKey = "syncBookmark"
 
     private let db: Database
-    private let queue = DispatchQueue(label: "app.folio.sync", qos: .utility)
+    private let queue = DispatchQueue(label: "com.curtmac.alcove.sync", qos: .utility)
     private let defaults = UserDefaults.standard
-    /// The folder the person picked. Alcove's own folder is inside it (see folioFolder).
+    /// The folder the person picked. Alcove's own folder is inside it (see syncFolder).
     private var root: URL?
-    /// A folder picked in the Open panel that sync hasn't started with yet.
+    /// A folder picked in the Files app that sync hasn't started with yet.
     private var candidate: URL?
     private var timer: Timer?
     private var soon: DispatchWorkItem?
@@ -50,7 +52,7 @@ final class SyncEngine {
         db = database
         if let data = defaults.data(forKey: SyncEngine.bookmarkKey) {
             var stale = false
-            if let url = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &stale) {
+            if let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
                 root = url
                 if stale {
                     let scoped = url.startAccessingSecurityScopedResource()
@@ -64,7 +66,7 @@ final class SyncEngine {
         db.onLocalChange = { [weak self] in
             DispatchQueue.main.async { self?.syncSoon() }
         }
-        activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        activeObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.syncSoon(after: 0.5)
         }
         if root != nil {
@@ -81,7 +83,7 @@ final class SyncEngine {
 
     func status() -> [String: Any] {
         var out: [String: Any] = ["on": root != nil, "busy": running]
-        if let root = root { out["folder"] = SyncEngine.displayPath(SyncEngine.folioFolder(in: root)) }
+        if let root = root { out["folder"] = SyncEngine.displayPath(SyncEngine.syncFolder(in: root)) }
         if let d = lastSync { out["last"] = Int64(d.timeIntervalSince1970 * 1000) }
         if let e = lastError { out["error"] = e }
         return out
@@ -89,40 +91,31 @@ final class SyncEngine {
 
     // MARK: Choosing, starting and stopping
 
-    /// Shows an Open panel for picking the sync folder and says what is already in it.
-    /// Returns nil when the panel is cancelled.
-    func choose(window: NSWindow?, done: @escaping (Result<[String: Any]?, Error>) -> Void) {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Use This Folder"
-        panel.message = "Choose a folder in iCloud Drive. Alcove keeps its sync files in a folder named Folio inside it for compatibility."
-        let iCloud = URL(fileURLWithPath: SyncEngine.realHome()).appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
-        if FileManager.default.fileExists(atPath: iCloud.path) { panel.directoryURL = iCloud }
-        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard let self = self, response == .OK, let url = panel.url else { done(.success(nil)); return }
+    /// Shows the Files app's folder picker for the sync folder and says what is already in it.
+    /// Returns nil when the picker is cancelled. On a Mac you picked a folder in iCloud Drive; pick the
+    /// same one here (or the Alcove folder inside it).
+    func choose(presenter: UIViewController?, done: @escaping (Result<[String: Any]?, Error>) -> Void) {
+        Picker.present(Picker.folder(), from: presenter) { [weak self] urls in
+            guard let self = self, let url = urls?.first else { done(.success(nil)); return }
             self.candidate = url
             self.queue.async {
                 let result = Result { try self.inspect(url) }
                 DispatchQueue.main.async { done(result.map { Optional($0) }) }
             }
         }
-        if let window = window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
     }
 
     /// What a picked folder holds: nothing of Alcove's yet, or notes from another device.
     private func inspect(_ picked: URL) throws -> [String: Any] {
         let scoped = picked.startAccessingSecurityScopedResource()
         defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
-        let folder = SyncEngine.folioFolder(in: picked)
-        let marker = folder.appendingPathComponent("folio-sync.json")
+        let folder = SyncEngine.syncFolder(in: picked)
+        let marker = folder.appendingPathComponent("alcove-sync.json")
         guard SyncEngine.exists(marker) else {
             return ["state": "empty", "folder": SyncEngine.displayPath(folder)]
         }
         if let info = try? readJSON(marker), let f = (info["format"] as? NSNumber)?.intValue, f > SyncEngine.format {
-            throw Failure(message: "That folder was made by a newer version of Alcove. Update Alcove on this Mac first.")
+            throw Failure(message: "That folder was made by a newer version of Alcove. Update Alcove on this iPhone first.")
         }
         var out: [String: Any] = ["state": "existing", "folder": SyncEngine.displayPath(folder)]
         let keyURL = folder.appendingPathComponent("keyring.json")
@@ -135,14 +128,14 @@ final class SyncEngine {
         return out
     }
 
-    /// Every record in the picked folder, as sealed JSON, so the page can combine them with this Mac's notes.
+    /// Every record in the picked folder, as sealed JSON, so the page can combine them with this iPhone's notes.
     func peek(done: @escaping (Result<[String], Error>) -> Void) {
         guard let picked = candidate ?? root else { done(.failure(Failure(message: "Choose a folder first."))); return }
         queue.async {
             let result = Result { () -> [String] in
                 let scoped = picked.startAccessingSecurityScopedResource()
                 defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
-                let records = SyncEngine.folioFolder(in: picked).appendingPathComponent("records", isDirectory: true)
+                let records = SyncEngine.syncFolder(in: picked).appendingPathComponent("records", isDirectory: true)
                 var out: [String] = []
                 for url in try self.recordFiles(records) {
                     if let obj = try? self.readJSON(url), let rec = obj["rec"] as? String { out.append(rec) }
@@ -173,7 +166,7 @@ final class SyncEngine {
         }
     }
 
-    /// Stops syncing. Notes stay on this Mac and in the folder.
+    /// Stops syncing. Notes stay on this iPhone and in the folder.
     func turnOff() {
         timer?.invalidate()
         timer = nil
@@ -184,13 +177,6 @@ final class SyncEngine {
         lastSync = nil
         defaults.removeObject(forKey: SyncEngine.bookmarkKey)
         try? db.forgetRemote()
-    }
-
-    func reveal() {
-        guard let root = root else { return }
-        let scoped = root.startAccessingSecurityScopedResource()
-        NSWorkspace.shared.activateFileViewerSelecting([SyncEngine.folioFolder(in: root)])
-        if scoped { root.stopAccessingSecurityScopedResource() }
     }
 
     // MARK: Running a pass
@@ -245,16 +231,16 @@ final class SyncEngine {
         }
     }
 
-    /// One sync pass: the keyring, then records from the folder, then this Mac's changes to the folder.
+    /// One sync pass: the keyring, then records from the folder, then this iPhone's changes to the folder.
     private func pass(_ picked: URL) throws -> ([String], Bool) {
         let scoped = picked.startAccessingSecurityScopedResource()
         defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
         let fm = FileManager.default
-        let folder = SyncEngine.folioFolder(in: picked)
+        let folder = SyncEngine.syncFolder(in: picked)
         let records = folder.appendingPathComponent("records", isDirectory: true)
         try fm.createDirectory(at: records, withIntermediateDirectories: true)
-        let marker = folder.appendingPathComponent("folio-sync.json")
-        if !SyncEngine.exists(marker) { try writeJSON(["app": "Folio", "format": SyncEngine.format], to: marker) }
+        let marker = folder.appendingPathComponent("alcove-sync.json")
+        if !SyncEngine.exists(marker) { try writeJSON(["app": "Alcove", "format": SyncEngine.format], to: marker) }
 
         // 1. The keyring: the newer copy wins. It changes only when the password changes, and the data key inside stays the same.
         var keyringChanged = false
@@ -294,10 +280,10 @@ final class SyncEngine {
             if try db.applyRemote(id: id, record: rec, time: t) { changed.append(id) }
             try db.setRemote(id: id, time: t, stamp: SyncEngine.stamp(url))
         }
-        // A record file that disappeared from the folder is sent again from this Mac, if it still has the record.
+        // A record file that disappeared from the folder is sent again from this iPhone, if it still has the record.
         for id in known.keys where !seen.contains(id) { try db.forgetRemote(id: id) }
 
-        // 3. This Mac's changes. A file that couldn't be read is left alone, so a newer copy there is never overwritten.
+        // 3. This iPhone's changes. A file that couldn't be read is left alone, so a newer copy there is never overwritten.
         for up in try db.pendingUploads() where !unreadable.contains(up.id) {
             let url = records.appendingPathComponent(SyncEngine.fileName(for: up.id))
             var obj: [String: Any] = ["id": up.id, "t": up.t]
@@ -317,7 +303,7 @@ final class SyncEngine {
         for url in try fm.contentsOfDirectory(at: records, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey], options: []) {
             let name = url.lastPathComponent
             if name.hasPrefix("."), name.hasSuffix(".icloud") {
-                // Older versions of macOS show a placeholder named .<name>.icloud for a file that isn't downloaded.
+                // A file that isn't downloaded yet can show as a placeholder named .<name>.icloud.
                 let real = records.appendingPathComponent(String(name.dropFirst().dropLast(7)))
                 try? fm.startDownloadingUbiquitousItem(at: real)
                 out.append(real)
@@ -356,14 +342,15 @@ final class SyncEngine {
 
     // MARK: Helpers
 
+    /// On iPhone a bookmark of a URL from the Files app's picker keeps the permission to use it.
     static func bookmark(_ url: URL) throws -> Data {
-        try url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil)
+        try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
     /// Alcove's folder inside the picked one, unless the picked folder already is Alcove's.
-    static func folioFolder(in picked: URL) -> URL {
-        if exists(picked.appendingPathComponent("folio-sync.json")) { return picked }
-        return picked.appendingPathComponent("Folio", isDirectory: true)
+    static func syncFolder(in picked: URL) -> URL {
+        if exists(picked.appendingPathComponent("alcove-sync.json")) { return picked }
+        return picked.appendingPathComponent("Alcove", isDirectory: true)
     }
 
     /// True for a file that is here, or in iCloud and not downloaded yet.
@@ -374,7 +361,7 @@ final class SyncEngine {
         return fm.fileExists(atPath: placeholder.path)
     }
 
-    /// A short name for a folder: "iCloud Drive/Notes/Folio" for one in iCloud Drive.
+    /// A short name for a folder: "iCloud Drive/Notes/Alcove" for one in iCloud Drive.
     static func displayPath(_ url: URL) -> String {
         let path = url.path
         if let r = path.range(of: "/Library/Mobile Documents/com~apple~CloudDocs") {
@@ -382,12 +369,6 @@ final class SyncEngine {
         }
         let parent = url.deletingLastPathComponent().lastPathComponent
         return parent.isEmpty ? url.lastPathComponent : parent + "/" + url.lastPathComponent
-    }
-
-    /// The person's home folder, not the app's sandbox container.
-    static func realHome() -> String {
-        if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir { return String(cString: dir) }
-        return NSHomeDirectory()
     }
 
     static func fileName(for id: String) -> String {

@@ -1,7 +1,7 @@
 import UIKit
 import UniformTypeIdentifiers
 
-/// Shared notes (Leaflets), iPhone version. The same "<title>.folionote" files as the Mac app's
+/// Shared notes (Leaflets), iPhone version. The same "<title>.alcovenote" files as the Mac app's
 /// SharedNotes.swift, kept in an iCloud Drive folder that two people share.
 ///
 /// The file is JSON. Its note is sealed with a key made from a share code, which the page creates and the
@@ -18,13 +18,13 @@ final class SharedNotes {
         var errorDescription: String? { message }
     }
 
-    static let fileExtension = "folionote"
+    static let fileExtension = "alcovenote"
     private static let filesKey = "shareBookmarks"
     private static let foldersKey = "shareFolders"
-    private let queue = DispatchQueue(label: "app.folio.share", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.curtmac.alcove.share", qos: .userInitiated)
     private let defaults = UserDefaults.standard
 
-    /// sid -> bookmark of the .folionote file (opened from the Files app).
+    /// sid -> bookmark of the .alcovenote file (opened from the Files app).
     private var files: [String: Data] {
         get { defaults.dictionary(forKey: SharedNotes.filesKey) as? [String: Data] ?? [:] }
         set { defaults.set(newValue, forKey: SharedNotes.filesKey) }
@@ -193,7 +193,7 @@ final class SharedNotes {
         if let f = failure { throw f }
     }
 
-    /// "<name>.folionote", or "<name> 2.folionote" and so on when that name is taken in the folder.
+    /// "<name>.alcovenote", or "<name> 2.alcovenote" and so on when that name is taken in the folder.
     private static func freeName(_ name: String, in folder: URL) -> URL {
         var file = folder.appendingPathComponent(name + "." + fileExtension)
         var n = 2

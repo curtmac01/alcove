@@ -131,7 +131,7 @@
 				9066BA378E2B652AA9066269,
 				B88192968DDFA54C1EA10844,
 			);
-			path = FolioPhone;
+			path = AlcovePhone;
 			sourceTree = "<group>";
 		};
 		7A8EF533D47218515255DAF4 = {
@@ -142,7 +142,7 @@
 				2D8F923CF8C759B34A7F7415,
 			);
 			name = "Shared with the Mac app";
-			path = Folio;
+			path = Alcove;
 			sourceTree = "<group>";
 		};
 		E5E3F5EA53B6BFC72EFF4AEA = {
@@ -296,10 +296,10 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = FolioPhone/Info.plist;
+				INFOPLIST_FILE = AlcovePhone/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Alcove uses Face ID to open your notes, so only you can read them.";
@@ -311,8 +311,8 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.9;
-				PRODUCT_BUNDLE_IDENTIFIER = app.folionotes.FolioPhone;
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.curtmac.alcove.phone;
 				PRODUCT_NAME = Alcove;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -330,10 +330,10 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = FolioPhone/Info.plist;
+				INFOPLIST_FILE = AlcovePhone/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "Alcove uses Face ID to open your notes, so only you can read them.";
@@ -345,8 +345,8 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.9;
-				PRODUCT_BUNDLE_IDENTIFIER = app.folionotes.FolioPhone;
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.curtmac.alcove.phone;
 				PRODUCT_NAME = Alcove;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -388,7 +388,7 @@
 			);
 			dependencies = (
 			);
-			name = FolioPhone;
+			name = AlcovePhone;
 			productName = Alcove;
 			productReference = 531EC30050187CAE4D145F6C;
 			productType = "com.apple.product-type.application";

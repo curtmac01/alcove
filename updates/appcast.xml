@@ -8,8 +8,8 @@
       <sparkle:version>6</sparkle:version>
       <sparkle:shortVersionString>1.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <sparkle:fullReleaseNotesLink>https://github.com/curtmac01/folio/releases/tag/mac-v1.1</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/curtmac01/folio/releases/download/mac-v1.1/Alcove.zip" length="3229202" type="application/octet-stream" sparkle:edSignature="QzooFfuYbY79GPSMicgBrvWBpGFYqS1HHjPAIm60Ha1bKEWWfCItdBlaLaJw1k3WevZjyWHOi6wFZ6+uYW+fCg=="/>
+      <sparkle:fullReleaseNotesLink>https://github.com/curtmac01/alcove/releases/tag/mac-v1.1</sparkle:fullReleaseNotesLink>
+      <enclosure url="https://github.com/curtmac01/alcove/releases/download/mac-v1.1/Alcove.zip" length="3229202" type="application/octet-stream" sparkle:edSignature="QzooFfuYbY79GPSMicgBrvWBpGFYqS1HHjPAIm60Ha1bKEWWfCItdBlaLaJw1k3WevZjyWHOi6wFZ6+uYW+fCg=="/>
     </item>
   </channel>
 </rss>

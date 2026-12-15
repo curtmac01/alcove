@@ -2348,7 +2348,7 @@ async function shareNote(n) {
   let r; try { r = await shareCall('create', { sid: l.sid, name: fname(n), text: await shareFile(l, n, rev, null) }); }
   catch (e) { shareCiphers.get(l.sid)?.wipe(); shareCiphers.delete(l.sid); return toast(`Couldn’t share the note: ${e?.message || e}`); }
   if (!r) { shareCiphers.get(l.sid)?.wipe(); shareCiphers.delete(l.sid); return; } // cancelled
-  Object.assign(l, { rev, sum: shareSum(n), folder: r.folder || '', name: String(r.name || '').replace(/\.folionote$/i, ''), syncedAt: Date.now() }); save(l);
+  Object.assign(l, { rev, sum: shareSum(n), folder: r.folder || '', name: String(r.name || '').replace(/\.(alcove|folio)note$/i, ''), syncedAt: Date.now() }); save(l);
   shareState.set(l.sid, { state: 'ok' });
   renderSide(); renderMeta(); if (view.kind === 'leaflets') renderList();
   shareDetails(l, true);
@@ -2359,7 +2359,7 @@ async function openSharedNote(expect) {
   let r; try { r = await shareCall('open', expect ? { sid: expect } : {}); } catch (e) { return toast(e?.message || String(e)); }
   if (!r) return;
   const f = parseShare(r.text); if (!f) return toast('That file isn’t an Alcove shared note.');
-  r.name = String(r.name || '').replace(/\.folionote$/i, '');
+  r.name = String(r.name || '').replace(/\.(alcove|folio)note$/i, '');
   const have = shares().find(l => l.sid === f.sid);
   if (have) {
     shareState.delete(have.sid); await sharePass(have.id);

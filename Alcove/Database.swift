@@ -23,13 +23,13 @@ final class Database {
         var errorDescription: String? { message }
     }
 
-    /// ~/Library/Containers/<bundle id>/Data/Library/Application Support/Folio/folio.sqlite
+    /// ~/Library/Containers/<bundle id>/Data/Library/Application Support/Alcove/alcove.sqlite
     static func openDefault() throws -> Database {
         let fm = FileManager.default
         let support = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        let folder = support.appendingPathComponent("Folio", isDirectory: true)
+        let folder = support.appendingPathComponent("Alcove", isDirectory: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        return try Database(url: folder.appendingPathComponent("folio.sqlite"))
+        return try Database(url: folder.appendingPathComponent("alcove.sqlite"))
     }
 
     init(url: URL) throws {

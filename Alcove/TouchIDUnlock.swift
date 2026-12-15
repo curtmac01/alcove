@@ -3,47 +3,41 @@ import Foundation
 import LocalAuthentication
 import Security
 
-/// Unlock with Face ID (or Touch ID on an iPhone with a Home button).
+/// Unlock with Touch ID.
 ///
-/// When it's on, Alcove keeps a copy of its data key that the iPhone hands back to the page only
-/// after Face ID. Your password still works, and still protects the database itself.
+/// When you turn it on, Alcove keeps a copy of its data key in the Mac's Keychain and
+/// hands it back to the page only after a fingerprint. Your password still works, and
+/// still protects the notes file itself.
 ///
-/// Two ways of keeping the key, picked automatically, the same as the Mac app:
-///  - "protected": a Keychain item that iOS releases only after Face ID, and throws away if the
-///    faces or fingerprints set up on the phone change.
-///  - "enclave": if the Keychain refuses that kind of item, the key is sealed (ChaChaPoly) with a
-///    key agreed with a Secure Enclave key, which never leaves the chip, works only after Face ID
-///    and stops working if the enrolled faces or fingerprints change.
-final class BiometricUnlock {
+/// Two ways of keeping the key, picked automatically:
+///  - "protected": a Keychain item macOS itself releases only after a fingerprint, and
+///    throws away if the fingerprints on the Mac change. This needs the app to be signed
+///    with an Apple developer team.
+///  - "enclave": for a "Sign to Run Locally" build, which can't use that kind of item. The
+///    data key is sealed (ChaChaPoly) with a key agreed with a Secure Enclave key, the way
+///    ECIES works. The Secure Enclave key never leaves the chip, works only on this Mac, only
+///    after a fingerprint, and stops working if the fingerprints change. What's saved in
+///    Alcove's settings is useless without it. No Keychain item is used, so macOS never asks
+///    for your login keychain password, even after a rebuild.
+///  - "login" (older builds only): kept the key in the login keychain, which made macOS ask
+///    for the login password after every rebuild. Alcove stops using it and asks you to turn
+///    Touch ID on again.
+final class TouchIDUnlock {
     struct Failure: LocalizedError {
         let message: String
         var errorDescription: String? { message }
     }
 
-    private let service = "app.folionotes.Folio.biometric"
+    private let service = "com.curtmac.alcove.touchid"
     private let account = "data-key"
     private let defaults = UserDefaults.standard
-    private let enabledKey = "bioEnabled"
-    private let modeKey = "bioMode"
-    private let stateKey = "bioDomainState"
-    private let enclaveKeyKey = "bioEnclaveKey"
-    private let enclavePeerKey = "bioEnclavePeer"
-    private let enclaveBoxKey = "bioEnclaveBox"
-    private let label = Data("Folio Face ID".utf8)
-
-    /// "Face ID", "Touch ID" or "Optic ID", for the page's wording.
-    var displayName: String {
-        let context = LAContext()
-        var error: NSError?
-        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
-        switch context.biometryType {
-        case .touchID: return "Touch ID"
-        case .faceID: return "Face ID"
-        default:
-            if #available(iOS 17.0, *), context.biometryType == .opticID { return "Optic ID" }
-            return "Face ID"
-        }
-    }
+    private let enabledKey = "touchIDEnabled"
+    private let modeKey = "touchIDMode"
+    private let stateKey = "touchIDDomainState"
+    private let enclaveKeyKey = "touchIDEnclaveKey"
+    private let enclavePeerKey = "touchIDEnclavePeer"
+    private let enclaveBoxKey = "touchIDEnclaveBox"
+    private let label = Data("Alcove Touch ID".utf8)
 
     var isAvailable: Bool {
         var error: NSError?
@@ -54,13 +48,13 @@ final class BiometricUnlock {
 
     func status() -> [String: Any] {
         let available = isAvailable
-        return ["available": available, "enabled": available && isEnabled, "name": displayName]
+        return ["available": available, "enabled": available && isEnabled]
     }
 
-    /// Asks for Face ID, then keeps the key. Calls back with false if you cancel.
+    /// Asks for a fingerprint, then keeps the key. Calls back with false if you cancel.
     func enable(key: Data, completion: @escaping (Result<Bool, Error>) -> Void) {
         let context = LAContext()
-        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Turn on \(displayName) for your notes") { ok, _ in
+        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "turn on Touch ID for your notes") { ok, _ in
             DispatchQueue.main.async {
                 guard ok else {
                     completion(.success(false))
@@ -76,26 +70,30 @@ final class BiometricUnlock {
         }
     }
 
-    /// Asks for Face ID and returns the key, or nil if you cancel or choose the password.
+    /// Asks for a fingerprint and returns the key, or nil if you cancel or choose the password.
     func unlock(completion: @escaping (Result<Data?, Error>) -> Void) {
         guard isEnabled else {
             completion(.success(nil))
             return
         }
-        let name = displayName
+        if defaults.string(forKey: modeKey) == "login" {
+            // Reading the old login-keychain item is what made macOS ask for the login password.
+            forget()
+            completion(.failure(Failure(message: "Touch ID now uses a safer key that won't ask for your Mac password. Please turn it back on in Settings > Security.")))
+            return
+        }
         let context = LAContext()
         context.localizedCancelTitle = "Use Password"
-        context.localizedFallbackTitle = ""
-        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Unlock your notes") { ok, _ in
+        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "unlock your notes") { ok, _ in
             DispatchQueue.main.async {
                 guard ok else {
-                    // Cancelled, or locked out after too many tries. The password still works.
+                    // Cancelled, or Touch ID is locked out after too many tries. The password still works.
                     completion(.success(nil))
                     return
                 }
                 if let saved = self.defaults.data(forKey: self.stateKey), let now = context.evaluatedPolicyDomainState, saved != now {
                     self.disable()
-                    completion(.failure(Failure(message: "\(name) on this iPhone changed, so Alcove needs your password. You can turn \(name) back on in Settings.")))
+                    completion(.failure(Failure(message: "The fingerprints on this Mac changed, so Alcove needs your password. You can turn Touch ID back on in Settings.")))
                     return
                 }
                 completion(self.read(context: context))
@@ -104,7 +102,15 @@ final class BiometricUnlock {
     }
 
     func disable() {
-        SecItemDelete(baseQuery() as CFDictionary)
+        var query = baseQuery()
+        query[kSecUseDataProtectionKeychain as String] = true
+        SecItemDelete(query as CFDictionary)
+        // The old login-keychain item from earlier builds is left alone: touching it makes
+        // macOS ask for the login password. It can be deleted in Keychain Access.
+        forget()
+    }
+
+    private func forget() {
         for key in [enabledKey, modeKey, stateKey, enclaveKeyKey, enclavePeerKey, enclaveBoxKey] {
             defaults.removeObject(forKey: key)
         }
@@ -122,14 +128,17 @@ final class BiometricUnlock {
 
     private func store(key: Data, context: LAContext) throws {
         disable()
-        if let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .biometryCurrentSet, nil) {
+        if let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, .biometryCurrentSet, nil) {
             var query = baseQuery()
+            query[kSecUseDataProtectionKeychain as String] = true
             query[kSecAttrAccessControl as String] = access
             query[kSecValueData as String] = key
-            if SecItemAdd(query as CFDictionary, nil) == errSecSuccess {
+            let status = SecItemAdd(query as CFDictionary, nil)
+            if status == errSecSuccess {
                 remember(mode: "protected", context: context)
                 return
             }
+            // A "Sign to Run Locally" build gets errSecMissingEntitlement here; use the Secure Enclave instead.
         }
         try sealInEnclave(key: key, context: context)
         remember(mode: "enclave", context: context)
@@ -143,11 +152,11 @@ final class BiometricUnlock {
 
     private func sealInEnclave(key: Data, context: LAContext) throws {
         guard SecureEnclave.isAvailable else {
-            throw Failure(message: "\(displayName) couldn't be turned on: this iPhone has no Secure Enclave.")
+            throw Failure(message: "Touch ID couldn't be turned on: this Mac has no Secure Enclave.")
         }
         var error: Unmanaged<CFError>?
-        guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, [.privateKeyUsage, .biometryCurrentSet], &error) else {
-            throw Failure(message: "\(displayName) couldn't be turned on: \((error?.takeRetainedValue() as Error?)?.localizedDescription ?? "access control failed").")
+        guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .biometryCurrentSet], &error) else {
+            throw Failure(message: "Touch ID couldn't be turned on: \((error?.takeRetainedValue() as Error?)?.localizedDescription ?? "access control failed").")
         }
         do {
             let enclaveKey = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access, authenticationContext: context)
@@ -159,17 +168,16 @@ final class BiometricUnlock {
             defaults.set(peer, forKey: enclavePeerKey)
             defaults.set(box.combined, forKey: enclaveBoxKey)
         } catch {
-            throw Failure(message: "\(displayName) couldn't be turned on: \(error.localizedDescription)")
+            throw Failure(message: "Touch ID couldn't be turned on: \(error.localizedDescription)")
         }
     }
 
     private func openFromEnclave(context: LAContext) -> Result<Data?, Error> {
-        let name = displayName
         guard let blob = defaults.data(forKey: enclaveKeyKey),
               let peer = defaults.data(forKey: enclavePeerKey),
               let sealed = defaults.data(forKey: enclaveBoxKey) else {
             disable()
-            return .failure(Failure(message: "Alcove's \(name) key is gone, so it needs your password. You can turn \(name) back on in Settings."))
+            return .failure(Failure(message: "Alcove's Touch ID key is gone, so it needs your password. You can turn Touch ID back on in Settings."))
         }
         do {
             let enclaveKey = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: blob, authenticationContext: context)
@@ -177,8 +185,9 @@ final class BiometricUnlock {
             let key = try ChaChaPoly.open(ChaChaPoly.SealedBox(combined: sealed), using: wrappingKey(shared, peer: peer), authenticating: label)
             return .success(key)
         } catch {
+            // Fingerprints changed (the key no longer works) or the saved copy is damaged.
             disable()
-            return .failure(Failure(message: "Alcove couldn't use its \(name) key, so it needs your password. You can turn \(name) back on in Settings."))
+            return .failure(Failure(message: "Alcove couldn't use its Touch ID key, so it needs your password. You can turn Touch ID back on in Settings."))
         }
     }
 
@@ -192,24 +201,24 @@ final class BiometricUnlock {
 
     private func read(context: LAContext) -> Result<Data?, Error> {
         if defaults.string(forKey: modeKey) == "enclave" { return openFromEnclave(context: context) }
-        let name = displayName
         var query = baseQuery()
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecUseDataProtectionKeychain as String] = true
         query[kSecUseAuthenticationContext as String] = context
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         switch status {
         case errSecSuccess:
             if let data = result as? Data { return .success(data) }
-            return .failure(Failure(message: "Alcove's \(name) key couldn't be read."))
+            return .failure(Failure(message: "Alcove's Touch ID key couldn't be read."))
         case errSecUserCanceled, errSecAuthFailed:
             return .success(nil)
         case errSecItemNotFound:
             disable()
-            return .failure(Failure(message: "Alcove's \(name) key is gone, so it needs your password. You can turn \(name) back on in Settings."))
+            return .failure(Failure(message: "Alcove's Touch ID key is gone, so it needs your password. You can turn Touch ID back on in Settings."))
         default:
-            return .failure(Failure(message: "Alcove couldn't read its \(name) key: the Keychain said \(status)."))
+            return .failure(Failure(message: "Alcove couldn't read its Touch ID key: the Keychain said \(status)."))
         }
     }
 }

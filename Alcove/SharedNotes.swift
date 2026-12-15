@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// Shared notes (Leaflets). A shared note is one small file ("<title>.folionote") that the person keeps
+/// Shared notes (Leaflets). A shared note is one small file ("<title>.alcovenote") that the person keeps
 /// in an iCloud Drive folder they share with someone else. Both people's Alcove read and write that file.
 ///
 /// The file is JSON. Its note is sealed with a key made from a share code, which the page creates and the
@@ -16,9 +16,9 @@ final class SharedNotes {
         var errorDescription: String? { message }
     }
 
-    static let fileExtension = "folionote"
+    static let fileExtension = "alcovenote"
     private static let bookmarksKey = "shareBookmarks"
-    private let queue = DispatchQueue(label: "app.folio.share", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.curtmac.alcove.share", qos: .userInitiated)
     private let defaults = UserDefaults.standard
 
     private var bookmarks: [String: Data] {
@@ -64,8 +64,8 @@ final class SharedNotes {
         panel.allowsMultipleSelection = false
         if let type = UTType(filenameExtension: SharedNotes.fileExtension) { panel.allowedContentTypes = [type] }
         panel.prompt = "Open"
-        panel.message = sid == nil ? "Choose the shared note (a .folionote file), usually in a shared iCloud Drive folder."
-                                   : "Find this shared note's file again (a .folionote file)."
+        panel.message = sid == nil ? "Choose the shared note (a .alcovenote file), usually in a shared iCloud Drive folder."
+                                   : "Find this shared note's file again (a .alcovenote file)."
         let iCloud = SharedNotes.iCloudDrive()
         if FileManager.default.fileExists(atPath: iCloud.path) { panel.directoryURL = iCloud }
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in

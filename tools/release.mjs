@@ -1,9 +1,9 @@
-// Signs a new interface update for Folio's Mac app.
+// Signs a new interface update for Alcove's Mac and iPhone apps.
 //
-//   FOLIO_SIGNING_KEY=/path/to/update-key.pem node tools/release.mjs <version> [minShell]
+//   ALCOVE_SIGNING_KEY=/path/to/update-key.pem node tools/release.mjs <version> [minShell]
 //
-// It lists every file in Folio/web with its SHA-256, writes the list to updates/manifest.json
-// (and a copy to Folio/web/manifest.json, so a fresh build knows its own version), and signs it
+// It lists every file in Alcove/web with its SHA-256, writes the list to updates/manifest.json
+// (and a copy to Alcove/web/manifest.json, so a fresh build knows its own version), and signs it
 // with the Ed25519 private key into updates/manifest.sig.
 // Commit and push the new interface files first: the manifest points the app at that commit.
 // Then run this, commit the manifest files and push again.
@@ -16,15 +16,15 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 const root = join(fileURLToPath(import.meta.url), '..', '..');
-const web = join(root, 'Folio', 'web');
+const web = join(root, 'Alcove', 'web');
 const version = Number(process.argv[2]);
 const minShell = Number(process.argv[3] || 2);
-const keyPath = process.env.FOLIO_SIGNING_KEY;
+const keyPath = (process.env.ALCOVE_SIGNING_KEY || process.env.FOLIO_SIGNING_KEY);
 if (!Number.isInteger(version) || version < 1) throw new Error('Give a whole version number, for example 11');
-if (!keyPath) throw new Error('Set FOLIO_SIGNING_KEY to the private key file');
+if (!keyPath) throw new Error('Set ALCOVE_SIGNING_KEY to the private key file');
 
 const git = (...a) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8' }).trim();
-if (git('status', '--porcelain', '--', 'Folio/web').split('\n').some(l => l && !l.endsWith('Folio/web/manifest.json'))) throw new Error('Commit and push the files in Folio/web first');
+if (git('status', '--porcelain', '--', 'Alcove/web').split('\n').some(l => l && !l.endsWith('Alcove/web/manifest.json'))) throw new Error('Commit and push the files in Folio/web first');
 const ref = git('rev-parse', 'HEAD');
 const files = {};
 const walk = dir => {
@@ -39,9 +39,9 @@ const walk = dir => {
   }
 };
 walk(web);
-if (!files['index.html']) throw new Error('Folio/web/index.html is missing');
+if (!files['index.html']) throw new Error('Alcove/web/index.html is missing');
 
-const manifest = { app: 'folio', version, minShell, ref, base: 'Folio/web', files };
+const manifest = { app: 'folio', version, minShell, ref, base: 'Alcove/web', files };
 const bytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
 const signature = sign(null, bytes, createPrivateKey(readFileSync(keyPath))).toString('base64') + '\n';
 

@@ -23,7 +23,7 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>app.folionotes.folionote</string>
+			<string>com.curtmac.alcove.note</string>
 			<key>UTTypeDescription</key>
 			<string>Alcove Shared Note</string>
 			<key>UTTypeConformsTo</key>
@@ -34,7 +34,7 @@
 			<dict>
 				<key>public.filename-extension</key>
 				<array>
-					<string>folionote</string>
+					<string>alcovenote</string>
 				</array>
 			</dict>
 		</dict>

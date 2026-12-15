@@ -39,7 +39,7 @@ jobs:
       - name: Build Alcove.app
         run: |
           set -o pipefail
-          xcodebuild -project Folio.xcodeproj -scheme Folio -configuration Release \
+          xcodebuild -project Alcove.xcodeproj -scheme Alcove -configuration Release \
             -destination 'generic/platform=macOS' -derivedDataPath build \
             -skipPackagePluginValidation -skipMacroValidation \
             CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build | tee build.log | grep -E 'error:|warning:|BUILD' || true
@@ -59,8 +59,8 @@ jobs:
           codesign -f -s - -o runtime "$FW"
           # A fixed designated requirement (just the bundle id), so each new version counts as the
           # same app to macOS and its data stays Alcove's.
-          codesign -f -s - -o runtime --entitlements Folio/Folio.entitlements \
-            --requirements '=designated => identifier "app.folionotes.Folio"' "$APP"
+          codesign -f -s - -o runtime --entitlements Alcove/Alcove.entitlements \
+            --requirements '=designated => identifier "com.curtmac.alcove"' "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
           codesign -d -r- "$APP"
           codesign -d --entitlements - "$APP"
@@ -135,7 +135,7 @@ jobs:
 
           **New install:** download Alcove.dmg, open it and drag Alcove to Applications. The first time you open it, macOS says it can't check the app; open System Settings > Privacy & Security and choose Open Anyway. After that it opens normally.
 
-          **Already have Folio or Alcove:** choose the app menu > Check for Updates…. Alcove.zip is the file it installs.
+          **Already have Alcove 2.0 or later:** choose Alcove > Check for Updates…. Alcove.zip is the file it installs.
           NOTES
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" out/Alcove.dmg out/Alcove.zip --clobber
@@ -150,3 +150,23 @@ jobs:
           name: build-log
           path: build.log
           retention-days: 7
+
+  # The iPhone app is installed from Xcode, so this only checks that it still builds.
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+      - name: Build the iPhone app (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project AlcovePhone.xcodeproj -scheme AlcovePhone -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build | tee build.log | grep -E 'error:|warning:|BUILD' || true
+          test -d build/Build/Products/Release-iphoneos/Alcove.app

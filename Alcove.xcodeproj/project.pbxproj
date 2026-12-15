@@ -68,7 +68,7 @@
 		3EEE24F5B5F86ECFD40C8C9E = {
 			isa = PBXFileReference;
 			lastKnownFileType = text.plist.entitlements;
-			path = Folio.entitlements;
+			path = Alcove.entitlements;
 			sourceTree = "<group>";
 		};
 		56DFB285ABDF95CBF581AA32 = {
@@ -174,7 +174,7 @@
 				3EEE24F5B5F86ECFD40C8C9E,
 				C3D2E4A6B8DAF2C4E6A8BAD2,
 			);
-			path = Folio;
+			path = Alcove;
 			sourceTree = "<group>";
 		};
 		938349B631DA4A4E6A283501 = {
@@ -208,7 +208,7 @@
 			);
 			dependencies = (
 			);
-			name = Folio;
+			name = Alcove;
 			packageProductDependencies = (
 				E5B4A6C8BAFCE4A6C8BADCF4,
 			);
@@ -289,15 +289,15 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				DEAD_CODE_STRIPPING = YES;
-				CODE_SIGN_ENTITLEMENTS = Folio/Folio.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Alcove/Alcove.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Folio/Info.plist;
+				INFOPLIST_FILE = Alcove/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -306,8 +306,8 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.2;
-				PRODUCT_BUNDLE_IDENTIFIER = app.folionotes.Folio;
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.curtmac.alcove;
 				PRODUCT_NAME = Alcove;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
@@ -367,15 +367,15 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				DEAD_CODE_STRIPPING = YES;
-				CODE_SIGN_ENTITLEMENTS = Folio/Folio.entitlements;
+				CODE_SIGN_ENTITLEMENTS = Alcove/Alcove.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Folio/Info.plist;
+				INFOPLIST_FILE = Alcove/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -384,8 +384,8 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.2;
-				PRODUCT_BUNDLE_IDENTIFIER = app.folionotes.Folio;
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.curtmac.alcove;
 				PRODUCT_NAME = Alcove;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};

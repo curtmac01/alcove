@@ -9,7 +9,7 @@ import CryptoKit
 ///      Its signature must check out against the Ed25519 public key built into this app,
 ///      so only someone holding the matching private key can publish an update.
 ///   3. Each file is downloaded (or copied, when it hasn't changed) and checked against its SHA-256.
-///   4. The files are staged in Application Support/Folio/Interface/next and take over at the
+///   4. The files are staged in Application Support/Alcove/Interface/next and take over at the
 ///      next launch, or straight away when you choose Reload Now.
 ///
 /// It never sends anything about you or your notes; GitHub only sees an ordinary download.
@@ -19,7 +19,7 @@ final class Updater {
     /// Raise this whenever the Swift side changes in a way the interface depends on.
     static let shellVersion = 5
     /// The GitHub repository updates come from, as "owner/name". Empty turns updates off.
-    static let repository = "curtmac01/folio"
+    static let repository = "curtmac01/alcove"
     /// Ed25519 public key (raw 32 bytes, base64) that every update must be signed with.
     static let publicKey = "wkr3dgmI5Qjr6it8JWCtbQ37+/r7sMR+mvvqzKD2bgM="
     static let checkInterval: TimeInterval = 6 * 60 * 60
@@ -70,7 +70,7 @@ final class Updater {
         self.bundled = bundled.standardizedFileURL
         let support = (try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
             ?? fm.temporaryDirectory
-        folder = support.appendingPathComponent("Folio/Interface", isDirectory: true)
+        folder = support.appendingPathComponent("Alcove/Interface", isDirectory: true)
         serving = self.bundled
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
