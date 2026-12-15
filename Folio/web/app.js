@@ -257,64 +257,216 @@ function strength(pw) {
 }
 
 // ---------- lock screen ----------
+// setup: the first screen of a new install. pwsetup: choose a password, where this device can't keep Alcove's key.
+// unlock: the password. device: open with the key kept on this device (see "the device key" below).
+let lockMode = '';
+const linkBtn = (id, label) => `<button type="button" class="btn lklink" id="${id}">${label}</button>`;
+const here = () => store?.native ? DEV : 'device';
 function showLock(mode) {
+  lockMode = mode;
   $('#app').classList.add('hidden'); $('#lock').classList.remove('hidden');
   const f = $('#lockform'), fields = $('#lockfields'), msg = $('#lockmsg');
-  msg.textContent = '';
-  $('#lockfoot').innerHTML = `${ic('shield', 'currentColor', 12)} Locked with your password, kept on this device` + (store.persistent ? '' : '<br>This browser blocked storage, so notes last only until you reload.');
+  msg.textContent = ''; f.onsubmit = e => e.preventDefault();
+  $('#lockfoot').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted and kept on this ${here()}` + (store.persistent ? '' : '<br>This browser blocked storage, so notes last only until you reload.');
   if (mode === 'setup') {
     $('#locktitle').textContent = 'Welcome to Alcove';
-    $('#locktext').textContent = 'Choose a password. It encrypts every note before it is saved, and nobody can recover it for you.';
-    fields.innerHTML = `<input class="field" id="pw1" type="password" placeholder="Password (8+ characters)" autocomplete="new-password" aria-label="Password">
-      <div class="meter"><i id="meter"></i></div>
-      <input class="field" id="pw2" type="password" placeholder="Confirm password" autocomplete="new-password" aria-label="Confirm password">
-      <button class="btn primary wide" id="go">Create my notebook</button>${syncH() ? `<button type="button" class="btn" id="joinsync" style="margin-top:14px;background:none;color:var(--ink3);font-weight:500;font-size:13px">Have notes on ${PHONE ? 'your Mac' : 'another Mac'}? Use your iCloud Drive folder</button>` : ''}`;
+    $('#locktext').textContent = '';
+    fields.innerHTML = `<button class="btn primary wide" id="go">Start Writing</button>
+      ${syncH() ? `<button type="button" class="btn wide lkalt" id="joinsync">I Have Notes on Another Device</button>` : ''}
+      <button type="button" class="btn wide lkalt" id="restore">Restore a Backup</button>`;
     if ($('#joinsync')) $('#joinsync').onclick = () => syncJoinFromLock();
+    $('#restore').onclick = () => restoreFromStart();
+    f.onsubmit = e => { e.preventDefault(); startFresh(); };
+    setTimeout(() => $('#go')?.focus(), 50);
+    return;
+  }
+  if (mode === 'pwsetup') {
+    $('#locktitle').textContent = 'Choose a Password';
+    $('#locktext').textContent = "It locks every note before it's saved. Nobody can reset it for you, so keep it somewhere safe.";
+    fields.innerHTML = `<div class="pwwrap"><input class="field" id="pw1" type="password" placeholder="Password (8+ characters)" autocomplete="new-password" aria-label="Password"><button type="button" class="pweye" id="pweye" aria-label="Show password">Show</button></div>
+      <div class="meter"><i id="meter"></i></div>
+      <button class="btn primary wide" id="go">Start Writing</button>${linkBtn('back', 'Back')}`;
+    $('#pweye').onclick = () => { const i = $('#pw1'), show = i.type === 'password'; i.type = show ? 'text' : 'password'; $('#pweye').textContent = show ? 'Hide' : 'Show'; $('#pweye').setAttribute('aria-label', show ? 'Hide password' : 'Show password'); i.focus(); };
+    $('#back').onclick = () => showLock('setup');
     $('#pw1').oninput = e => { const s = strength(e.target.value); const m = $('#meter'); m.style.width = (s + 1) * 20 + '%'; m.style.background = ['#f2455f', '#ff8a3d', '#f5b80c', '#46b85a', '#2fb3a3'][s]; };
     f.onsubmit = async e => {
       e.preventDefault();
-      const a = $('#pw1').value, b = $('#pw2').value;
+      const a = $('#pw1').value;
       if (a.length < 8) return msg.textContent = 'Use at least 8 characters.';
-      if (a !== b) return msg.textContent = "The passwords don't match.";
-      busy(true, 'Deriving your key…');
-      try {
-        const r = await C.createKeyring(a); keyring = r.keyring; cipher = r.cipher;
-        await store.setMeta('keyring', keyring);
-        seed(); await flush();
-        // The very first time, Alcove opens on the welcome note's list; the start note begins tomorrow.
-        startInfo = { day: dayKey(new Date()) }; try { await store.setMeta('start', startInfo); } catch { /* storage may be blocked */ }
-        enterApp(); setTimeout(offerBio, 400);
-      } catch (err) { msg.textContent = err.message; } finally { busy(false); }
+      busy(true, 'Setting up…');
+      try { const r = await C.createKeyring(a); await beginNew(r.keyring, r.cipher); setTimeout(offerBio, 900); }
+      catch (err) { msg.textContent = err.message; } finally { busy(false); }
     };
-  } else {
-    $('#locktitle').textContent = 'Alcove is locked';
-    $('#locktext').textContent = 'Enter your password to open your notes.';
-    fields.innerHTML = `<input class="field" id="pw1" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password">
-      <button class="btn primary wide" id="go">Unlock</button>
-      <button type="button" class="btn" id="reset" style="margin-top:14px;background:none;color:var(--ink3);font-weight:500;font-size:13px">Forgot it? Erase and start over</button>`;
-    $('#reset').onclick = async () => {
-      const v = await dialog({ title: 'Erase all notes?', text: 'Without the password your notes cannot be decrypted. This deletes everything stored by Alcove in this browser and cannot be undone.', fields: [{ id: 'sure', label: 'I understand my notes will be gone', type: 'checkbox' }], ok: 'Erase everything', danger: true });
-      if (v?.sure) { await store.wipe(); await bioOff(); keyring = null; showLock('setup'); }
-    };
-    bioStatus().then(st => {
-      if (!st.enabled || !keyring || cipher || $('#bio') || !$('#pw1')) return;
-      $('#locktext').textContent = `Use ${BIO}, or enter your password.`;
-      $('#pw1').insertAdjacentHTML('beforebegin', `<button type="button" class="btn primary wide" id="bio" style="margin:0 0 12px">${ic(BIO === 'Face ID' ? 'face' : 'fingerprint', 'currentColor', 15)} Unlock with ${BIO}</button>`);
-      $('#go').classList.remove('primary');
-      $('#bio').onclick = () => bioUnlock();
-      if (bioAuto) { bioAuto = false; bioUnlock(); }
-    });
-    f.onsubmit = async e => {
-      e.preventDefault();
-      busy(true, 'Opening…');
-      try {
-        cipher = await C.openKeyring(keyring, $('#pw1').value);
-        await loadAll(); enterApp();
-      } catch (err) { msg.textContent = err.message === 'Wrong password' ? "That password didn't work." : err.message; $('#pw1').select(); }
-      finally { busy(false); }
-    };
+    setTimeout(() => $('#pw1')?.focus(), 50);
+    return;
   }
+  if (mode === 'device') {
+    const pres = dev.presence, face = BIO === 'Face ID';
+    $('#locktitle').textContent = pres ? 'Alcove is locked' : 'Alcove';
+    $('#locktext').textContent = pres ? `Use ${presenceWord()} to open your notes.` : 'Your notes are ready.';
+    fields.innerHTML = `<button class="btn primary wide" id="go">${pres && dev.bio ? `${ic(face ? 'face' : 'fingerprint', 'currentColor', 15)} Unlock with ${BIO}` : pres ? 'Unlock' : 'Open Alcove'}</button>${hasPw() ? linkBtn('usepw', 'Use Password Instead') : ''}`;
+    f.onsubmit = e => { e.preventDefault(); devUnlock(); };
+    if ($('#usepw')) $('#usepw').onclick = () => showLock('unlock');
+    if (devAuto) { devAuto = false; devUnlock(); }
+    return;
+  }
+  $('#locktitle').textContent = 'Alcove is locked';
+  $('#locktext').textContent = 'Enter your password to open your notes.';
+  fields.innerHTML = `<input class="field" id="pw1" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password">
+    <button class="btn primary wide" id="go">Unlock</button>
+    ${dev.stored ? linkBtn('usedev', dev.presence ? `Use ${dev.bio ? BIO : PHONE ? 'Your Passcode' : 'Your Mac Password'} Instead` : 'Open Without a Password') : ''}
+    ${linkBtn('reset', 'Forgot it? Erase and start over')}`;
+  if ($('#usedev')) $('#usedev').onclick = () => { showLock('device'); devUnlock(); };
+  $('#reset').onclick = eraseFromLock;
+  if (!dev.stored) bioStatus().then(st => {
+    if (!st.enabled || !keyring || cipher || $('#bio') || !$('#pw1')) return;
+    $('#locktext').textContent = `Use ${BIO}, or enter your password.`;
+    $('#pw1').insertAdjacentHTML('beforebegin', `<button type="button" class="btn primary wide" id="bio" style="margin:0 0 12px">${ic(BIO === 'Face ID' ? 'face' : 'fingerprint', 'currentColor', 15)} Unlock with ${BIO}</button>`);
+    $('#go').classList.remove('primary');
+    $('#bio').onclick = () => bioUnlock();
+    if (bioAuto) { bioAuto = false; bioUnlock(); }
+  });
+  f.onsubmit = async e => {
+    e.preventDefault();
+    busy(true, 'Opening…');
+    try {
+      const c = await C.openKeyring(keyring, $('#pw1').value);
+      cipher = c; await loadAll(); enterApp();
+      if (adoptDev) { adoptDev = false; adoptDevice(); }
+    } catch (err) { msg.textContent = err.message === 'Wrong password' ? "That password didn't work." : err.message; $('#pw1').select(); }
+    finally { busy(false); }
+  };
   setTimeout(() => $('#pw1')?.focus(), 50);
+}
+async function eraseFromLock() {
+  const v = await dialog({ title: 'Erase all notes?', text: `Without ${hasPw() ? 'the password' : 'its key'}, your notes can't be opened. This deletes everything Alcove keeps on this ${here()} and can't be undone. Encrypted backups you exported are not affected.`, fields: [{ id: 'sure', label: 'I understand my notes will be gone', type: 'checkbox' }], ok: 'Erase everything', danger: true });
+  if (v?.sure) { await store.wipe(); await bioOff(); await devForget(); keyring = null; showLock('setup'); }
+}
+// A new install: its own key, kept on this device, then the starter notes. Touch ID or Face ID guards it where the device has them.
+async function startFresh() {
+  const msg = $('#lockmsg');
+  await devStatus();
+  if (!dev.available) return showLock('pwsetup');
+  busy(true, 'Setting up…');
+  let r = null;
+  try {
+    r = await C.createDeviceKeyring(); keyring = r.keyring; cipher = r.cipher;
+    let locked = false;
+    if (dev.canPresence) { try { locked = await devSave(true); } catch { locked = false; } }
+    if (!locked) { let kept = false; try { kept = await devSave(false); } catch { kept = false; }
+      // This device can't keep the key after all (an unusual set-up): fall back to a password.
+      if (!kept) { r.cipher.wipe(); cipher = null; keyring = null; await devForget(); dev.available = false; busy(false); return showLock('pwsetup'); } }
+    await beginNew(r.keyring, r.cipher);
+    if (dev.canPresence && !locked) setTimeout(() => toast(`Alcove opens without ${presenceWord()} for now. Change that in Settings, under Security.`), 1200);
+  } catch (err) {
+    r?.cipher.wipe(); cipher = null; keyring = null; await devForget();
+    msg.textContent = err?.message || String(err);
+  } finally { busy(false); }
+}
+async function beginNew(kr, c) {
+  keyring = kr; cipher = c;
+  await store.setMeta('keyring', keyring);
+  seed(); await flush();
+  // The first time, Alcove opens on today's page, which shows you around.
+  startInfo = {}; try { await store.setMeta('start', startInfo); } catch { /* storage may be blocked */ }
+  enterApp();
+}
+// After notes come from another device or a backup: keep Alcove's key on this device too, so it opens without the password.
+async function adoptDevice() {
+  await devStatus(); if (!dev.available || dev.stored || !cipher) return;
+  let ok = false;
+  if (dev.canPresence) { try { ok = await devSave(true); } catch { ok = false; } }
+  if (!ok) { try { await devSave(false); } catch { /* the password still opens Alcove */ } }
+}
+// ---------- the device key ----------
+// A new install keeps its data key on the device instead of asking for a password. The Mac and iPhone apps seal it with
+// the Secure Enclave (see DeviceKey.swift), optionally behind Touch ID or Face ID with the device's own password as a
+// fallback. In a browser it is kept in this browser's local storage, which is weaker. A password can be added later
+// (Settings > Security); sync and backups need one, since the device key never leaves the device.
+const devH = () => window.webkit?.messageHandlers?.folioDevice;
+const WEB_KEY = 'alcove.devicekey';
+const NO_DEV = { available: false, stored: false, presence: false, canPresence: false, bio: false };
+let dev = { ...NO_DEV }, devBusy = false, devAuto = true, adoptDev = false;
+const hasPw = () => !!keyring?.wrap;
+const noLock = () => dev.stored && !dev.presence;
+const presenceWord = () => dev.bio ? `${BIO} or your ${PHONE ? 'passcode' : 'Mac password'}` : PHONE ? 'your passcode' : 'your Mac password';
+const presenceLabel = () => dev.bio ? `${BIO} or ${PHONE ? 'Passcode' : 'Mac Password'}` : PHONE ? 'iPhone Passcode' : 'Mac Password';
+function webStorageOK() { try { localStorage.setItem('alcove.t', '1'); localStorage.removeItem('alcove.t'); return true; } catch { return false; } }
+async function devStatus() {
+  const h = devH(), bio = !!(await bioStatus()).available;
+  if (h) {
+    try { const st = (await h.postMessage({ op: 'status' })) || {}; dev = { available: !!st.available, stored: !!st.stored, presence: !!st.presence, canPresence: !!st.canPresence, bio }; }
+    catch { dev = { ...NO_DEV, bio }; }
+  } else if (store && !store.native && store.persistent && webStorageOK()) {
+    let k = null; try { k = localStorage.getItem(WEB_KEY); } catch { /* blocked */ }
+    dev = { ...NO_DEV, available: true, stored: !!k, web: true };
+  } else dev = { ...NO_DEV, bio };
+  return dev;
+}
+async function devSave(presence) {
+  const raw = cipher.exportRaw(); const key = C.b64e(raw); raw.fill(0);
+  const h = devH(); let ok;
+  if (h) ok = !!(await h.postMessage({ op: 'save', key, presence: !!presence }));
+  else { localStorage.setItem(WEB_KEY, key); ok = true; }
+  await devStatus(); return ok;
+}
+async function devLoad() { const h = devH(); if (h) return h.postMessage({ op: 'load' }); try { return localStorage.getItem(WEB_KEY); } catch { return null; } }
+async function devForget() {
+  const h = devH();
+  if (h) { try { await h.postMessage({ op: 'forget' }); } catch { /* nothing kept */ } }
+  else { try { localStorage.removeItem(WEB_KEY); } catch { /* blocked */ } }
+  dev.stored = false; dev.presence = false;
+}
+// Is this the key for these notes? The keyring's check says so; older keyrings are tested against a few records.
+async function fits(c) {
+  const r = await C.keyFits(keyring, c); if (r !== null) return r;
+  const recs = await store.all(); if (!recs.length) return true;
+  for (const x of recs.slice(0, 8)) { try { await C.openJSON(c, x, C.itemAD(x.id)); return true; } catch { /* try the next one */ } }
+  return false;
+}
+async function devUnlock() {
+  if (devBusy || cipher || !keyring) return;
+  devBusy = true;
+  try {
+    const k = await devLoad();
+    if (!k) return; // cancelled, or nothing kept
+    const raw = C.b64d(k); const c = await C.makeCipher(keyring.suite, raw); raw.fill(0);
+    if (!(await fits(c))) { c.wipe(); return devFailed(`The key on this ${here()} doesn't match these notes.`); }
+    cipher = c; await loadAll(); enterApp();
+  } catch (e) { devFailed(e?.message || String(e)); }
+  finally { devBusy = false; }
+}
+function devFailed(text) {
+  if (hasPw()) { showLock('unlock'); $('#lockmsg').textContent = `${text} Enter your password.`; return; }
+  $('#lockmsg').textContent = `${text} Try again, or restore a backup.`;
+  if (!$('#restore')) $('#lockfields').insertAdjacentHTML('beforeend', linkBtn('restore', 'Restore a Backup') + linkBtn('reset', 'Erase and Start Over'));
+  $('#restore').onclick = () => restoreFromStart(); $('#reset').onclick = eraseFromLock;
+}
+addEventListener('focus', () => { if (!cipher && keyring && lockMode === 'device' && dev.stored && !$('#lock').classList.contains('hidden') && !document.querySelector('#scrim')) devUnlock(); });
+// The first screen's Restore a Backup: the backup's notes and password become this install's, and the key is kept on this device.
+function pickFile(accept) { return new Promise(res => { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = accept; inp.onchange = () => res(inp.files[0] || null); inp.click(); }); }
+async function readBackup(file) {
+  let b; try { b = JSON.parse(await file.text()); } catch { return null; }
+  return b?.format === 'folio-backup' && b.keyring?.wrap && Array.isArray(b.items) ? b : null;
+}
+async function restoreFromStart() {
+  const msg = $('#lockmsg'); msg.textContent = '';
+  const file = await pickFile('.json,application/json'); if (!file) return;
+  const b = await readBackup(file); if (!b) { msg.textContent = "That file isn't an Alcove backup."; return; }
+  if (b.keyring.suite === 'xchacha20poly1305' && !hasSodium) { msg.textContent = 'The encryption library failed to load. Reload and try again.'; return; }
+  let bc = null;
+  const fields = Object.assign([{ id: 'pw', label: "The backup's password", type: 'password' }], { validate: async v => { try { bc = await C.openKeyring(b.keyring, v.pw); return null; } catch (e) { return e.message === 'Wrong password' ? "That password didn't open this backup." : e.message; } } });
+  const v = await dialog({ title: 'Restore a Backup', text: `Alcove opens the notes in ${file.name}. Enter the password the backup was made with.`, fields, ok: 'Restore' });
+  if (!v || !bc) return;
+  try {
+    await store.wipe(); await bioOff(); await devForget();
+    for (const rec of b.items) if (rec?.id) await store.put(rec);
+    keyring = b.keyring; cipher = bc; await store.setMeta('keyring', keyring);
+    await loadAll();
+    startInfo = { day: dayKey(new Date()) }; try { await store.setMeta('start', startInfo); } catch { /* storage may be blocked */ }
+    enterApp(); await adoptDevice();
+    toast(`Your notes are back. The backup's password now opens them on a new device or from sync.`);
+  } catch (e) { cipher = null; keyring = null; msg.textContent = e?.message || String(e); }
 }
 // ---------- Touch ID (Mac app only) ----------
 // When it's on, the Mac app keeps a sealed copy of your data key that only a fingerprint can open.
@@ -330,7 +482,7 @@ async function bioEnable() {
 }
 // Straight after a new password is made: offer Face ID or Touch ID now, so it isn't left for Settings.
 async function offerBio() {
-  if (!bioH() || !cipher || document.querySelector('#scrim')) return;
+  if (!bioH() || !cipher || dev.stored || document.querySelector('#scrim')) return;
   const st = await bioStatus(); if (!st.available || st.enabled) return;
   const v = await dialog({ title: `Unlock with ${BIO}?`, text: `Open Alcove with ${BIO === 'Face ID' ? 'your face' : 'your fingerprint'} instead of typing your password each time. Your password still works, and you can change this in Settings, under Security.`, ok: `Use ${BIO}`, cancel: 'Not Now' });
   if (!v || !cipher) return;
@@ -344,15 +496,14 @@ async function bioUnlock() {
     const b = await h.postMessage({ op: 'unlock' });
     if (!b) return; // cancelled: the password still works
     const raw = C.b64d(b); const c = await C.makeCipher(keyring.suite, raw); raw.fill(0);
-    const recs = await store.all(); let ok = !recs.length;
-    for (const r of recs.slice(0, 8)) { try { await C.openJSON(c, r, C.itemAD(r.id)); ok = true; break; } catch { /* try the next one */ } }
+    const ok = await fits(c);
     if (!ok) { c.wipe(); await bioOff(); $('#bio')?.remove(); if (msg) msg.textContent = `${BIO} didn't match these notes, so it's turned off. Enter your password.`; return; }
     cipher = c; await loadAll(); enterApp();
   } catch (e) { $('#bio')?.remove(); if (msg) msg.textContent = e?.message || String(e); }
   finally { bioBusy = false; }
 }
 addEventListener('focus', () => { if (!cipher && keyring && $('#bio') && !document.querySelector('#scrim')) bioUnlock(); });
-function busy(on, label) { const b = $('#go'); if (!b) return; b.disabled = on; if (on) { b.dataset.l = b.textContent; b.textContent = label; } else if (b.dataset.l) b.textContent = b.dataset.l; }
+function busy(on, label) { const b = $('#go'); if (!b) return; b.disabled = on; if (on) { b.dataset.l = b.innerHTML; b.textContent = label; } else if (b.dataset.l) { b.innerHTML = b.dataset.l; delete b.dataset.l; } }
 
 async function loadAll() {
   items.clear(); let bad = 0;
@@ -403,13 +554,13 @@ async function lock() {
   cipher.wipe(); cipher = null; items.clear(); sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
   $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; calMonth = null;
   $('#banner')?.remove(); closePop(); document.querySelectorAll('#scrim').forEach(s => s.remove());
-  clearInterval(ticker); shareForgetKeys(); showLock('unlock');
+  clearInterval(ticker); shareForgetKeys(); devAuto = false; showLock(dev.stored ? 'device' : 'unlock');
 }
 
 function tick() {
   if (!cipher) return;
   const s = settings();
-  if (s.autolock && Date.now() - lastActive > s.autolock * 60000) return lock();
+  if (s.autolock && !noLock() && Date.now() - lastActive > s.autolock * 60000) return lock();
   if (++shareTicks % 2 === 0) sharePass();
   keepStart();
   const now = Date.now();
@@ -459,16 +610,93 @@ const PREV_WELCOME = `<p>Folio is a private place for your notes. Everything you
 const OLD_IDEAS = `<p>A few things I want to try this month:</p><ul class="checklist"><li data-checked="false">Kettlebell complex, three rounds</li><li data-checked="false">Read the FAIR book chapter on loss magnitude</li><li data-checked="false">Sketch the camper wiring diagram</li></ul><p>Sample note. Delete it whenever you like.</p>`;
 const OLD_DAILY = `<p>This is today's daily note. Click any day in the calendar to open or start that day's note.</p><ul class="checklist"><li data-checked="false">Write three things on my mind</li></ul>`;
 
-// A new notebook starts clean: Daily Notes, Personal, Work and Templates, and one short welcome note.
+// A new install opens on today's page, which shows Alcove around: the calendar, a checklist, a link, tags and ⌘K.
+// Beside it, Getting Started holds a note about privacy and three short examples, all marked example so Remove Examples
+// can clear them in one go. Daily Notes and Templates are made as usual.
+const exLink = (id, title) => `<a class="wikilink" data-note="${id}">${title}</a>`;
+function tourHTML(ids) {
+  const cal = PHONE
+    ? `<p>Swipe in from the right edge to see the calendar. It holds every day you write, so you can tap a date to look back or plan ahead. A small dot marks each day with a note, and the month and year at the top open pages of their own.</p>`
+    : `<p>The calendar beside this note holds every day you write. Click a date to look back or plan ahead. A small dot marks each day with a note, and the month and year at the top open pages of their own. Show or hide the calendar with the button at the top right.</p>`;
+  const find = PHONE
+    ? `<p>Tap the ⌘ button at the top of the sidebar to jump to any note, or to do almost anything: make a note, change the theme, open Settings. Start typing and Alcove finds it.</p>`
+    : `<p>Press <b>⌘K</b> to jump to any note, or to do almost anything: make a note, change the theme, open Settings. Start typing and Alcove finds it.</p>`;
+  return `<p>This is today's page. Each day begins with a clean one, ready for plans, passing thoughts and anything worth keeping. Tomorrow, a fresh page will be waiting.</p>
+<h2>Your days, side by side</h2>${cal}
+<h2>Things to do</h2><ul class="checklist"><li data-checked="true">Open Alcove</li><li data-checked="false">${PHONE ? 'Tap' : 'Click'} this box when it's done</li><li data-checked="false">Type <code>[]</code> and a space to start a checklist of your own</li></ul>
+<h2>Thoughts that connect</h2><p>Type <code>[[</code> to link one note to another. This one leads to ${exLink(ids.priv, 'A Private Place to Think')}, about how Alcove keeps your words yours.</p>
+<p>Tags gather related notes from any notebook. ${exLink(ids.trip, 'Weekend Away')} and ${exLink(ids.read, 'Reading List')} each carry one. Add your own in the tag field under a note's title, and find them all in the sidebar.</p>
+<h2>Anything, in a few keystrokes</h2>${find}
+<hr><p><i>That's all there is to it. Clear this page and make today yours. The examples live in Getting Started, and Remove Examples ${PHONE ? 'in Settings' : 'in ⌘K'} clears them away whenever you like.</i></p>`;
+}
+function privacyHTML() {
+  const open = dev.stored && dev.canPresence ? `Alcove can ask for ${presenceWord()} each time it opens. Choose how in Settings, under Security.`
+    : dev.stored ? 'The key that opens Alcove stays on this device and never leaves it.'
+    : 'Alcove opens only with your password.';
+  return `<p><b>al·cove</b> <i>noun</i><br>A small, sheltered space set back from a larger room. A quiet corner of your own.</p>
+<p>Everyone needs somewhere to think out loud. A place where half-formed ideas can rest until they're ready, where worries can be set down for a while, and where nobody reads over your shoulder. Alcove is that place.</p>
+<h2>Kept with you</h2><p>Your notes live on your own devices, not on someone else's server. There's no account to create, no ads, and nothing watching what you write.</p>
+<h2>Sealed as you write</h2><p>Every note is encrypted the moment it's saved. To anyone but you, the file that holds your notes reads as noise.</p>
+<h2>Carried quietly between devices</h2><p>Turn on iCloud sync and your notes travel between your Mac and iPhone through your own iCloud Drive, still sealed along the way. Apple carries them, but only you can read them.</p>
+<h2>A second lock for what matters most</h2><p>Put any note in your private vault and it gets a password of its own, opened only when you need it.</p>
+<h2>Only you hold the key</h2><p>${open} If you add a password, for sync or backups, keep it somewhere safe. Nobody can reset it for you, and that's the point.</p>
+<hr><p><i>Your thoughts should be safe, secure and yours alone. Welcome to your alcove.</i></p>`;
+}
+const TRIP_HTML = `<p><b>Friday to Sunday</b>, somewhere quiet with a trail and a good breakfast.</p>
+<h2>Pack</h2><ul class="checklist"><li data-checked="true">Phone charger</li><li data-checked="false">Hiking boots</li><li data-checked="false">Rain jacket</li><li data-checked="false">Camera</li><li data-checked="false">Snacks for the drive</li></ul>
+<h2>Plan</h2><ul><li>Friday: leave after lunch, dinner in town</li><li>Saturday: trail at sunrise, then the farmers market</li><li>Sunday: slow breakfast, home by evening</li></ul>
+<p><i>This note has a reminder for Friday morning. Find it with the bell, or under Reminders in the sidebar.</i></p>`;
+const READ_HTML = `<p>Books I want to get to, in no particular order.</p>
+<ul class="checklist"><li data-checked="true">Four Thousand Weeks, by Oliver Burkeman</li><li data-checked="false">The Creative Act, by Rick Rubin</li><li data-checked="false">Deep Work, by Cal Newport</li><li data-checked="false">The Overstory, by Richard Powers</li><li data-checked="false">A Psalm for the Wild-Built, by Becky Chambers</li></ul>
+<p><i>Start a page for each book with the Book Notes template, in the Templates notebook.</i></p>`;
+const MEET_HTML = d => `<p><b>Date:</b> ${d}</p><p><b>Attendees:</b> Sam, Priya, Jordan</p>
+<h2>Agenda</h2><ul><li>Where the launch stands</li><li>What's blocking the beta</li></ul>
+<h2>Notes</h2><p>Design is done. Two bugs left before the beta, both small.</p>
+<h2>Decisions</h2><ul><li>Beta goes out next Tuesday</li></ul>
+<h2>Action Items</h2><ul class="checklist"><li data-checked="false">Sam: fix the two beta bugs</li><li data-checked="false">Priya: draft the announcement</li><li data-checked="false">Jordan: line up five beta testers</li></ul>
+<p><i>Made from the Meeting Notes template. Use Insert Template on any note to start from one.</i></p>`;
 function seed() {
-  const now = Date.now();
+  const now = Date.now(), today = dayKey(new Date()), ex = { example: true };
   const nbj = { id: C.uid(), type: 'notebook', title: 'Daily Notes', parentId: null, createdAt: now };
   const nbd = { id: C.uid(), type: 'notebook', title: 'Daily', parentId: nbj.id, createdAt: now };
-  const nbp = { id: C.uid(), type: 'notebook', title: 'Personal', parentId: null, createdAt: now };
-  const nbw = { id: C.uid(), type: 'notebook', title: 'Work', parentId: null, createdAt: now };
-  [nbj, nbd, nbp, nbw].forEach(save);
-  save({ id: C.uid(), type: 'settings', autolock: 15, vaultTimeout: 10, trashDays: 7, sort: 'edited', expanded: [nbj.id], shortcuts: [], sideTab: 'home', dailyNb: nbd.id, journalNb: nbj.id, listMode: 'cards', tidy: 1 });
-  save({ id: C.uid(), type: 'note', title: 'Welcome to Alcove', html: WELCOME_HTML, text: new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent, notebooks: [], tags: [], color: 'blue', favorite: false, pinned: true, locked: false, createdAt: now, updatedAt: now, deletedAt: null });
+  const nbg = { id: C.uid(), type: 'notebook', title: 'Getting Started', parentId: null, createdAt: now, ...ex };
+  [nbj, nbd, nbg].forEach(save);
+  save({ id: C.uid(), type: 'settings', autolock: 15, vaultTimeout: 10, trashDays: 7, sort: 'edited', expanded: [nbj.id], shortcuts: [{ kind: 'notebook', id: nbg.id }], sideTab: 'home', dailyNb: nbd.id, journalNb: nbj.id, listMode: 'cards', tidy: 1, calOpen: !PHONE, examples: true });
+  const tag = title => { const t = { id: C.uid(), type: 'tag', title, ...ex }; save(t); return t.id; };
+  const [travel, reading, work] = ['travel', 'reading', 'work'].map(tag);
+  const note = (title, html, extra) => { const n = blankNote({ title, html, text: htmlText(html), notebooks: [nbg.id], ...ex, ...extra }); save(n); return n; };
+  const priv = note('A Private Place to Think', privacyHTML(), { pinned: true, favorite: true, color: 'blue' });
+  const trip = note('Weekend Away', TRIP_HTML, { tags: [travel], color: 'green' });
+  const read = note('Reading List', READ_HTML, { tags: [reading], color: 'purple' });
+  note('Team Check-In', MEET_HTML(fmtDate(new Date(), appDateFmt())), { tags: [work], color: 'orange' });
+  const fri = new Date(); fri.setDate(fri.getDate() + ((5 - fri.getDay() + 7) % 7 || 7)); fri.setHours(9, 0, 0, 0);
+  save({ id: C.uid(), type: 'reminder', done: false, noteId: trip.id, createdAt: now, title: 'Pack for the weekend', at: fri.getTime(), repeat: 'none', ...ex });
+  const tour = tourHTML({ priv: priv.id, trip: trip.id, read: read.id });
+  save(blankNote({ title: dailyTitle(today), daily: today, html: tour, text: htmlText(tour), notebooks: [nbd.id], seedWords: wordsOf(tour), ...ex }));
+}
+// Remove Examples: the example notes go to Trash, and the example notebook, tags and reminder go once nothing else uses them.
+// Today's tour page stays if you wrote in it (ticking its boxes doesn't count).
+const hasExamples = () => !!settings()?.examples && alive().some(n => n.example);
+const wordsOf = h => htmlText(h || '').replace(/\s+/g, ' ').trim();
+function removeExamples() {
+  const s = settings(), now = Date.now(); let c = 0;
+  for (const n of alive().filter(n => n.example)) {
+    if (n.daily && wordsOf(n.html) !== n.seedWords) { delete n.example; delete n.seedWords; save(n); continue; }
+    n.deletedAt = now; save(n); c++;
+  }
+  const used = id => alive().some(n => n.notebooks.includes(id) || n.tags.includes(id)) || all('notebook').some(x => x.parentId === id);
+  for (const r of all('reminder').filter(r => r.example)) removeItem(r.id);
+  for (const t of all('tag').filter(t => t.example)) if (!used(t.id)) { removeItem(t.id); dropShortcut(t.id); }
+  for (const nb of all('notebook').filter(x => x.example)) if (!used(nb.id)) {
+    for (const n of notes().filter(n => n.notebooks.includes(nb.id))) { n.notebooks = n.notebooks.filter(x => x !== nb.id); save(n); }
+    removeItem(nb.id); dropShortcut(nb.id);
+    s.expanded = (s.expanded || []).filter(x => x !== nb.id);
+    for (const k of ['defaultNb', 'homepage']) if (s[k] === nb.id) s[k] = '';
+  }
+  s.examples = false; save(s);
+  if (sel && items.get(sel)?.deletedAt) sel = null;
+  if (view.kind === 'notebook' && !items.has(view.id)) view = homeView();
+  renderAll(); toast(c ? `Examples removed. They stay in Trash for a while if you want one back.` : 'Examples removed.');
 }
 
 // One-time tidy for notebooks made by earlier versions: removes the sample notes, tags and the
@@ -2237,9 +2465,24 @@ async function showText(name, text) {
     f.querySelector('.acts').append(b);
   } });
 }
+// Adds a password to an install that started without one. Returns true when it was added.
+async function addPassword(title, text, ok = 'Add Password') {
+  const fl = Object.assign([{ id: 'a', label: 'Password', type: 'password' }, { id: 'b', label: 'Confirm Password', type: 'password' }], { validate: v => v.a.length < 8 ? 'Use at least 8 characters.' : v.a !== v.b ? "The passwords don't match." : null });
+  const v = await dialog({ title, text, fields: fl, ok });
+  if (!v || !cipher) return false;
+  keyring = await C.rewrapKeyring(keyring, cipher, v.a); await store.setMeta('keyring', keyring);
+  return true;
+}
 async function exportBackup() {
   await commitBody(); await flush();
-  const backup = { format: 'folio-backup', v: 1, exportedAt: new Date().toISOString(), keyring, items: await store.all() };
+  let kr = keyring;
+  if (!hasPw()) {
+    const fl = Object.assign([{ id: 'a', label: 'Backup Password', type: 'password' }, { id: 'b', label: 'Confirm Password', type: 'password' }], { validate: v => v.a.length < 8 ? 'Use at least 8 characters.' : v.a !== v.b ? "The passwords don't match." : null });
+    const v = await dialog({ title: 'Choose a Backup Password', text: "The backup is locked with this password, and you'll need it to restore. Nobody can reset it for you.", fields: fl, ok: 'Export' });
+    if (!v) return;
+    kr = await C.rewrapKeyring(keyring, cipher, v.a);
+  }
+  const backup = { format: 'folio-backup', v: 1, exportedAt: new Date().toISOString(), keyring: kr, items: await store.all() };
   saveFile(`alcove-backup-${toLocalInput(Date.now()).slice(0, 10)}.json`, JSON.stringify(backup));
 }
 function restoreBackup() {
@@ -2247,7 +2490,7 @@ function restoreBackup() {
   inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return;
     let b; try { b = JSON.parse(await f.text()); } catch { return toast("That file isn't an Alcove backup."); }
-    if (b?.format !== 'folio-backup' || !b.keyring || !Array.isArray(b.items)) return toast("That file isn't an Alcove backup.");
+    if (b?.format !== 'folio-backup' || !b.keyring?.wrap || !Array.isArray(b.items)) return toast("That file isn't an Alcove backup.");
     let bc = null;
     const fields = [{ id: 'pw', label: "The backup's password", type: 'password' }];
     fields.validate = async v => { try { bc = await C.openKeyring(b.keyring, v.pw); return null; } catch (e) { return e.message === 'Wrong password' ? "That password didn't open this backup." : e.message; } };
@@ -2332,8 +2575,12 @@ async function syncSetup() {
   try { info = await syncCall('choose'); } catch (e) { return dialog({ title: "Couldn't Use That Folder", text: e?.message || String(e), ok: 'OK', cancel: null }); }
   if (!info) return false;
   if (info.state === 'empty') {
-    const v = await dialog({ title: 'Turn On iCloud Drive Sync?', text: `Alcove will keep an encrypted copy of your notes in ${info.folder}. Turn on sync on your ${OTHER} and pick the same folder to see your notes there too.`, ok: 'Turn On' });
-    if (!v) return false;
+    if (!hasPw()) {
+      if (!(await addPassword('Turn On iCloud Drive Sync?', `Alcove will keep an encrypted copy of your notes in ${info.folder}. Choose a password: your ${OTHER} asks for it once, to open your notes there. Nobody can reset it for you, so keep it somewhere safe.`, 'Turn On'))) return false;
+    } else {
+      const v = await dialog({ title: 'Turn On iCloud Drive Sync?', text: `Alcove will keep an encrypted copy of your notes in ${info.folder}. Turn on sync on your ${OTHER} and pick the same folder to see your notes there too.`, ok: 'Turn On' });
+      if (!v) return false;
+    }
     await commitBody(); await flush();
     return syncStart();
   }
@@ -2359,7 +2606,9 @@ async function syncJoin(remoteKeyring, recs, info) {
   for (const o of keep) await store.put({ id: o.id, ...(await C.sealJSON(rc, o, C.itemAD(o.id))) });
   for (const id of drop) await store.del(id);
   await store.setMeta('keyring', remoteKeyring);
+  const hadDev = dev.stored, pres = dev.presence;
   keyring = remoteKeyring; cipher.wipe(); cipher = rc; dirty.clear();
+  if (hadDev) { let kept = false; try { kept = await devSave(pres); } catch { kept = false; } if (!kept) await devForget(); }
   lockVault(true); items.clear();
   for (const [id, o] of theirs) items.set(id, o);
   for (const o of keep) items.set(o.id, o);
@@ -2367,7 +2616,7 @@ async function syncJoin(remoteKeyring, recs, info) {
   sel = null; tabs = []; act = -1; loadedId = null; $('#tabbar').innerHTML = '';
   enterApp();
   const ok = await syncStart(true);
-  if (ok) toast(`Notes combined. Use your other device's password from now on${(await bioStatus()).available ? `, and turn ${BIO} on again in Settings` : ''}.`);
+  if (ok) toast(dev.stored ? 'Notes combined. Your other device\'s password now opens them on a new device.' : `Notes combined. Use your other device's password from now on${(await bioStatus()).available ? `, and turn ${BIO} on again in Settings` : ''}.`);
   return ok;
 }
 
@@ -2394,8 +2643,11 @@ function syncMergePlan(theirs) {
   const tNotes = T.filter(o => o.type === 'note' && !o.deletedAt);
   const sameList = (a, b) => a.length === b.length && a.every(x => b.includes(x));
   const keep = [], drop = [];
+  const exDrop = new Set(tNotes.length ? [...items.values()].filter(o => o.type === 'note' && o.example && !o.locked && o.updatedAt === o.createdAt).map(o => o.id) : []);
+  const usedHere = id => [...items.values()].some(n => n.type === 'note' && !exDrop.has(n.id) && ((n.notebooks || []).includes(id) || (n.tags || []).includes(id)));
   for (const o of items.values()) {
     let c = o;
+    if (tNotes.length && o.example && (exDrop.has(o.id) || ((o.type === 'notebook' || o.type === 'tag') && !usedHere(o.id)) || (o.type === 'reminder' && exDrop.has(o.noteId)))) { drop.push(o.id); continue; }
     if (map.has(o.id) || (o.type === 'settings' && ts) || (o.type === 'vault' && T.some(x => x.type === 'vault'))) { drop.push(o.id); continue; }
     if (o.type === 'note') {
       c = { ...o, notebooks: (o.notebooks || []).map(R), tags: (o.tags || []).map(R) };
@@ -2423,14 +2675,15 @@ async function syncJoinFromLock() {
   let info;
   try { info = await syncCall('choose'); } catch (e) { msg.textContent = e?.message || String(e); return; }
   if (!info) return;
-  if (info.state !== 'existing' || !info.keyring) { msg.textContent = 'That folder has no Alcove notes yet. Create your password here, then turn on sync in Settings, under Data.'; return; }
+  if (info.state !== 'existing' || !info.keyring) { msg.textContent = 'That folder has no Alcove notes yet. Choose Start Writing, then turn on sync in Settings, under Data.'; return; }
   busy(true, 'Getting your notes…');
   try {
     await syncCall('start');
     keyring = await store.getMeta('keyring');
     if (!keyring) throw new Error("Alcove couldn't read the password file in that folder.");
-    showLock('unlock');
-    $('#locktext').textContent = 'Enter the password you use on your other device.';
+    adoptDev = true; showLock('unlock');
+    $('#locktext').textContent = 'Enter the password you chose for sync on your other device.';
+    $('#reset')?.remove();
   } catch (e) { msg.textContent = e?.message || String(e); }
   finally { busy(false); }
 }
@@ -2464,7 +2717,9 @@ async function syncOff() {
 // ---------- settings ----------
 async function openSettings(pane) {
   const direct = !!pane; pane ||= 'general';
-  const s = settings(); const vm = vaultMeta(); const bio = await bioStatus(); const upd = await updStatus(); const sy = syncH() ? await syncStatus() : null;
+  const s = settings(); const vm = vaultMeta(); const bio = await bioStatus(); const upd = await updStatus(); const sy = syncH() ? await syncStatus() : null; await devStatus();
+  const openMode = dev.stored ? (dev.presence ? 'presence' : 'none') : 'password';
+  const openOpts = [...(dev.canPresence ? [['presence', presenceLabel()]] : []), ['none', 'Nothing, Just Open'], ...(hasPw() ? [['password', 'My Alcove Password']] : [])];
   const opt = (id, val, list) => `<select id="${id}">${list.map(([v, l]) => `<option value="${v}" ${v == val ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const sw = (id, on, label) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} aria-label="${esc(label || '')}"><span></span></label>`;
   const line = (label, help, ctrl, extra = '') => `<div class="line"${extra}><div>${label}${help ? `<small>${help}</small>` : ''}</div>${ctrl}</div>`;
@@ -2496,6 +2751,7 @@ async function openSettings(pane) {
   ${line('Note to Open', 'Search for the note Alcove opens', `<button type="button" class="btn npbtn" id="s_startfile">${esc(items.get(s.startFile)?.title || (s.startFile && items.get(s.startFile) ? 'Untitled' : 'No note chosen'))}</button>`, (s.startOpen || 'daily') === 'file' ? ' id="s_startfrow"' : ' id="s_startfrow" hidden')}
   ${line('Only the First Time Each Day', 'On: the first time you open Alcove each day. Later that day Alcove goes back to the note you had open. Off: every time you unlock Alcove.', sw('s_startonce', s.startOnce !== false, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
   ${line('Default Notebook', 'New notes made outside a notebook go here', opt('s_defnb', defaultNb() || '', [['', 'None'], ...nbList]))}
+  ${hasExamples() ? line('Examples', 'The sample notes in Getting Started, and the tour on your first day', '<button type="button" class="btn" id="s_ex">Remove</button>') : ''}
   ${upd ? `${line('Updates', `<span id="s_updnote">${upd.ready ? `Version ${upd.ready} is ready.` : `You have version ${upd.version}.`}</span>`, upd.ready ? '<button type="button" class="btn" id="s_upd" data-ready>Reload Now</button>' : '<button type="button" class="btn" id="s_upd">Check Now</button>')}
   ${line('Check Automatically', 'Looks for a new version every few hours. GitHub only sees that a copy of Alcove checked, never your notes.', sw('s_updauto', !!upd.auto, 'Check for updates automatically'))}` : ''}`],
     ['appearance', 'Appearance', 'paint', `
@@ -2526,9 +2782,10 @@ async function openSettings(pane) {
   ${line('Starter Templates', 'Add back any of the starter templates you deleted', '<button type="button" class="btn" id="s_tadd">Add</button>')}
   <div class="vars"><b>Variables you can use in a template</b><code>{{title}}</code> the note's title<br><code>{{date}}</code> the note's date, or today, in your daily note format<br><code>{{date:YYYY-MM-DD}}</code> the date in any format<br><code>{{time}}</code> the time now, or <code>{{time:HH:mm}}</code><br><code>{{weekstart:MMM D}}</code> and <code>{{weekend:MMM D}}</code> the first and last day of the week<br><code>{{monday:MMM D}}</code> any day of the note's week</div>`],
     ['security', 'Security', 'shield', `
-  ${line('Lock Alcove After', 'You type your password again after this', opt('s_al', s.autolock, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [0, 'Never']]))}
-  ${bioH() ? line(`Unlock with ${BIO}`, bio.available ? `Use ${BIO === 'Face ID' ? 'your face' : 'your fingerprint'} instead of typing your password. The password still works.` : `${BIO} isn't set up on this ${DEV}`, bio.available ? sw('s_bio', bio.enabled, `Unlock with ${BIO}`) : '') : ''}
-  ${line('App Password', 'The password that opens Alcove', '<button type="button" class="btn" id="s_pw">Change</button>')}
+  ${dev.available ? line('Open Alcove With', dev.web ? 'In a browser, Alcove keeps its key in this browser' : `What Alcove asks for when it opens on this ${DEV}`, opt('s_open', openMode, openOpts)) : ''}
+  ${openMode === 'none' ? '' : line('Lock Alcove After', openMode === 'password' ? 'You type your password again after this' : `Then it asks for ${presenceWord()} again`, opt('s_al', s.autolock, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [0, 'Never']]))}
+  ${bioH() && openMode === 'password' ? line(`Unlock with ${BIO}`, bio.available ? `Use ${BIO === 'Face ID' ? 'your face' : 'your fingerprint'} instead of typing your password. The password still works.` : `${BIO} isn't set up on this ${DEV}`, bio.available ? sw('s_bio', bio.enabled, `Unlock with ${BIO}`) : '') : ''}
+  ${line(hasPw() ? 'App Password' : 'Password', hasPw() ? (openMode === 'password' ? 'The password that opens Alcove' : 'Opens your notes on a new device, and for iCloud sync') : 'None yet. iCloud sync asks you to add one, so your other devices can open your notes.', `<button type="button" class="btn" id="s_pw">${hasPw() ? 'Change' : 'Add'}</button>`)}
   ${line('Private Vault', vm ? 'A second password for locked notes' : 'Not set up yet', `<button type="button" class="btn" id="s_vault">${vm ? 'Lock now' : 'Set up'}</button>`)}
   ${line('Keep Vault Open For', 'After this, locked notes close again', opt('s_vt', s.vaultTimeout, [[1, '1 minute'], [5, '5 minutes'], [10, '10 minutes'], [30, '30 minutes'], [0, 'Until Alcove locks']]))}
 `],
@@ -2659,7 +2916,20 @@ async function openSettings(pane) {
       const { c } = addStarterTemplates(t); renderAll(); toast(c ? `Added ${c} template${c === 1 ? '' : 's'}` : 'All starter templates are already there');
     };
     // security + data
-    $f('#s_al').onchange = e => { s.autolock = +e.target.value; save(s); };
+    if ($f('#s_al')) $f('#s_al').onchange = e => { s.autolock = +e.target.value; save(s); };
+    if ($f('#s_open')) $f('#s_open').onchange = async e => {
+      const box = e.target, v = box.value; box.disabled = true;
+      try {
+        if (v === 'password') { await devForget(); toast('Alcove asks for your password when it opens.'); }
+        else {
+          if (!(await devSave(v === 'presence'))) { box.value = openMode; return; }
+          await bioOff(); toast(v === 'presence' ? `Alcove asks for ${presenceWord()} when it opens.` : 'Alcove opens without asking.');
+        }
+        f.close(); openSettings('security');
+      } catch (err) { box.value = openMode; toast(err?.message || String(err)); }
+      finally { box.disabled = false; }
+    };
+    if ($f('#s_ex')) $f('#s_ex').onclick = () => { f.close(); removeExamples(); };
     $f('#s_vt').onchange = e => { s.vaultTimeout = +e.target.value; save(s); if (vaultC) armVault(); };
     $f('#s_td').onchange = e => { s.trashDays = +e.target.value; save(s); };
     $f('#s_bk').onclick = exportBackup;
@@ -2687,6 +2957,7 @@ async function openSettings(pane) {
     f.querySelector('#s_vault').onclick = async () => { if (vm) { await commitBody(); lockVault(); f.close(); } else { f.close(); if (await ensureVault()) toast('Vault ready. Use the lock icon on a note.'); renderEditorIcons(); } };
     f.querySelector('#s_pw').onclick = async () => {
       f.close();
+      if (!hasPw()) { if (await addPassword('Add a Password', 'Use it to open your notes on a new device and to turn on iCloud sync. Nobody can reset it for you, so keep it somewhere safe.')) toast('Password added.'); return; }
       const fl = [{ id: 'o', label: 'Current Password', type: 'password' }, { id: 'a', label: 'New Password', type: 'password' }, { id: 'b', label: 'Confirm New Password', type: 'password' }];
       fl.validate = async v => { if (v.a.length < 8) return 'Use at least 8 characters.'; if (v.a !== v.b) return "The new passwords don't match."; try { (await C.openKeyring(keyring, v.o)).wipe(); } catch { return "Your current password didn't work."; } return null; };
       const v = await dialog({ title: 'Change Password', fields: fl, ok: 'Change Password' });
@@ -2697,7 +2968,7 @@ async function openSettings(pane) {
       f.close();
       const v = await dialog({ title: 'Erase everything?', text: 'All notes, notebooks, tags and reminders in this browser will be deleted. Encrypted backups you exported are not affected.', fields: [{ id: 'sure', label: 'I understand this cannot be undone', type: 'checkbox' }], ok: 'Erase everything', danger: true });
       if (!v?.sure) return;
-      clearInterval(ticker); lockVault(true); cipher.wipe(); cipher = null; items.clear(); dirty.clear(); sel = null; await store.wipe(); await bioOff(); keyring = null; applyTheme(); $('#banner')?.remove(); showLock('setup');
+      clearInterval(ticker); lockVault(true); cipher.wipe(); cipher = null; items.clear(); dirty.clear(); sel = null; await store.wipe(); await bioOff(); await devForget(); keyring = null; applyTheme(); $('#banner')?.remove(); showLock('setup');
     };
   } }).then(() => { setPlace = null; store.setMeta('resumeSettings', null).catch(() => {}); });
 }
@@ -3514,6 +3785,7 @@ function commandList() {
   add('newrem', 'Create New Reminder', 'Create', () => editReminder(null, null), { icon: 'bell' });
   // Security
   add('lock', 'Lock Alcove', 'Security', lock, { icon: 'lock' });
+  add('examples', 'Remove Examples', 'Notes', removeExamples, { icon: 'trash', when: hasExamples() });
   add('lockvault', 'Lock Vault Now', 'Security', async () => { await commitBody(); lockVault(); }, { icon: 'lock', when: !!vaultC });
   add('vault', vaultMeta() ? 'Unlock Vault' : 'Set Up Vault', 'Security', async () => { if (await ensureVault()) { toast(vaultMeta() ? 'Vault open' : 'Vault ready'); renderEditor(); } }, { icon: 'unlock', when: !vaultC });
   // Data
@@ -3811,5 +4083,6 @@ if (PHONE) {
   if (keyring && keyring.suite === 'xchacha20poly1305' && !hasSodium) {
     $('#locktext').textContent = 'The encryption library failed to load, so your notes can’t be opened right now. Reload to try again.'; return;
   }
-  showLock(keyring ? 'unlock' : 'setup');
+  await devStatus();
+  showLock(!keyring ? 'setup' : dev.stored ? 'device' : 'unlock');
 })();

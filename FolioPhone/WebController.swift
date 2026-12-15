@@ -6,6 +6,7 @@ import WebKit
 ///   folioStore  reads and writes sealed records in the SQLite database
 ///   folioSave   saves an export or backup through the Files app
 ///   folioBio    Face ID or Touch ID unlock (see BiometricUnlock.swift)
+///   folioDevice the key that opens Alcove without a password (see DeviceKey.swift)
 ///   folioUpdate checks GitHub for a newer interface (see Updater.swift, shared with the Mac app)
 ///   folioSync   iCloud Drive sync: picks the folder, starts and stops it (see SyncEngine.swift)
 ///   folioShare  shared notes: one file each in a shared iCloud Drive folder (see SharedNotes.swift)
@@ -19,6 +20,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     private let database: Database
     private let files: BundleSchemeHandler
     private let bio = BiometricUnlock()
+    private let device = DeviceKey()
     let updater: Updater
     let sync: SyncEngine
     private let shared = SharedNotes()
@@ -42,7 +44,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
 
-        for handler in ["folioStore", "folioSave", "folioBio", "folioUpdate", "folioSync", "folioShare"] {
+        for handler in ["folioStore", "folioSave", "folioBio", "folioDevice", "folioUpdate", "folioSync", "folioShare"] {
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: handler)
         }
         webView.navigationDelegate = self
@@ -191,6 +193,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         case "folioStore": store(body, replyHandler)
         case "folioSave": save(body, replyHandler)
         case "folioBio": biometric(body, replyHandler)
+        case "folioDevice": deviceCall(body, replyHandler)
         case "folioUpdate": update(body, replyHandler)
         case "folioSync": syncCall(body, replyHandler)
         case "folioShare": shareCall(body, replyHandler)
@@ -298,6 +301,39 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             reply(false, nil)
         default:
             reply(nil, "Unknown share call")
+        }
+    }
+
+    /// The key that opens Alcove without a password (see DeviceKey.swift).
+    private func deviceCall(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        switch body["op"] as? String ?? "" {
+        case "status":
+            reply(device.status(), nil)
+        case "save":
+            guard let base64 = body["key"] as? String, let key = Data(base64Encoded: base64), key.count == 32 else {
+                reply(nil, "Alcove couldn't keep its key: the key was missing.")
+                return
+            }
+            device.save(key: key, presence: body["presence"] as? Bool ?? false, reason: "protect your notes") { result in
+                switch result {
+                case .success(let on): reply(on, nil)
+                case .failure(let error): reply(nil, error.localizedDescription)
+                }
+            }
+        case "load":
+            device.load(reason: "open your notes") { result in
+                switch result {
+                case .success(let key):
+                    if let key = key { reply(key.base64EncodedString(), nil) } else { reply(NSNull(), nil) }
+                case .failure(let error):
+                    reply(nil, error.localizedDescription)
+                }
+            }
+        case "forget":
+            device.forget()
+            reply(true, nil)
+        default:
+            reply(nil, "Unknown device key call")
         }
     }
 

@@ -68,9 +68,11 @@ export async function makeCipher(suite, raw) {
 }
 
 const WRAP_AD = te.encode('folio:keyring:v1');
+const CHECK_AD = te.encode('folio:keyring-check:v1');
 const VAULT_AD = te.encode('folio:vault-check:v1');
 
 function preferred() { return sodium ? { suite: 'xchacha20poly1305', kdf: ARGON } : { suite: 'aes-256-gcm', kdf: PBKDF2 }; }
+const kdfFor = suite => suite === 'xchacha20poly1305' ? ARGON : PBKDF2;
 
 // Keyring: {v, suite, kdf, salt, wrap:{n,c}} — contains no plaintext, safe to store.
 export async function createKeyring(pw) {
@@ -96,13 +98,32 @@ export async function openKeyring(keyring, pw) {
 }
 
 // Re-wrap the same DEK under a new password. Records don't need re-encrypting.
+// Also adds a password to a keyring that had none (one kept by the device, below).
 export async function rewrapKeyring(keyring, cipher, newPw) {
+  const { nopw, ...rest } = keyring;
+  const kdf = keyring.kdf || kdfFor(keyring.suite);
   const salt = rand(16);
-  const kek = await deriveKey(newPw, salt, keyring.kdf);
+  const kek = await deriveKey(newPw, salt, kdf);
   const kc = await makeCipher(keyring.suite, kek); wipe(kek);
   const dek = cipher.exportRaw();
   const wrap = await kc.seal(dek, WRAP_AD); wipe(dek); kc.wipe();
-  return { ...keyring, salt: b64e(salt), wrap };
+  return { ...rest, kdf, salt: b64e(salt), wrap };
+}
+
+// A keyring with no password yet: a new install keeps its DEK on the device instead (the Mac and iPhone apps seal it
+// with the Secure Enclave, see DeviceKey.swift). check is 'ok' sealed with the DEK, so a key can be tested before use.
+// A password can be added later with rewrapKeyring.
+export async function createDeviceKeyring() {
+  const { suite } = preferred();
+  const dek = rand(32);
+  const cipher = await makeCipher(suite, dek); wipe(dek);
+  const check = await cipher.seal(te.encode('ok'), CHECK_AD);
+  return { keyring: { v: 1, suite, nopw: true, check }, cipher };
+}
+// Does this cipher hold the keyring's DEK? null when the keyring has no check to test against.
+export async function keyFits(keyring, cipher) {
+  if (!keyring?.check) return null;
+  try { await cipher.open(keyring.check, CHECK_AD); return true; } catch { return false; }
 }
 
 // Private vault: a second password whose key additionally encrypts locked notes.

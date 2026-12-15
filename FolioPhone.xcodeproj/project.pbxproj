@@ -32,9 +32,19 @@
 			path = BiometricUnlock.swift;
 			sourceTree = "<group>";
 		};
+		BBE8683DF082E44422BD8E2B = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = DeviceKey.swift;
+			sourceTree = "<group>";
+		};
 		B80AF731CCDDFDBDE307D812 = {
 			isa = PBXBuildFile;
 			fileRef = 28E6AF6BDC0461B8EB7622D8;
+		};
+		61308C1FE19B3ECF6C0E8AB0 = {
+			isa = PBXBuildFile;
+			fileRef = BBE8683DF082E44422BD8E2B;
 		};
 		CF488FD783EB28A744DD6204 = {
 			isa = PBXFileReference;
@@ -115,6 +125,7 @@
 				36056DE0BA9F49FD3700B378,
 				2531EA4BA25731D150841B31,
 				28E6AF6BDC0461B8EB7622D8,
+				BBE8683DF082E44422BD8E2B,
 				CF488FD783EB28A744DD6204,
 				D45C6A2AF1AEF1C9617AF88B,
 				9066BA378E2B652AA9066269,
@@ -158,6 +169,7 @@
 				B4D86D44E657176A843FB48F,
 				EEBE603E94D6897B935B9815,
 				B80AF731CCDDFDBDE307D812,
+				61308C1FE19B3ECF6C0E8AB0,
 				63D583A4FDBCC77D942A7DEA,
 				94D2257B1EE5472FE7B8C77A,
 				2A66F23BD550CB18E3874E33,
@@ -290,7 +302,7 @@
 				INFOPLIST_FILE = FolioPhone/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "Alcove uses Face ID to unlock your notes instead of your password, when you turn it on in Settings.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Alcove uses Face ID to open your notes, so only you can read them.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
@@ -324,7 +336,7 @@
 				INFOPLIST_FILE = FolioPhone/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Alcove;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "Alcove uses Face ID to unlock your notes instead of your password, when you turn it on in Settings.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Alcove uses Face ID to open your notes, so only you can read them.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
