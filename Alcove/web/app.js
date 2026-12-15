@@ -2115,6 +2115,20 @@ function toggleReturn(e) {
   }
   if (b !== li && (b.parentElement !== li || !b.matches('p,div'))) return false;
   e.preventDefault();
+  if (b === li && !Array.from(li.children).some(n => n.matches(toggleBlocks))) {
+    if (blankLine(li)) {
+      const list = li.parentElement, line = document.createElement('p');
+      leaveToggle(li, line); li.remove(); if (!list.children.length) list.remove(); finishLine(line);
+      return true;
+    }
+  }
+  if (b === li) {
+    const head = document.createRange(); head.setStart(li, 0); head.setEnd(sel.anchorNode, sel.anchorOffset);
+    if (!head.toString().replace(/\u200b/g, '') && !head.cloneContents().querySelector?.('img,a[data-file]')) {
+      const above = document.createElement('li'); above.append(document.createElement('br'));
+      li.before(above); bodyChanged(); return true;
+    }
+  }
   li.removeAttribute('data-open');
   if (b !== li && !b.nextSibling && blankLine(b)) {
     leaveToggle(li, b);
@@ -2142,8 +2156,9 @@ function changeIndent(cmd) {
   if (getSelection().isCollapsed && b?.matches('ul.toggle > li')) {
     const list = b.parentElement, prev = b.previousElementSibling, parent = list.parentElement;
     if (cmd === 'indent' && prev) {
-      const inner = document.createElement('ul'); inner.className = 'toggle';
-      prev.removeAttribute('data-open'); prev.append(inner); inner.append(b);
+      let inner = prev.lastElementChild;
+      if (!inner?.matches('ul.toggle')) { inner = document.createElement('ul'); inner.className = 'toggle'; prev.append(inner); }
+      prev.removeAttribute('data-open'); inner.append(b);
     } else if (cmd === 'outdent' && parent.matches('ul.toggle > li')) {
       // Move later siblings with this item so their order is unchanged.
       if (b.nextElementSibling) {
@@ -2166,7 +2181,7 @@ function changeIndent(cmd) {
       const li = b.parentElement;
       // Keep the text after the caret in reading order when leaving mid-body.
       const after = [];
-      while (b.nextSibling) after.push(b.nextSibling);
+      for (let x = b.nextSibling; x; x = x.nextSibling) after.push(x);
       leaveToggle(li, b);
       b.after(...after);
       return;
@@ -4373,6 +4388,99 @@ window.folioWake = () => {
   if (keyring && $('#bio') && !document.querySelector('#scrim')) bioUnlock();
   return true;
 };
+if (PHONE) {
+  // Swipe a note in the list. Right: Pin or Unpin. Left: shows More and Delete; a long swipe left moves it to Trash.
+  const lb = $('#listbody');
+  let sw = null, shown = null, ate = 0;
+  const swipeable = () => !['trash', 'reminders', 'leaflets'].includes(view.kind);
+  function close(now) {
+    const o = shown; shown = null; if (!o) return;
+    o.bg.classList.remove('on');
+    if (now) { o.row.style.transform = ''; o.bg.remove(); return; }
+    o.row.classList.add('snap'); o.row.style.transform = '';
+    setTimeout(() => { o.row.classList.remove('snap'); o.bg.remove(); }, 220);
+  }
+  function backing(row, n) {
+    const bg = document.createElement('div'); bg.className = 'swbg';
+    Object.assign(bg.style, { top: row.offsetTop + 'px', height: row.offsetHeight + 'px', left: row.offsetLeft + 'px', width: row.offsetWidth + 'px' });
+    bg.innerHTML = `<button type="button" class="swpin">${ic('pin', 'currentColor', 18)}<span>${n.pinned ? 'Unpin' : 'Pin'}</span></button>`
+      + `<span class="swgap"></span><button type="button" class="swmore">${ic('vmore', 'currentColor', 18)}<span>More</span></button>`
+      + `<button type="button" class="swdel">${ic('trash', 'currentColor', 18)}<span>Delete</span></button>`;
+    row.before(bg);
+    return bg;
+  }
+  function pin(n) { n.pinned = !n.pinned; touch(n); renderAll(); toast(n.pinned ? 'Pinned' : 'Unpinned'); }
+  async function del(n) {
+    if (n.id === sel) { await commitBody(); return trashNote(n); }
+    n.deletedAt = Date.now(); save(n); renderAll();
+    toast('Moved to Trash', { label: 'Undo', run: () => { n.deletedAt = null; save(n); renderAll(); } });
+  }
+  async function more(anchor, n) {
+    const nbs = all('notebook').sort(byTitle);
+    menu(anchor, [
+      { label: 'Move to Notebook…', icon: ic('folder', 'currentColor', 15), act: () => menu(anchor, [
+        ...nbs.map(nb => ({ label: nb.title, check: n.notebooks.includes(nb.id), act: () => { n.notebooks = n.notebooks.includes(nb.id) ? n.notebooks.filter(x => x !== nb.id) : [...n.notebooks, nb.id]; touch(n); renderAll(); } })),
+        ...(nbs.length ? ['-'] : []),
+        { label: 'New Notebook…', act: async () => { const v = await dialog({ title: 'New Notebook', fields: [{ id: 't', label: 'Name' }], ok: 'Create' }); if (v?.t.trim()) { const nb = { id: C.uid(), type: 'notebook', title: v.t.trim(), parentId: null, createdAt: Date.now() }; save(nb); n.notebooks.push(nb.id); touch(n); renderAll(); } } }
+      ]) },
+      { label: 'Add Tag…', icon: ic('hash', 'currentColor', 15), act: async () => {
+        const v = await dialog({ title: 'Add Tag', fields: [{ id: 't', label: 'Tag' }], ok: 'Add' });
+        const name = v?.t.trim().replace(/^#/, ''); if (!name) return;
+        const t = tagByName(name); if (!n.tags.includes(t.id)) { n.tags.push(t.id); touch(n); } renderAll(); toast('Tagged #' + t.title);
+      } },
+      ...(n.locked ? [] : [{ label: 'Move to Vault', icon: ic('lock', 'currentColor', 15), act: async () => {
+        await select(n.id); $('#app').classList.remove('editing'); lockMenu(anchor, n);
+      } }])
+    ]);
+  }
+  lb.addEventListener('touchstart', e => {
+    const t = e.touches[0], row = e.target.closest('.row'), app = $('#app');
+    if (shown && !shown.row.isConnected) shown = null;
+    if (shown && !e.target.closest('.swbg')) { close(); sw = null; ate = Date.now(); return; }
+    sw = null;
+    if (!row || e.touches.length > 1 || !swipeable() || app.classList.contains('sideopen') || app.classList.contains('calopen')) return;
+    if (t.clientX < 28 || t.clientX > innerWidth - 28) return; // the edges belong to the sidebar and calendar swipes
+    sw = { row, x: t.clientX, y: t.clientY, dx: 0, on: false };
+  }, { passive: true });
+  lb.addEventListener('touchmove', e => {
+    if (!sw) return;
+    const t = e.touches[0], dx = t.clientX - sw.x, dy = t.clientY - sw.y;
+    if (!sw.on) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { sw = null; return; } // scrolling the list
+      if (Math.abs(dx) < 12) return;
+      const n = items.get(sw.row.dataset.id); if (!n) { sw = null; return; }
+      sw.on = true; sw.n = n; sw.bg = backing(sw.row, n); sw.row.classList.add('swiping');
+    }
+    e.preventDefault();
+    const w = sw.row.offsetWidth;
+    sw.dx = Math.max(-w, Math.min(w * 0.45, dx));
+    sw.row.style.transform = `translateX(${sw.dx}px)`;
+    sw.bg.classList.toggle('right', sw.dx > 0);
+    sw.bg.classList.toggle('far', sw.dx < -w * 0.6);
+    sw.bg.classList.toggle('pinready', sw.dx > 72);
+  }, { passive: false });
+  const end = e => {
+    const s = sw; sw = null; if (!s?.on) return;
+    e.preventDefault();
+    const w = s.row.offsetWidth, n = s.n;
+    s.row.classList.remove('swiping'); s.row.classList.add('snap');
+    const settle = x => { s.row.style.transform = x ? `translateX(${x}px)` : ''; setTimeout(() => s.row.classList.remove('snap'), 220); };
+    if (e.type === 'touchend' && s.dx > 72) { settle(0); setTimeout(() => { s.bg.remove(); pin(n); }, 180); return; }
+    if (e.type === 'touchend' && s.dx < -w * 0.6) { settle(-w); setTimeout(() => del(n), 180); return; }
+    if (e.type === 'touchend' && s.dx < -56) {
+      settle(-152); shown = { row: s.row, bg: s.bg, n }; s.bg.classList.add('on');
+      s.bg.querySelector('.swdel').onclick = () => { close(true); del(n); };
+      s.bg.querySelector('.swmore').onclick = ev => { const a = ev.currentTarget; more(a, n); };
+      return;
+    }
+    settle(0); setTimeout(() => s.bg.remove(), 220);
+  };
+  lb.addEventListener('touchend', end, { passive: false });
+  lb.addEventListener('touchcancel', end, { passive: false });
+  lb.addEventListener('scroll', () => { if (shown) close(); }, { passive: true });
+  // A tap on a row while its buttons are showing only closes them.
+  lb.addEventListener('click', e => { if ((shown || Date.now() - ate < 700) && !e.target.closest('.swbg')) { e.preventDefault(); e.stopPropagation(); close(); } }, true);
+}
 if (PHONE) {
   // Press and hold a note, notebook or tag for its menu: iPhone sends no right-click.
   let hold = null, held = 0, swipe = null;

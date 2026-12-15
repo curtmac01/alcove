@@ -517,6 +517,21 @@ html.phone .search{height:38px;border-radius:10px;padding:0 10px}
 html.phone .search input{font-size:17px}
 html.phone #listbody{padding:0 calc(env(safe-area-inset-right) + 10px) calc(env(safe-area-inset-bottom) + 30px) calc(env(safe-area-inset-left) + 10px)}
 html.phone .row{padding:12px;border-radius:10px}
+html.phone #listbody{position:relative}
+html.phone .row.swiping,html.phone .row.snap{background:var(--bg);z-index:1}
+html.phone .row.on.swiping,html.phone .row.on.snap{background:var(--sel)}
+html.phone .row.snap{transition:transform .22s ease}
+.swbg{position:absolute;display:flex;border-radius:10px;overflow:hidden;pointer-events:none;background:var(--red)}
+.swbg.right{background:var(--blue)}
+.swbg.on{pointer-events:auto}
+.swbg button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:76px;color:#fff;font-size:12px;font-weight:500;touch-action:manipulation}
+.swbg .swpin{background:var(--blue);color:var(--onacc);opacity:.55;transition:opacity .15s}
+.swbg.pinready .swpin{opacity:1}
+.swbg .swgap{flex:1}
+.swbg .swmore{background:var(--ink3)}
+.swbg .swdel{background:var(--red)}
+.swbg.far .swmore{width:0;overflow:hidden;padding:0}
+.swbg.far .swdel{flex:1;align-items:flex-end;padding-right:22px}
 html.phone .row .t{font-size:16px}
 html.phone .row .p{font-size:14.5px}
 html.phone .row .m{font-size:12.5px}
