@@ -277,9 +277,17 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
                 try database.delete(id: try string("id"))
                 reply(NSNull(), nil)
             case "wipe":
+                // Stop sync and let a pass that is already running finish first, so it can't write into the erased database.
                 sync.turnOff()
-                try database.wipe()
-                reply(NSNull(), nil)
+                sync.whenIdle { [weak self] in
+                    guard let self = self else { return }
+                    do {
+                        try self.database.wipe()
+                        reply(NSNull(), nil)
+                    } catch {
+                        reply(nil, error.localizedDescription)
+                    }
+                }
             case "reveal":
                 NSWorkspace.shared.activateFileViewerSelecting([database.url])
                 reply(true, nil)

@@ -222,7 +222,7 @@ function dialog({ title, text, fields = [], ok = 'OK', cancel = 'Cancel', danger
     h += `<div class="lockmsg" data-msg></div><div class="acts">${cancel ? `<button type="button" class="btn" data-x>${esc(cancel)}</button>` : ''}${ok ? `<button class="btn ${danger ? 'danger' : 'primary'}">${esc(ok)}</button>` : ''}</div>`;
     f.innerHTML = h; s.append(f); document.body.append(s);
     const done = v => { s.remove(); document.removeEventListener('keydown', key, true); resolve(v); };
-    const key = e => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
+    const key = e => { if (e.key === 'Escape' && [...document.querySelectorAll('#scrim')].at(-1) === s) { e.stopPropagation(); done(null); } }; // Only the top dialog closes.
     document.addEventListener('keydown', key, true);
     f.querySelector('[data-x]')?.addEventListener('click', () => done(null));
     s.addEventListener('pointerdown', e => { if (e.target === s) done(null); });
@@ -532,11 +532,12 @@ function enterApp() {
   $('#pw1') && ($('#pw1').value = ''); $('#pw2') && ($('#pw2').value = '');
   if (!settings()) save({ id: C.uid(), type: 'settings', autolock: 15, vaultTimeout: 10, trashDays: 7, sort: 'edited' });
   const keep = settings().trashDays * 864e5;
-  if (keep > 0) for (const n of notes()) if (n.deletedAt && Date.now() - n.deletedAt > keep) removeItem(n.id);
+  if (keep > 0) for (const n of notes()) if (n.deletedAt && Date.now() - n.deletedAt > keep) purge(n.id);
   const dt = settings().defaultTab; if (dt && dt !== 'last') uiState().sideTab = dt;
   for (const n of notes()) if (n.daily && n.title !== dailyTitle(n.daily) && n.title === longDate(n.daily)) { n.title = dailyTitle(n.daily); save(n); }
   for (const n of notes()) if (!n.deletedAt && !n.locked && n.title === 'Welcome to Folio' && ((n.html || '').includes(OLD_WELCOME_MARK) || n.html === PREV_WELCOME || n.html === WELCOME_HTML.replaceAll("Alcove", "Folio"))) { n.title = "Welcome to Alcove"; n.html = WELCOME_HTML; n.text = new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent; save(n); }
   for (const l of all('leaflet')) if (l.v !== 2) removeItem(l.id);
+  for (const n of notes()) if (n.locked && n.autoTitle) { const t = n.title; lockedTitle(n); if (n.title !== t) save(n); }
   ensureJournal(); ensureDailyNotebook(); ensureTemplates(); tidyStarter(); applyTheme(settings().theme, settings().mode);
   if (settings().calOpen === undefined) settings().calOpen = innerWidth > 1000;
   setCal(PHONE ? false : settings().calOpen); setRtab(settings().rtab || 'cal');
@@ -587,7 +588,7 @@ function tick() {
     if (r.done || r.at > now || r.firedAt === r.at) continue;
     r.firedAt = r.at;
     toast('Reminder: ' + (r.title || 'Untitled'), r.noteId && items.has(r.noteId) ? { label: 'Open Note', run: () => { view = { kind: 'notes' }; select(r.noteId); renderAll(); } } : null);
-    if (r.repeat !== 'none') { const d = new Date(r.at); do { if (r.repeat === 'daily') d.setDate(d.getDate() + 1); else if (r.repeat === 'weekly') d.setDate(d.getDate() + 7); else d.setMonth(d.getMonth() + 1); } while (d.getTime() <= now); r.at = d.getTime(); }
+    if (r.repeat !== 'none') { const d = new Date(r.at); do { if (r.repeat === 'daily') d.setDate(d.getDate() + 1); else if (r.repeat === 'weekly') d.setDate(d.getDate() + 7); else { if (!r.dom) r.dom = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + 1); d.setDate(Math.min(r.dom, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); } } while (d.getTime() <= now); r.at = d.getTime(); }
     save(r); if (view.kind === 'reminders') renderList();
   }
 }
@@ -1773,7 +1774,7 @@ async function editReminder(r, noteId) {
   const v = await dialog({ title: isNew ? 'New Reminder' : 'Edit Reminder', text: 'Reminders show here while Alcove is open and unlocked.', fields, ok: 'Save', cancel: 'Cancel' });
   if (!v) return;
   r = r || { id: C.uid(), type: 'reminder', done: false, noteId: noteId || null, createdAt: Date.now() };
-  Object.assign(r, { title: v.title.trim(), at: new Date(v.at).getTime(), repeat: v.repeat }); if (r.at > Date.now()) r.done = false;
+  Object.assign(r, { title: v.title.trim(), at: new Date(v.at).getTime(), repeat: v.repeat }); r.dom = new Date(r.at).getDate(); // Monthly repeats keep this day, so the 31st isn't the 28th forever after February. if (r.at > Date.now()) r.done = false;
   save(r); renderAll(); toast(isNew ? 'Reminder set for ' + whenLabel(r.at) : 'Reminder updated');
 }
 
@@ -1805,7 +1806,8 @@ async function select(id) {
   renderEditor(); $('#app').classList.add('editing');
 }
 function purge(id) { removeItem(id); for (const r of all('reminder').filter(r => r.noteId === id)) { r.noteId = null; save(r); } for (const v of all('version').filter(v => v.noteId === id)) removeItem(v.id); scheduleGC(); }
-function trashNote(n) {
+async function trashNote(n) {
+  if (n.id === sel) await commitBody(); // Keep the last few letters typed before the note goes to the Trash.
   n.deletedAt = Date.now(); save(n);
   const next = filtered().find(x => x.id !== n.id); sel = next?.id || null; openLocked = null; renderAll();
   toast('Moved to Trash', { label: 'Undo', run: () => { n.deletedAt = null; save(n); sel = n.id; renderAll(); } });
@@ -2344,6 +2346,8 @@ function autoTitle(n, text = n.text || '') {
     k === 'date' ? fmtDay(d) : k === 'time' ? fmtTime(d) : k === 'day' ? fmtWeekday(d, true) : k === 'count' ? count() : k === 'headline' ? head()
       : `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}${p2(d.getHours())}${p2(d.getMinutes())}`).replace(/\s+/g, ' ').trim();
 }
+// A title Alcove made from the note's first line would show that line outside the vault, so a locked note gets one without it.
+function lockedTitle(n) { if (n.locked && n.autoTitle) n.title = autoTitle(n, '') || 'Locked Note'; }
 function applyAutoTitle(n, text) {
   if (n.daily || n.period || n.deletedAt || (n.title && !n.autoTitle) || !text.replace(/\u200b/g, '').trim()) return;
   const t = autoTitle(n, text); if (!t || t === n.title) return;
@@ -2478,7 +2482,7 @@ async function lockMenu(anchor, n) {
     openLocked = { id: n.id, html: n.html };
     n.fileRefs = fileRefsIn(n.html);
     const hist = all('version').filter(v => v.noteId === n.id); hist.forEach(v => removeItem(v.id));
-    n.html = ''; n.text = ''; n.locked = true; touch(n); renderEditor(); toast(hist.length ? 'Note locked in your vault. Its version history was cleared so no copy stays outside the vault.' : 'Note locked in your vault');
+    n.html = ''; n.text = ''; n.locked = true; lockedTitle(n); touch(n); renderEditor(); toast(hist.length ? 'Note locked in your vault. Its version history was cleared so no copy stays outside the vault.' : 'Note locked in your vault');
     return;
   }
   menu(anchor, [
@@ -2827,7 +2831,8 @@ function restoreBackup() {
     fields.validate = async v => { try { bc = await C.openKeyring(b.keyring, v.pw); return null; } catch (e) { return e.message === 'Wrong password' ? "That password didn't open this backup." : e.message; } };
     const v = await dialog({ title: 'Restore Backup', text: `Notes from ${f.name} are merged in. Where a note exists in both, the newer version is kept.`, fields, ok: 'Restore' });
     if (!v || !bc) return;
-    let added = 0, skipped = 0, bad = 0; const curVault = vaultMeta(); const objs = [];
+    await commitBody(); await flush(); // the open note's last typing is saved first, so it can't overwrite a restored copy later
+    let added = 0, skipped = 0, bad = 0; const curVault = vaultMeta(); const objs = [], restored = new Set();
     for (const rec of b.items) { try { objs.push(await C.openJSON(bc, rec, C.itemAD(rec.id))); } catch { bad++; } }
     const bVault = objs.find(o => o.type === 'vault');
     const vaultClash = curVault && bVault && bVault.salt !== curVault.salt;
@@ -2836,9 +2841,14 @@ function restoreBackup() {
       if (o.type === 'vault') { if (!curVault) { save(o); added++; } continue; }
       if (o.type === 'note' && o.locked && vaultClash) { skipped++; continue; }
       const ex = items.get(o.id);
-      if (!ex || (o.updatedAt || 0) > (ex.updatedAt || 0)) { save(o); added++; }
+      if (!ex || (o.updatedAt || 0) > (ex.updatedAt || 0)) { save(o); restored.add(o.id); added++; }
     }
-    bc.wipe(); await flush(); renderAll();
+    // Old versions of a note that is locked now stay out: a locked note keeps no readable history outside the vault.
+    for (const x of all('version')) if (items.get(x.noteId)?.locked) removeItem(x.id);
+    bc.wipe();
+    if (openLocked && restored.has(openLocked.id)) openLocked = null;
+    if (sel && restored.has(sel)) loadedId = null; // show the restored copy rather than keep editing the old one
+    await flush(); renderAll();
     toast(`Restored ${added} item${added === 1 ? '' : 's'}` + (bad ? `, ${bad} failed integrity checks` : '') + (skipped ? `, ${skipped} locked notes skipped because they use a different vault password` : ''));
   };
   inp.click();
@@ -2890,8 +2900,9 @@ function syncLine(st) {
   if (!st?.on) return 'Keep your notes the same on your Mac and iPhone. Notes stay encrypted in iCloud.';
   if (st.error) return `Couldn't sync: ${st.error}`;
   const when = st.last ? (Date.now() - st.last < 60000 ? 'just now' : rel(st.last).toLowerCase()) : '';
-  return `On, in ${st.folder}${when ? `. Last synced ${when}` : ''}`;
+  return `On, in ${st.folder}${when ? `. Last synced ${when}` : ''}${st.skipped ? `. ${skippedLine(st.skipped)}` : ''}`;
 }
+const skippedLine = k => `${k === 1 ? '1 note' : `${k} notes`} in the sync folder couldn’t be read, so ${k === 1 ? 'it isn’t' : 'they aren’t'} syncing. Update Alcove on your other devices, or turn sync off and on again.`;
 const sameKeyring = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Does the folder use the same data key as this Mac? Then its notes open with the cipher we already have.
 async function sameKey(recs, remoteKeyring) {
@@ -3093,7 +3104,7 @@ async function resolveSyncOther(n, how) {
   }
   await commitBody();
   if (how === 'theirs') {
-    if (v.locked) { if (!n.locked) all('version').filter(x => x.noteId === n.id).forEach(x => removeItem(x.id)); n.locked = true; n.lockbox = v.lockbox; n.html = ''; n.text = ''; openLocked = null; }
+    if (v.locked) { if (!n.locked) all('version').filter(x => x.noteId === n.id).forEach(x => removeItem(x.id)); n.locked = true; n.lockbox = v.lockbox; n.html = ''; n.text = ''; lockedTitle(n); openLocked = null; }
     else { if (n.locked) return toast('This note is locked here. Choose Keep Both to keep the other version as its own note.'); snapshot(n, true); n.html = v.html; n.text = htmlText(v.html); }
     n.title = v.title;
   } else if (how === 'both') {
@@ -3668,14 +3679,23 @@ function attachmentMenu(anchor, id) {
 // Files no note, locked note or saved version refers to are removed after notes are deleted for good.
 let gcT = null;
 function scheduleGC() { clearTimeout(gcT); gcT = setTimeout(gcFiles, 1500); }
-function gcFiles() {
+// A file no note uses is removed only after this device has seen it unused for a day, because with sync on a
+// picture can arrive from the folder before the note that shows it.
+async function gcFiles() {
+  let seen = {}; try { seen = JSON.parse(await store.getMeta('gcUnused') || '{}') || {}; } catch { /* start over */ }
+  if (!cipher) return 0;
   const used = new Set(), scan = h => { for (const m of String(h || '').matchAll(/data-file="([\w-]+)"/g)) used.add(m[1]); };
   for (const n of notes()) { scan(n.html); (n.fileRefs || []).forEach(x => used.add(x)); }
   for (const v of all('version')) scan(v.html);
   if (openLocked) scan(openLocked.html);
   if (sel && body.isConnected) scan(body.innerHTML);
-  let c = 0;
-  for (const f of all('file')) if (!used.has(f.id) && Date.now() - (f.createdAt || 0) > 60e3) { removeItem(f.id); c++; }
+  const now = Date.now(), next = {}; let c = 0;
+  for (const f of all('file')) {
+    if (used.has(f.id)) continue;
+    const since = seen[f.id] || now;
+    if (now - since > 864e5) { removeItem(f.id); c++; } else next[f.id] = since;
+  }
+  try { await store.setMeta('gcUnused', JSON.stringify(next)); } catch { /* try again next time */ }
   return c;
 }
 const fileRefsIn = html => [...new Set([...String(html || '').matchAll(/data-file="([\w-]+)"/g)].map(m => m[1]))];
@@ -3821,6 +3841,8 @@ const dateFrom = v => {
   if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? (v < 1e11 ? v * 1000 : v) : null;
   const str = String(v || '').trim().replace(/^(\d{4}-\d\d-\d\d) (\d)/, '$1T$2').replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/, '$1-$2-$3T$4:$5:$6Z');
   if (/^\d{9,13}$/.test(str)) return dateFrom(+str);
+  // A date with no time ("2024-03-05") is that day here, not midnight in London, which is the day before in the Americas.
+  const day = str.match(/^(\d{4})-(\d\d)-(\d\d)$/); if (day) return new Date(+day[1], day[2] - 1, +day[3], 12).getTime();
   const t = Date.parse(str); return Number.isFinite(t) ? t : null;
 };
 function parseCSV(t) {
@@ -4228,7 +4250,7 @@ function commandList() {
   // Settings and help
   add('settings', 'Open Settings', 'Settings', () => openSettings(), { icon: 'gear' });
   for (const [k, l] of [['general', 'General'], ['appearance', 'Appearance'], ['daily', 'Daily Notes'], ['calendar', 'Calendar'], ['templates', 'Templates'], ['security', 'Security'], ['data', 'Data'], ['advanced', 'Advanced']]) add('set-' + k, `Settings: ${l}`, 'Settings', () => openSettings(k), { icon: 'gear' });
-  if (syncH()) add('syncnow', 'Sync Now', 'Data', async () => { const st = await syncStatus(); if (!st?.on) return openSettings('data'); const r = await syncCall('now').catch(e => ({ error: e?.message || String(e) })); toast(r?.error ? `Couldn't sync: ${r.error}` : 'Synced'); }, { icon: 'gear' });
+  if (syncH()) add('syncnow', 'Sync Now', 'Data', async () => { const st = await syncStatus(); if (!st?.on) return openSettings('data'); const r = await syncCall('now').catch(e => ({ error: e?.message || String(e) })); toast(r?.error ? `Couldn't sync: ${r.error}` : r?.skipped ? `Synced. ${skippedLine(r.skipped)}` : 'Synced'); }, { icon: 'gear' });
   if (updH()) add('updates', 'Check for Updates', 'Settings', () => updCheck(), { icon: 'gear' });
   add('keys', 'Show Keyboard Shortcuts', 'Help', shortcutsHelp, { icon: 'cmd' });
   return C2.filter(c => c.when);

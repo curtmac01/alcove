@@ -196,7 +196,8 @@ enum Picker {
     private static var active: Delegate?
 
     static func present(_ picker: UIDocumentPickerViewController, from presenter: UIViewController?, done: @escaping ([URL]?) -> Void) {
-        guard let presenter = presenter?.topMost else { done(nil); return }
+        // One picker at a time: a quick second tap would otherwise replace the first picker's delegate while it is on screen.
+        guard active == nil, let presenter = presenter?.topMost else { done(nil); return }
         let delegate = Delegate { urls in
             active = nil
             done(urls)

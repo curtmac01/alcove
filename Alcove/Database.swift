@@ -153,6 +153,12 @@ final class Database {
             guard let seen = lastSeen, let local = local, !local.deleted, record != nil, mine != record else { return false }
             return local.t > seen && time > seen
         }()
+        if record == nil, let seen = lastSeen, let local = local, !local.deleted, local.t > seen, local.t <= time {
+            // Deleted on another device after this one changed it: keep the change rather than lose it. Making it
+            // newer than the deletion sends it back to the folder, so the other device gets the note back too.
+            try run("UPDATE items SET t = ? WHERE id = ?", [String(time + 1), id])
+            return (false, nil)
+        }
         if let local = local {
             if local.t > time { return (false, bothChanged ? record : nil) }
             if local.t == time {

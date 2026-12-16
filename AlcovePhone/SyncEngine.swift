@@ -44,6 +44,8 @@ final class SyncEngine {
     private var activeObserver: NSObjectProtocol?
     private(set) var lastSync: Date?
     private(set) var lastError: String?
+    /// Record files in the folder that couldn't be read on the last pass. Their notes don't sync until that's fixed.
+    private(set) var skipped = 0
 
     /// Called on the main thread with the ids of records that changed from the folder, and whether the keyring changed.
     /// The third list holds the other version of each record that both devices changed: [["id": ..., "rec": ...]].
@@ -87,6 +89,7 @@ final class SyncEngine {
         if let root = root { out["folder"] = SyncEngine.displayPath(SyncEngine.syncFolder(in: root)) }
         if let d = lastSync { out["last"] = Int64(d.timeIntervalSince1970 * 1000) }
         if let e = lastError { out["error"] = e }
+        if skipped > 0 { out["skipped"] = skipped }
         return out
     }
 
@@ -168,6 +171,12 @@ final class SyncEngine {
     }
 
     /// Stops syncing. Notes stay on this iPhone and in the folder.
+    /// Runs on the main thread once any sync pass that is under way has finished, for example before erasing
+    /// the database, so a pass can't write into it afterwards.
+    func whenIdle(_ work: @escaping () -> Void) {
+        queue.async { DispatchQueue.main.async(execute: work) }
+    }
+
     func turnOff() {
         timer?.invalidate()
         timer = nil
@@ -212,15 +221,17 @@ final class SyncEngine {
             var keyringChanged = false
             var conflicts: [[String: String]] = []
             var failure: String?
+            var unreadable = 0
             do {
                 // What a pass took in before a failure still reaches the interface, so no other version is dropped.
-                try self.pass(picked, changed: &changed, keyringChanged: &keyringChanged, conflicts: &conflicts)
+                try self.pass(picked, changed: &changed, keyringChanged: &keyringChanged, conflicts: &conflicts, unreadableCount: &unreadable)
             } catch {
                 failure = error.localizedDescription
             }
             DispatchQueue.main.async {
                 self.running = false
                 self.lastError = failure
+                self.skipped = unreadable
                 if failure == nil { self.lastSync = Date() }
                 if !changed.isEmpty || keyringChanged || !conflicts.isEmpty { self.onRemoteChange?(changed, keyringChanged, conflicts) }
                 done?(failure == nil)
@@ -235,7 +246,7 @@ final class SyncEngine {
     }
 
     /// One sync pass: the keyring, then records from the folder, then this iPhone's changes to the folder.
-    private func pass(_ picked: URL, changed: inout [String], keyringChanged: inout Bool, conflicts: inout [[String: String]]) throws {
+    private func pass(_ picked: URL, changed: inout [String], keyringChanged: inout Bool, conflicts: inout [[String: String]], unreadableCount: inout Int) throws {
         let scoped = picked.startAccessingSecurityScopedResource()
         defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
         let fm = FileManager.default
@@ -285,6 +296,7 @@ final class SyncEngine {
         }
         // A record file that disappeared from the folder is sent again from this iPhone, if it still has the record.
         for id in known.keys where !seen.contains(id) { try db.forgetRemote(id: id) }
+        unreadableCount = unreadable.count
 
         // 3. This iPhone's changes. A file that couldn't be read is left alone, so a newer copy there is never overwritten.
         for up in try db.pendingUploads() where !unreadable.contains(up.id) {
