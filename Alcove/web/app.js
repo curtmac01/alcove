@@ -1814,7 +1814,7 @@ async function trashNote(n) {
 }
 
 // ---------- editor ----------
-const indentIcon = right => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18M12 9h9M12 15h9M3 20h18"/><path d="${right ? 'M4 9l3 3-3 3' : 'M7 9l-3 3 3 3'}"/></svg>`;
+const indentIcon = right => `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18M12 9h9M12 15h9M3 20h18"/><path d="${right ? 'M4 9l3 3-3 3' : 'M7 9l-3 3 3 3'}"/></svg>`;
 // Keep handles and draft order outside the editable DOM and encrypted note.
 function blockGroups(root) {
   const groups = [];
@@ -1963,11 +1963,23 @@ const TB = [
   ['blocks', gripIcon, 'Move blocks'], '|',
   ['bold', '<b>B</b>', 'Bold'], ['italic', '<i>I</i>', 'Italic'], ['underline', '<u>U</u>', 'Underline'], ['strikeThrough', '<s>S</s>', 'Strikethrough'], '|',
   ['h1', 'H1', 'Heading 1'], ['h2', 'H2', 'Heading 2'], ['h3', 'H3', 'Heading 3'], ['p', '¶', 'Body text'], '|',
-  ['insertUnorderedList', '•', 'Bulleted list'], ['insertOrderedList', '1.', 'Numbered list'], ['checklist', '☐', 'Checklist'], ['toggle', '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M5 2.5L17 10 5 17.5Z"/></svg>', 'Toggle list (>> )'],
+  ['insertUnorderedList', '•', 'Bulleted list'], ['insertOrderedList', '1.', 'Numbered list'], ['checklist', '☐', 'Checklist'], ['toggle', '<svg width="11" height="11" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M5 2.5L17 10 5 17.5Z"/></svg>', 'Toggle list (>> )'],
   ['outdent', indentIcon(false), 'Outdent'], ['indent', indentIcon(true), 'Indent'], '|',
   ['blockquote', '“', 'Quote'], ['pre', '{ }', 'Code block'], ['link', ic('edit', 'currentColor', 14), 'Web Link'], ['wikilink', ic('link', 'currentColor', 14), 'Link to Note ([[)'], ['attach', ic('clip', 'currentColor', 14), 'Attach File'], ['insertHorizontalRule', '—', 'Divider'], ['removeFormat', 'Tx', 'Clear formatting']
 ];
-$('#tb').innerHTML = TB.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
+// Buttons can be hidden in Settings > Toolbar. Move blocks and clear formatting start hidden; Command-K still has them.
+const TB_HIDDEN = ['blocks', 'removeFormat'];
+const tbHidden = () => new Set(settings()?.toolbarHidden ?? TB_HIDDEN);
+function renderTB() {
+  const hide = tbHidden(), out = [];
+  for (const t of TB) {
+    if (t === '|') { if (out.length && out.at(-1) !== '|') out.push('|'); }
+    else if (!hide.has(t[0])) out.push(t);
+  }
+  while (out.at(-1) === '|') out.pop();
+  $('#tb').innerHTML = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
+}
+renderTB();
 document.execCommand('defaultParagraphSeparator', false, 'p');
 $('#tb').addEventListener('mousedown', e => e.preventDefault());
 $('#tb').addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd); });
@@ -3192,6 +3204,9 @@ async function openSettings(pane) {
   ${line('Show Note Counts', 'Numbers beside each item in the sidebar', sw('s_counts', s.sideCounts !== false, 'Show note counts in the sidebar'))}
   <div class="line col"><div>Theme<small>Colors for the whole app</small></div>
   <div class="themes" role="radiogroup" aria-label="Theme">${THEMES.map(([id, name]) => `<button type="button" class="thm${id === look ? ' on' : ''}" data-tp="${id}" role="radio" aria-checked="${id === look}"><span class="tprev"><i class="ts"></i><i class="tl"><b></b><b></b><b></b></i><i class="te"><b></b><b></b></i></span><span class="tn">${name}</span></button>`).join('')}</div></div>`],
+    ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose which buttons show above your notes. Move Blocks and Clear Formatting are also in Command-K, and the Markdown shortcuts work either way.</p>
+  <div class="phead"><span>Buttons</span><button type="button" class="btn" id="s_tbreset">Reset</button></div><div class="pbody">
+  ${TB.filter(t => t !== '|').map(t => line(esc(t[2].replace(/ \(.*\)$/, '')), '', sw('s_tb_' + t[0], !tbHidden().has(t[0]), 'Show ' + t[2]))).join('')}</div>`],
     ['daily', 'Daily Notes', 'cal', `<p class="pintro">Open these from the calendar: a day, the week number, the month name, the year or the quarter label. They live together in the Daily Notes notebook at the top of your notebooks.</p>
   <div class="phead"><span>Daily</span></div><div class="pbody">
   ${line('Date Format', 'Choose how daily notes are named', opt('s_df', isPreset ? fmt : 'custom', [...DATE_PRESETS.map(p => [p, esc(`${p}  ·  ${dailyTitle(tk, p)}`)]), ['custom', 'Custom']]))}
@@ -3344,6 +3359,9 @@ async function openSettings(pane) {
       $f('#s_pt_' + p).onchange = e => setPcfg(p, { template: e.target.value });
       $f('#s_pn_' + p).onchange = e => { if (e.target.value !== '__auto') { setPcfg(p, { nb: e.target.value }); renderSide(); } };
     }
+    // toolbar
+    for (const t of TB) if (t !== '|') $f('#s_tb_' + t[0]).onchange = () => { s.toolbarHidden = TB.filter(x => x !== '|' && !$f('#s_tb_' + x[0]).checked).map(x => x[0]); save(s); renderTB(); };
+    $f('#s_tbreset').onclick = () => { delete s.toolbarHidden; save(s); renderTB(); for (const t of TB) if (t !== '|') $f('#s_tb_' + t[0]).checked = !TB_HIDDEN.includes(t[0]); };
     // calendar
     $f('#s_ws').onchange = e => { s.weekStart = e.target.value; save(s); renderCal(); };
     $f('#s_cc').onchange = e => { s.confirmCreate = e.target.checked; save(s); };
@@ -4174,6 +4192,7 @@ function commandList() {
   add('newtpl', 'New Note from Template…', 'Notes', null, { icon: 'tpl', sub: () => ({ ph: 'Pick a template', items: tpls().map(x => ({ ...x, run: async () => { await newNote(); await insertTemplate(x.run.id); } })) }) });
   add('instpl', 'Insert Template…', 'Note', null, { icon: 'tpl', when: ed, sub: () => ({ ph: 'Pick a template', items: tpls().map(x => ({ ...x, run: () => insertTemplate(x.run.id) })) }) });
   add('blocks', 'Move Blocks', 'Note', () => arrangeBlocks(), { icon: 'chev', when: ed });
+  add('clearfmt', 'Clear Formatting', 'Note', () => { body.focus(); run('removeFormat'); }, { icon: 'x', when: ed });
   add('togglelist', 'Insert Toggle List', 'Note', () => { body.focus(); run('toggle'); }, { icon: 'chev', when: ed });
   add('foldall', 'Collapse All Toggles and Headings', 'Note', () => foldAll(false), { icon: 'chev', when: !!n });
   add('unfoldall', 'Expand All Toggles and Headings', 'Note', () => foldAll(true), { icon: 'chev', when: !!n });
@@ -4249,7 +4268,7 @@ function commandList() {
   add('emptytrash', 'Empty Trash', 'Data', emptyTrash, { icon: 'trash', when: notes().some(x => x.deletedAt) });
   // Settings and help
   add('settings', 'Open Settings', 'Settings', () => openSettings(), { icon: 'gear' });
-  for (const [k, l] of [['general', 'General'], ['appearance', 'Appearance'], ['daily', 'Daily Notes'], ['calendar', 'Calendar'], ['templates', 'Templates'], ['security', 'Security'], ['data', 'Data'], ['advanced', 'Advanced']]) add('set-' + k, `Settings: ${l}`, 'Settings', () => openSettings(k), { icon: 'gear' });
+  for (const [k, l] of [['general', 'General'], ['appearance', 'Appearance'], ['toolbar', 'Toolbar'], ['daily', 'Daily Notes'], ['calendar', 'Calendar'], ['templates', 'Templates'], ['security', 'Security'], ['data', 'Data'], ['advanced', 'Advanced']]) add('set-' + k, `Settings: ${l}`, 'Settings', () => openSettings(k), { icon: 'gear' });
   if (syncH()) add('syncnow', 'Sync Now', 'Data', async () => { const st = await syncStatus(); if (!st?.on) return openSettings('data'); const r = await syncCall('now').catch(e => ({ error: e?.message || String(e) })); toast(r?.error ? `Couldn't sync: ${r.error}` : r?.skipped ? `Synced. ${skippedLine(r.skipped)}` : 'Synced'); }, { icon: 'gear' });
   if (updH()) add('updates', 'Check for Updates', 'Settings', () => updCheck(), { icon: 'gear' });
   add('keys', 'Show Keyboard Shortcuts', 'Help', shortcutsHelp, { icon: 'cmd' });
@@ -4344,7 +4363,7 @@ function closePalette(keepFocus) {
 }
 
 // ---------- render + shell ----------
-function renderAll() { renderSide(); renderList(); renderEditor(); }
+function renderAll() { renderSide(); renderList(); renderEditor(); renderTB(); }
 $('#setbtn').innerHTML = ic('gear', 'currentColor', 16); $('#lockbtn').innerHTML = ic('lock', 'currentColor', 16);
 $('#t_note').innerHTML = ic('newnote', 'currentColor', 16);
 document.querySelector('[data-tab=home]').innerHTML = ic('home', 'currentColor', 17);
