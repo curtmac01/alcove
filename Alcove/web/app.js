@@ -1970,11 +1970,20 @@ const TB = [
 // Buttons can be hidden in Settings > Toolbar. Move blocks and clear formatting start hidden; Command-K still has them.
 const TB_HIDDEN = ['blocks', 'removeFormat'];
 const tbHidden = () => new Set(settings()?.toolbarHidden ?? TB_HIDDEN);
+const TB_BY = new Map(TB.filter(t => t !== '|').map(t => [t[0], t]));
+// The buttons in the order chosen in Settings > Toolbar, with '|' for a divider. A button added in a later version goes at the end.
+function tbOrder() {
+  const saved = settings()?.toolbarOrder;
+  if (!Array.isArray(saved)) return TB.map(t => t === '|' ? '|' : t[0]);
+  const out = saved.filter(x => x === '|' || TB_BY.has(x)), seen = new Set(out);
+  for (const id of TB_BY.keys()) if (!seen.has(id)) out.push(id);
+  return out;
+}
 function renderTB() {
   const hide = tbHidden(), out = [];
-  for (const t of TB) {
-    if (t === '|') { if (out.length && out.at(-1) !== '|') out.push('|'); }
-    else if (!hide.has(t[0])) out.push(t);
+  for (const x of tbOrder()) {
+    if (x === '|') { if (out.length && out.at(-1) !== '|') out.push('|'); }
+    else if (!hide.has(x)) out.push(TB_BY.get(x));
   }
   while (out.at(-1) === '|') out.pop();
   $('#tb').innerHTML = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
@@ -3204,9 +3213,9 @@ async function openSettings(pane) {
   ${line('Show Note Counts', 'Numbers beside each item in the sidebar', sw('s_counts', s.sideCounts !== false, 'Show note counts in the sidebar'))}
   <div class="line col"><div>Theme<small>Colors for the whole app</small></div>
   <div class="themes" role="radiogroup" aria-label="Theme">${THEMES.map(([id, name]) => `<button type="button" class="thm${id === look ? ' on' : ''}" data-tp="${id}" role="radio" aria-checked="${id === look}"><span class="tprev"><i class="ts"></i><i class="tl"><b></b><b></b><b></b></i><i class="te"><b></b><b></b></i></span><span class="tn">${name}</span></button>`).join('')}</div></div>`],
-    ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose which buttons show above your notes. Move Blocks and Clear Formatting are also in Command-K, and the Markdown shortcuts work either way.</p>
-  <div class="phead"><span>Buttons</span><button type="button" class="btn" id="s_tbreset">Reset</button></div><div class="pbody">
-  ${TB.filter(t => t !== '|').map(t => line(esc(t[2].replace(/ \(.*\)$/, '')), '', sw('s_tb_' + t[0], !tbHidden().has(t[0]), 'Show ' + t[2]))).join('')}</div>`],
+    ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose which buttons show above your notes.</p>
+  <div class="phead"><span>Buttons</span><button type="button" class="btn" id="s_tbreset">Reset</button></div><div class="pbody" id="s_tblist"></div>
+  <p class="pintro">Drag a button to move it, or use its arrows.</p>`],
     ['daily', 'Daily Notes', 'cal', `<p class="pintro">Open these from the calendar: a day, the week number, the month name, the year or the quarter label. They live together in the Daily Notes notebook at the top of your notebooks.</p>
   <div class="phead"><span>Daily</span></div><div class="pbody">
   ${line('Date Format', 'Choose how daily notes are named', opt('s_df', isPreset ? fmt : 'custom', [...DATE_PRESETS.map(p => [p, esc(`${p}  ·  ${dailyTitle(tk, p)}`)]), ['custom', 'Custom']]))}
@@ -3360,8 +3369,47 @@ async function openSettings(pane) {
       $f('#s_pn_' + p).onchange = e => { if (e.target.value !== '__auto') { setPcfg(p, { nb: e.target.value }); renderSide(); } };
     }
     // toolbar
-    for (const t of TB) if (t !== '|') $f('#s_tb_' + t[0]).onchange = () => { s.toolbarHidden = TB.filter(x => x !== '|' && !$f('#s_tb_' + x[0]).checked).map(x => x[0]); save(s); renderTB(); };
-    $f('#s_tbreset').onclick = () => { delete s.toolbarHidden; save(s); renderTB(); for (const t of TB) if (t !== '|') $f('#s_tb_' + t[0]).checked = !TB_HIDDEN.includes(t[0]); };
+    const tbList = $f('#s_tblist');
+    const arrow = up => `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${up ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'}"/></svg>`;
+    const drawTb = () => {
+      const order = tbOrder(), hide = tbHidden();
+      tbList.innerHTML = order.map((x, i) => {
+        const t = TB_BY.get(x), name = x === '|' ? 'Divider' : t[2].replace(/ \(.*\)$/, '');
+        return `<div class="tbrow${x === '|' ? ' div' : ''}" draggable="true" data-i="${i}"><span class="tbgrip" aria-hidden="true">${gripIcon}</span>`
+          + `<span class="tbicon" aria-hidden="true">${x === '|' ? '' : t[1]}</span><span class="tbname">${esc(name)}</span>`
+          + `<button type="button" class="ib" data-mv="-1" ${i ? '' : 'disabled'} title="Move Up" aria-label="Move ${esc(name)} up">${arrow(true)}</button>`
+          + `<button type="button" class="ib" data-mv="1" ${i < order.length - 1 ? '' : 'disabled'} title="Move Down" aria-label="Move ${esc(name)} down">${arrow(false)}</button>`
+          + (x === '|' ? '<span class="tbsw"></span>' : `<label class="switch tbsw"><input type="checkbox" data-show="${x}" ${hide.has(x) ? '' : 'checked'} aria-label="Show ${esc(name)}"><span></span></label>`) + '</div>';
+      }).join('');
+    };
+    const moveTb = (from, to) => {
+      const order = tbOrder(); if (to < 0 || to >= order.length || to === from) return;
+      const [x] = order.splice(from, 1); order.splice(to, 0, x);
+      s.toolbarOrder = order; save(s); renderTB(); drawTb();
+      tbList.querySelector(`[data-i="${to}"] [data-mv="${to < from ? -1 : 1}"]`)?.focus();
+    };
+    tbList.addEventListener('click', e => { const b = e.target.closest('[data-mv]'); if (b) { const i = +b.closest('.tbrow').dataset.i; moveTb(i, i + +b.dataset.mv); } });
+    tbList.addEventListener('change', e => {
+      const c = e.target.closest('[data-show]'); if (!c) return;
+      const hide = tbHidden(); if (c.checked) hide.delete(c.dataset.show); else hide.add(c.dataset.show);
+      s.toolbarHidden = [...hide]; save(s); renderTB();
+    });
+    let dragFrom = null;
+    tbList.addEventListener('dragstart', e => { const r = e.target.closest('.tbrow'); if (!r) return; dragFrom = +r.dataset.i; r.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); });
+    tbList.addEventListener('dragend', () => { dragFrom = null; tbList.querySelectorAll('.dragging, .dropbefore, .dropafter').forEach(r => r.classList.remove('dragging', 'dropbefore', 'dropafter')); });
+    const dropAt = e => { const r = e.target.closest('.tbrow'); if (!r) return null; const b = r.getBoundingClientRect(); return { r, after: e.clientY > b.top + b.height / 2 }; };
+    tbList.addEventListener('dragover', e => {
+      if (dragFrom === null) return; e.preventDefault();
+      tbList.querySelectorAll('.dropbefore, .dropafter').forEach(r => r.classList.remove('dropbefore', 'dropafter'));
+      const d = dropAt(e); if (d) d.r.classList.add(d.after ? 'dropafter' : 'dropbefore');
+    });
+    tbList.addEventListener('drop', e => {
+      e.preventDefault(); const d = dropAt(e); if (dragFrom === null || !d) return;
+      let to = +d.r.dataset.i + (d.after ? 1 : 0); if (to > dragFrom) to--;
+      moveTb(dragFrom, to);
+    });
+    drawTb();
+    $f('#s_tbreset').onclick = () => { delete s.toolbarHidden; delete s.toolbarOrder; save(s); renderTB(); drawTb(); };
     // calendar
     $f('#s_ws').onchange = e => { s.weekStart = e.target.value; save(s); renderCal(); };
     $f('#s_cc').onchange = e => { s.confirmCreate = e.target.checked; save(s); };

@@ -400,6 +400,12 @@ html.phone #body>:is(h1,h2,h3)[data-folded=true]::before{opacity:.9}
 .set .prev{color:var(--blue);font-weight:600}
 .dlg .switch{margin:0}
 .switch{position:relative;width:32px;height:19px;flex:none;cursor:pointer}
+.tbrow{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);cursor:grab;background:var(--bg)}
+.tbrow.dragging{opacity:.4}.tbrow.dropbefore{box-shadow:inset 0 2px 0 var(--blue)}.tbrow.dropafter{box-shadow:inset 0 -2px 0 var(--blue)}
+.tbrow .tbgrip{color:var(--ink3);display:grid;place-items:center}.tbrow .tbgrip svg{width:14px;height:14px}
+.tbrow .tbicon{width:26px;display:grid;place-items:center;color:var(--ink2);font-size:12px;font-weight:500}
+.tbrow .tbname{flex:1}.tbrow.div .tbname{color:var(--ink3);font-style:italic}
+.tbrow .ib:disabled{opacity:.3}.tbrow .tbsw{width:32px;margin-left:6px}
 .switch input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
 .switch span{position:absolute;inset:0;border-radius:10px;background:var(--fill);border:1px solid var(--line);transition:background .15s}
 .switch span::after{content:"";position:absolute;top:1px;left:1px;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
@@ -576,6 +582,7 @@ html.phone .pal{max-height:calc(100vh - env(safe-area-inset-top) - 40px)}
 html.phone .pallist button{height:46px;font-size:16px}
 html.phone .pallist button kbd,html.phone .palfoot{display:none}
 html.phone .switch{transform:scale(1.25);transform-origin:right center}
+html.phone .tbrow .ib{width:38px;height:38px}html.phone .tbrow{cursor:default}
 
 /* iPhone, round 2: the list is home, with a search bar holding ☰ and ⋮, and a + button; a note has Back, Undo, Redo, tabs and ⋮ */
 html.phone #listhead{padding:calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 14px) 0 calc(env(safe-area-inset-left) + 14px)}
