@@ -9,7 +9,8 @@ import WebKit
 ///   folioDevice the key that opens Alcove without a password (see DeviceKey.swift)
 ///   folioUpdate checks GitHub for a newer interface (see Updater.swift, shared with the Mac app)
 ///   folioSync   iCloud Drive sync: picks the folder, starts and stops it (see SyncEngine.swift)
-///   folioShare  shared notes: one file each in a shared iCloud Drive folder (see SharedNotes.swift)
+///   folioShare  retired shared notes (Leaflets): only read once more and forgotten (see SharedNotes.swift)
+///   folioSend   Send a Copy: the share sheet for a note's text or a web page file
 final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply {
     static let scheme = "folio"
     static let startURL = URL(string: "folio://app/index.html")!
@@ -44,7 +45,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
 
-        for handler in ["folioStore", "folioSave", "folioBio", "folioDevice", "folioUpdate", "folioSync", "folioShare"] {
+        for handler in ["folioStore", "folioSave", "folioBio", "folioDevice", "folioUpdate", "folioSync", "folioShare", "folioSend"] {
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: handler)
         }
         webView.navigationDelegate = self
@@ -198,6 +199,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         case "folioUpdate": update(body, replyHandler)
         case "folioSync": syncCall(body, replyHandler)
         case "folioShare": shareCall(body, replyHandler)
+        case "folioSend": send(body, replyHandler)
         default: replyHandler(nil, "Unknown message")
         }
     }
@@ -371,6 +373,54 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     }
 
     /// Writes an export or backup to a temporary file, then lets the person save it with the Files app.
+    /// Send a Copy: shows the share sheet (Messages, Mail, AirDrop…) for a note's text, or for a file the
+    /// page made when it gives a name (a web page). Answers true once it was sent, false if not.
+    private func send(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        guard let text = body["text"] as? String else {
+            reply(nil, "Nothing to send")
+            return
+        }
+        guard let presenter = presenter?.topMost else {
+            reply(false, nil)
+            return
+        }
+        var item: Any = text
+        if let given = body["name"] as? String {
+            var name = given
+                .replacingOccurrences(of: "/", with: "-")
+                .replacingOccurrences(of: ":", with: "-")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty || name.hasPrefix(".") { name = "Alcove note" + name }
+            let fm = FileManager.default
+            // One folder for copies being sent; the last one's file is cleared out when the next is made.
+            let folder = fm.temporaryDirectory.appendingPathComponent("Send", isDirectory: true)
+            let file = folder.appendingPathComponent(name)
+            do {
+                try? fm.removeItem(at: folder)
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data(text.utf8).write(to: file, options: .atomic)
+            } catch {
+                reply(nil, error.localizedDescription)
+                return
+            }
+            item = file
+        }
+        let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+        var answered = false
+        sheet.completionWithItemsHandler = { _, completed, _, _ in
+            guard !answered else { return }
+            answered = true
+            reply(completed, nil)
+        }
+        if let pop = sheet.popoverPresentationController {
+            let b = webView.bounds
+            pop.sourceView = webView
+            pop.sourceRect = CGRect(x: b.midX, y: b.midY, width: 1, height: 1)
+            pop.permittedArrowDirections = []
+        }
+        presenter.present(sheet, animated: true)
+    }
+
     private func save(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
         let data: Data
         if let text = body["text"] as? String {
