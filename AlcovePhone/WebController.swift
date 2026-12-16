@@ -53,11 +53,12 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView.allowsLinkPreview = false
         webView.isOpaque = false
         webView.backgroundColor = .systemBackground
-        sync.onRemoteChange = { [weak self] ids, keyringChanged in
-            guard let self = self,
-                  let data = try? JSONSerialization.data(withJSONObject: ids),
-                  let list = String(data: data, encoding: .utf8) else { return }
-            self.webView.evaluateJavaScript("window.folioSyncChanged && window.folioSyncChanged(\(list), \(keyringChanged ? "true" : "false"))", completionHandler: nil)
+        sync.onRemoteChange = { [weak self] ids, keyringChanged, conflicts in
+            guard let self = self else { return }
+            // Passed as arguments, never pasted into the script, so record text can't change what runs.
+            self.webView.callAsyncJavaScript("if (window.folioSyncChanged) { await window.folioSyncChanged(ids, keyChanged, others); } return true;",
+                                             arguments: ["ids": ids, "keyChanged": keyringChanged, "others": conflicts],
+                                             in: nil, in: .page, completionHandler: nil)
         }
         #if DEBUG
         // In builds run from Xcode: Safari on the Mac > Develop > (your iPhone) shows this page.

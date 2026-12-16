@@ -113,19 +113,31 @@ const byTitle = (a, b) => (a.title || '').localeCompare(b.title || '');
 function save(o) { items.set(o.id, o); dirty.add(o.id); scheduleFlush(); }
 function removeItem(id) { items.delete(id); dirty.add(id); scheduleFlush(); }
 function scheduleFlush() { clearTimeout(flushTimer); setSaving(true); flushTimer = setTimeout(flush, 350); }
+// Saves every changed record. A record that fails to save (a full disk, a busy database) stays waiting and is
+// tried again, with longer gaps, until it saves; "Not saved" shows meanwhile. Returns false while anything is unsaved.
+let saveFails = 0, retryTimer = null;
 async function flush() {
-  clearTimeout(flushTimer);
+  clearTimeout(flushTimer); clearTimeout(retryTimer); retryTimer = null;
   if (flushing) await flushing;
+  let error = null;
   flushing = (async () => {
     const ids = [...dirty]; dirty.clear();
     for (const id of ids) {
-      const o = items.get(id);
-      if (!o) await store.del(id);
-      else await store.put({ id, ...(await C.sealJSON(cipher, o, C.itemAD(id))) });
+      try {
+        const o = items.get(id);
+        if (!o) await store.del(id);
+        else await store.put({ id, ...(await C.sealJSON(cipher, o, C.itemAD(id))) });
+      } catch (e) { error ||= e; dirty.add(id); }
     }
   })();
-  try { await flushing; } catch (e) { console.error(e); toast('Could not save: ' + e.message); }
-  flushing = null; setSaving(dirty.size > 0);
+  try { await flushing; } catch (e) { error ||= e; }
+  flushing = null;
+  if (!error) { if (saveFails) toast('Your changes are saved'); saveFails = 0; setSaving(dirty.size > 0); return dirty.size === 0; }
+  console.error(error);
+  if (!saveFails++) toast("Alcove couldn't save your latest changes. It keeps trying: " + (error.message || error));
+  setSaving('failed');
+  if (cipher) retryTimer = setTimeout(flush, Math.min(60000, 2000 * 2 ** Math.min(saveFails - 1, 5)));
+  return false;
 }
 function touch(n) { n.updatedAt = Date.now(); save(n); queueList(); if (n.type === 'note' && shareH() && shareOf(n.id)) shareSoon(); }
 let listQ = null; function queueList() { clearTimeout(listQ); listQ = setTimeout(() => { if (cipher) { renderList(); renderSide(); } }, 250); }
@@ -548,9 +560,16 @@ async function resumeSettings() {
   if (!cipher || !r?.pane || !(Date.now() - r.at < 10 * 60000) || document.querySelector('#scrim, #palscrim')) return;
   openSettings(r.inpane || !PHONE ? r.pane : undefined);
 }
-async function lock() {
+async function lock(auto) {
   if (!cipher) return;
-  await commitBody(); await flush(); await keepStart(); await keepSettingsPlace(); setPlace = null;
+  await commitBody();
+  if (!(await flush())) {
+    // Locking clears the notes from memory, so changes that haven't saved would be lost. Automatic locking waits for them.
+    if (auto) return;
+    if (!(await dialog({ title: 'Lock With Unsaved Changes?', text: "Alcove couldn't save your latest changes. If you lock now, they're lost.", ok: 'Lock Anyway', danger: true }))) return;
+  }
+  if (!cipher) return;
+  await keepStart(); await keepSettingsPlace(); setPlace = null;
   lockVault(true);
   cipher.wipe(); cipher = null; items.clear(); sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
   $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; calMonth = null;
@@ -561,7 +580,7 @@ async function lock() {
 function tick() {
   if (!cipher) return;
   const s = settings();
-  if (s.autolock && !noLock() && Date.now() - lastActive > s.autolock * 60000) return lock();
+  if (s.autolock && !noLock() && Date.now() - lastActive > s.autolock * 60000) return lock(true);
   if (++shareTicks % 2 === 0) sharePass();
   keepStart();
   const now = Date.now();
@@ -2364,7 +2383,7 @@ $('#title').addEventListener('input', e => { const n = items.get(sel); if (!n ||
 let blT = null;
 $('#title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); body.focus(); } });
 
-function setSaving(on) { const el = $('#savestate'); if (el) el.textContent = on ? 'Saving…' : 'Saved'; }
+function setSaving(on) { const el = $('#savestate'); if (!el) return; if (saveFails && on !== 'failed' && dirty.size) on = 'failed'; el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : 'Saved'; el.classList.toggle('unsaved', on === 'failed'); }
 function renderCrumb() {
   const n = items.get(sel); if (!n) return;
   const nb = n.notebooks.map(id => items.get(id)?.title).filter(Boolean)[0];
@@ -2373,7 +2392,7 @@ function renderCrumb() {
 function renderFoot() {
   const n = items.get(sel); if (!n) return;
   const words = n.locked ? (openLocked ? (htmlText(openLocked.html).match(/\S+/g) || []).length : null) : ((n.text || '').match(/\S+/g) || []).length;
-  $('#edfoot').innerHTML = `${words != null ? `<span>${words} word${words === 1 ? '' : 's'}</span>` : ''}<span>Edited ${esc(rel(n.updatedAt))}</span><span class="ok" title="${n.locked ? 'Locked with your password and your vault password' : 'Locked with your password'}">${ic(n.locked ? 'lock' : 'shield', 'var(--green)', 12)}${n.locked ? 'Vault encrypted' : 'Encrypted'}</span><span id="savestate">${dirty.size || bodyTimer ? 'Saving…' : 'Saved'}</span>`;
+  $('#edfoot').innerHTML = `${words != null ? `<span>${words} word${words === 1 ? '' : 's'}</span>` : ''}<span>Edited ${esc(rel(n.updatedAt))}</span><span class="ok" title="${n.locked ? 'Locked with your password and your vault password' : 'Locked with your password'}">${ic(n.locked ? 'lock' : 'shield', 'var(--green)', 12)}${n.locked ? 'Vault encrypted' : 'Encrypted'}</span><span id="savestate"${saveFails && dirty.size ? ' class="unsaved"' : ''}>${saveFails && dirty.size ? 'Not saved' : dirty.size || bodyTimer ? 'Saving…' : 'Saved'}</span>`;
 }
 function renderEditorIcons() {
   const n = items.get(sel); if (!n) return;
@@ -2390,7 +2409,7 @@ function renderMeta() {
   const sh = !ro && shareOf(n.id); if (sh) h += `<span class="chip"${sh.conflict ? ' style="color:var(--red)"' : ''}>${ic('share', 'currentColor', 12)}${sh.conflict ? 'Shared: Needs a Choice' : 'Shared'}</span>`;
   all('reminder').filter(r => r.noteId === n.id && !r.done).forEach(r => { h += `<span class="chip" style="color:var(--red)">${ic('bell', 'currentColor', 12)}${esc(whenLabel(r.at))}</span>`; });
   if (!ro) h += `<input id="tagin" list="taglist" placeholder="+ Add tag" aria-label="Add tag">`;
-  $('#meta').innerHTML = h; renderShareBar();
+  $('#meta').innerHTML = h; renderShareBar(); renderSyncBar();
   $('#taglist').innerHTML = all('tag').map(t => `<option value="${esc(t.title)}">`).join('');
   const ti = $('#tagin');
   if (ti) ti.addEventListener('keydown', e => {
@@ -2459,6 +2478,7 @@ $('#edicons').addEventListener('click', async e => {
 });
 async function lockMenu(anchor, n) {
   if (!n.locked) {
+    if (shareOf(n.id)) return toast('Shared notes can’t be locked. Stop sharing the note first.');
     await commitBody();
     if (!(await ensureVault('Enter your vault password to lock this note.'))) return;
     n.lockbox = await C.sealJSON(vaultC, { html: n.html, text: n.text }, C.lockAD(n.id));
@@ -2677,6 +2697,9 @@ async function shareOne(l) {
   const n = items.get(l.noteId), before = shareState.get(l.sid)?.state;
   const set = state => { shareState.set(l.sid, { state }); return before !== state; };
   if (!n || n.deletedAt) return set('gone');
+  // A locked note's text lives only in the vault. Sending it would blank the other person's copy, and taking
+  // their change would store it outside the vault, so a shared note that got locked (by an older version) waits.
+  if (n.locked) return set('locked');
   if (sel === n.id && bodyTimer) return false; // being typed in: try again once typing stops
   const r = await shareCall('read', { sid: l.sid });
   if (!r) return set('missing');
@@ -2810,6 +2833,7 @@ function shareLabel(l) {
   if (s === 'bad') return ['The file can’t be read', 'bad'];
   if (s === 'error') return [`Couldn’t check: ${shareState.get(l.sid).err}`, 'bad'];
   if (s === 'gone') return ['Note is in the trash or deleted', 'bad'];
+  if (s === 'locked') return ['Paused: the note is locked in your vault', 'bad'];
   if (!shareH()) return ['Updates in the Mac and iPhone apps', ''];
   return [l.syncedAt ? `Last change ${rel(l.syncedAt)}` : 'Up to date', ''];
 }
@@ -2984,10 +3008,17 @@ async function sameKey(recs, remoteKeyring) {
   return false;
 }
 
+// Every device uses the same place: iCloud Drive itself, with Alcove's folder inside it. A Mac's Open panel starts
+// there, so one click does it. The iPhone's picker can't be sent there, so it says which two taps to make first.
+async function chooseSyncFolder() {
+  if (PHONE && !(await dialog({ title: 'Choose iCloud Drive', text: 'Next, tap iCloud Drive, then Open. Alcove keeps your notes in a folder named Alcove there, the same place on every device.', ok: 'Continue' }))) return null;
+  return syncCall('choose');
+}
+
 /** Settings > Data > Turn On: pick a folder, then start, or combine with notes already in it. */
 async function syncSetup() {
   let info;
-  try { info = await syncCall('choose'); } catch (e) { return dialog({ title: "Couldn't Use That Folder", text: e?.message || String(e), ok: 'OK', cancel: null }); }
+  try { info = await chooseSyncFolder(); } catch (e) { return dialog({ title: "Couldn't Use That Folder", text: e?.message || String(e), ok: 'OK', cancel: null }); }
   if (!info) return false;
   if (info.state === 'empty') {
     if (!hasPw()) {
@@ -3088,7 +3119,7 @@ async function syncStart(quiet) {
 async function syncJoinFromLock() {
   const msg = $('#lockmsg');
   let info;
-  try { info = await syncCall('choose'); } catch (e) { msg.textContent = e?.message || String(e); return; }
+  try { info = await chooseSyncFolder(); } catch (e) { msg.textContent = e?.message || String(e); return; }
   if (!info) return;
   if (info.state !== 'existing' || !info.keyring) { msg.textContent = 'That folder has no Alcove notes yet. Choose Start Writing, then turn on sync in Settings, under Data.'; return; }
   busy(true, 'Getting your notes…');
@@ -3103,25 +3134,97 @@ async function syncJoinFromLock() {
   finally { busy(false); }
 }
 
-/** The Mac app calls this when the sync folder brought changes. */
-window.folioSyncChanged = async (ids, keyChanged) => {
+/** The Mac and iPhone apps call this when the sync folder brought changes. `others` lists, for each note that this
+ * device and another one both changed before they synced, the version that lost: [{id, rec}]. Older apps leave it out. */
+window.folioSyncChanged = async (ids, keyChanged, others) => {
   if (keyChanged) { try { keyring = await store.getMeta('keyring') || keyring; } catch { /* keep the one we have */ } }
-  if (!cipher || !ids?.length) return;
+  if (!cipher || (!ids?.length && !others?.length)) return;
   const recs = new Map((await store.all()).map(r => [r.id, r]));
+  const kept = new Set(); // changed here but not yet saved: this device's copy wins, and the folder's becomes the other version
   let changed = false, openChanged = false;
-  for (const id of ids) {
-    // Not yet saved here, or being typed in right now: this Mac's copy is newer and goes out next.
-    if (dirty.has(id) || (id === sel && bodyTimer)) continue;
+  for (const id of ids || []) {
+    // Not yet saved here, or being typed in right now: this device's copy is newer and goes out next.
+    if (dirty.has(id) || (id === sel && bodyTimer)) { kept.add(id); continue; }
     const r = recs.get(id);
     if (!r) { if (items.delete(id)) changed = true; } else {
       try { items.set(id, await C.openJSON(cipher, r, C.itemAD(id))); changed = true; } catch { continue; }
     }
     if (id === sel) openChanged = true;
   }
+  for (const { id, rec } of others || []) {
+    let o;
+    try {
+      const box = kept.has(id) ? recs.get(id) : JSON.parse(rec);
+      if (box) o = await C.openJSON(cipher, box, C.itemAD(id));
+    } catch { /* unreadable: nothing to keep */ }
+    if (o && await addSyncOthers(items.get(id), o)) { changed = true; if (id === sel) openChanged = true; }
+  }
   if (!changed) return;
   if (openChanged) { loadedId = null; if (openLocked?.id === sel) openLocked = null; if (sel && !items.has(sel)) sel = null; }
   renderSide(); renderList(); if (openChanged) renderEditor();
 };
+
+// ---------- notes changed on two devices ----------
+// Sync keeps the newer copy of a note everywhere. When both devices changed it before they synced, the other copy
+// waits on the note (n.syncOthers) until the person picks one. A locked note's other copy stays sealed with the vault.
+const otherKey = v => (v.locked ? 'L' + (v.lockbox?.c || '') : 'H' + (v.html || '')) + '\u0000' + (v.title || '');
+async function addSyncOthers(n, o) {
+  if (!n || n.type !== 'note' || n.deletedAt || o.type !== 'note' || o.deletedAt) return false;
+  const list = [...(n.syncOthers || [])], have = new Set([otherKey(n), ...list.map(otherKey)]);
+  const add = async v => {
+    let w = { title: String(v.title || ''), at: v.updatedAt || v.at || Date.now() };
+    if (v.locked) w = { ...w, locked: true, lockbox: v.lockbox };
+    else if (n.locked) {
+      // The note is locked here now: the other copy may only stay if it can be sealed into the vault too.
+      if (!vaultC) { toast(`“${n.title || 'Untitled'}” was also changed on another device before it was locked here. Open your vault and sync again to keep that version.`); return; }
+      w = { ...w, locked: true, lockbox: await C.sealJSON(vaultC, { html: clean(String(v.html || '')), text: htmlText(String(v.html || '')) }, C.lockAD(n.id)) };
+    } else w.html = clean(String(v.html || ''));
+    const k = otherKey(w); if (have.has(k)) return; have.add(k); list.push(w);
+  };
+  await add(o);
+  for (const v of o.syncOthers || []) await add(v);
+  if (list.length === (n.syncOthers || []).length) return false;
+  n.syncOthers = list.slice(-5); save(n); queueList();
+  if (sel !== n.id) toast(`“${n.title || 'Untitled'}” was changed on two devices. Open it to choose which version to keep.`);
+  return true;
+}
+async function otherHtml(n, v) {
+  if (!v.locked) return v.html || '';
+  if (!(await ensureVault('Enter your vault password to see the other version.'))) return null;
+  try { return clean((await C.openJSON(vaultC, v.lockbox, C.lockAD(n.id))).html || ''); } catch { toast("That version couldn't be decrypted."); return null; }
+}
+async function resolveSyncOther(n, how) {
+  const v = n.syncOthers?.[0]; if (!v) return;
+  if (how === 'view') {
+    const h = await otherHtml(n, v); if (h == null) return;
+    return dialog({ title: `Other Version: ${v.title || 'Untitled'}`, html: `<div class="sharepeek">${clean(h)}</div>`, ok: 'Close', cancel: null, wide: true });
+  }
+  await commitBody();
+  if (how === 'theirs') {
+    if (v.locked) { if (!n.locked) all('version').filter(x => x.noteId === n.id).forEach(x => removeItem(x.id)); n.locked = true; n.lockbox = v.lockbox; n.html = ''; n.text = ''; openLocked = null; }
+    else { if (n.locked) return toast('This note is locked here. Choose Keep Both to keep the other version as its own note.'); snapshot(n, true); n.html = v.html; n.text = htmlText(v.html); }
+    n.title = v.title;
+  } else if (how === 'both') {
+    const now = Date.now(), id = C.uid();
+    const copy = { ...n, id, title: `${v.title || 'Untitled'} (Other Version)`, notebooks: [...(n.notebooks || [])], tags: [...(n.tags || [])], pinned: false, favorite: false, createdAt: now, updatedAt: now };
+    delete copy.daily; delete copy.period; delete copy.pkey; delete copy.fileRefs; delete copy.syncOthers; delete copy.autoTitle; delete copy.example;
+    if (v.locked) {
+      const h = await otherHtml(n, v); if (h == null) return;
+      Object.assign(copy, { locked: true, html: '', text: '', lockbox: await C.sealJSON(vaultC, { html: h, text: htmlText(h) }, C.lockAD(id)) });
+    } else Object.assign(copy, { locked: false, lockbox: undefined, html: v.html, text: htmlText(v.html) });
+    save(copy); toast('The other version is saved as its own note.');
+  }
+  n.syncOthers = n.syncOthers.slice(1); if (!n.syncOthers.length) delete n.syncOthers;
+  touch(n); loadedId = null; renderAll();
+}
+function renderSyncBar() {
+  let bar = $('#syncbar'); const n = sel && items.get(sel), v = n && !n.deletedAt && n.syncOthers?.[0];
+  if (!v) { bar?.remove(); return; }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'syncbar'; ($('#sharebar') || $('#meta')).after(bar); }
+  const more = n.syncOthers.length > 1 ? ` (1 of ${n.syncOthers.length})` : '';
+  bar.innerHTML = `<div class="sb-t"><b>This note was changed on two devices${more}.</b> Another device saved a version ${esc(whenLabel(v.at).replace(/^(Today|Yesterday|Tomorrow)/, m => m.toLowerCase()))} before they synced. Which one should Alcove keep?</div><div class="sb-a"><button class="btn" data-so="view">See Other</button><button class="btn" data-so="theirs">Use Other</button><button class="btn" data-so="both">Keep Both</button><button class="btn primary" data-so="mine">Keep This One</button></div>`;
+  bar.onclick = e => { const b = e.target.closest('[data-so]'); if (b) resolveSyncOther(n, b.dataset.so); };
+}
 
 async function syncOff() {
   const v = await dialog({ title: 'Turn Off iCloud Drive Sync?', text: `Your notes stay on this ${DEV} and in the folder. Changes stop going between your devices.`, ok: 'Turn Off' });
@@ -4126,7 +4229,7 @@ async function duplicateNote(n) {
   if (n.locked) return toast('Remove the lock to duplicate this note.');
   await commitBody();
   const c = { ...structuredClone(n), id: C.uid(), title: (n.title || 'Untitled') + ' copy', createdAt: Date.now(), updatedAt: Date.now(), pinned: false };
-  delete c.daily; delete c.period; delete c.pkey; save(c); sel = c.id; renderAll();
+  delete c.daily; delete c.period; delete c.pkey; delete c.syncOthers; delete c.autoTitle; delete c.example; save(c); sel = c.id; renderAll();
 }
 async function emptyTrash() {
   const l = notes().filter(n => n.deletedAt); if (!l.length) return toast('The Trash is empty.');
@@ -4222,7 +4325,7 @@ function commandList() {
   add('newtag', 'Create New Tag', 'Create', () => newTag(), { icon: 'hash' });
   add('newrem', 'Create New Reminder', 'Create', () => editReminder(null, null), { icon: 'bell' });
   // Security
-  add('lock', 'Lock Alcove', 'Security', lock, { icon: 'lock' });
+  add('lock', 'Lock Alcove', 'Security', () => lock(), { icon: 'lock' });
   add('lockvault', 'Lock Vault Now', 'Security', async () => { await commitBody(); lockVault(); }, { icon: 'lock', when: !!vaultC });
   add('vault', vaultMeta() ? 'Unlock Vault' : 'Set Up Vault', 'Security', async () => { if (await ensureVault()) { toast(vaultMeta() ? 'Vault open' : 'Vault ready'); renderEditor(); } }, { icon: 'unlock', when: !vaultC });
   // Data
@@ -4340,13 +4443,23 @@ $('#calbtn').onclick = () => setCal(!$('#app').classList.contains('calopen')); $
 $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
 $('#t_note').onclick = () => newNote();
 $('#menu').innerHTML = ic('menu', 'currentColor', 18); $('#back').innerHTML = ic('back', 'currentColor', 18); $('#searchico').innerHTML = ic('search', 'currentColor', 15);
-$('#setbtn').onclick = () => openSettings(); $('#lockbtn').onclick = lock;
+$('#setbtn').onclick = () => openSettings(); $('#lockbtn').onclick = () => lock();
 $('#palbtn').innerHTML = ic('cmd', 'currentColor', 15); $('#palbtn').onclick = () => openPalette();
 $('#menu').onclick = () => $('#app').classList.toggle('sideopen');
 $('#back').onclick = async () => { await commitBody(); $('#app').classList.remove('editing'); };
+// What Option and a letter type on a US Mac keyboard. When Option and a letter type something else (an @ on a German
+// keyboard, ł on a Polish one), the person is typing, so in a text field the Option shortcuts stand aside.
+const US_OPTION = { KeyP: 'π', KeyO: 'ø', KeyN: 'Dead', KeyL: '¬', KeyD: '∂', KeyT: '†', KeyW: '∑', KeyC: 'ç', KeyF: 'ƒ' };
+function optionShortcut(e) {
+  if (!e.altKey || e.metaKey || e.ctrlKey) return false; // Ctrl+Alt is AltGr on Windows keyboards: always typing
+  const t = e.target, typing = t?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName || '');
+  if (!typing) return true;
+  const us = US_OPTION[e.code];
+  return !!us && (e.key === us || e.key === us.toUpperCase() || (us === 'Dead' && e.key === '˜'));
+}
 addEventListener('keydown', e => {
   if (!cipher || document.querySelector('#scrim')) return;
-  const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase(), code = e.code;
+  const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase(), code = e.altKey && !optionShortcut(e) ? '' : e.code;
   if ((mod && !e.shiftKey && (k === 'k' || k === 'p')) || (e.altKey && code === 'KeyP')) { e.preventDefault(); return pal ? closePalette() : openPalette(); }
   if ((mod && !e.shiftKey && k === 'o') || (e.altKey && code === 'KeyO')) { e.preventDefault(); return openPalette('notes'); }
   if (pal) return;
@@ -4384,7 +4497,7 @@ addEventListener('pagehide', () => keepSettingsPlace());
 // ---------- iPhone ----------
 // The iPhone app calls folioWake when Alcove comes back to the screen: lock if it was away too long, or offer Face ID.
 window.folioWake = () => {
-  if (cipher) { const s = settings(); if (s?.autolock && Date.now() - lastActive > s.autolock * 60000) lock(); else startNote(true); return true; }
+  if (cipher) { const s = settings(); if (s?.autolock && Date.now() - lastActive > s.autolock * 60000) lock(true); else startNote(true); return true; }
   if (keyring && $('#bio') && !document.querySelector('#scrim')) bioUnlock();
   return true;
 };
@@ -4562,7 +4675,7 @@ if (PHONE) {
       ...(k === 'trash' && $('#empty') ? [{ label: 'Empty Trash', danger: true, act: emptyTrash }] : []),
       '-',
       { label: 'Settings', icon: ic('gear', 'currentColor', 15), act: () => openSettings() },
-      { label: 'Lock Alcove', icon: ic('lock', 'currentColor', 15), act: lock }
+      { label: 'Lock Alcove', icon: ic('lock', 'currentColor', 15), act: () => lock() }
     ]);
   };
   // the note screen's top bar

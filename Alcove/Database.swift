@@ -138,21 +138,35 @@ final class Database {
         return found.map { (t: $0.0, deleted: $0.1) }
     }
 
-    /// Takes a record or a deletion from the sync folder when it is newer than this Mac's copy. Returns true if anything changed.
-    func applyRemote(id: String, record: String?, time: Int64) throws -> Bool {
+    /// Takes a record or a deletion from the sync folder when it is newer than this device's copy.
+    ///
+    /// `lastSeen` is the time the folder's copy had when this device last read or wrote it. When this device changed
+    /// the record since then (its time is newer) and the folder's copy changed too, both devices edited it: the newer
+    /// one still wins here, so every device ends up with the same record, and the one that lost comes back as
+    /// `other` so the interface can keep it and ask which to use. Nothing else in the database changes for that.
+    func applyRemote(id: String, record: String?, time: Int64, lastSeen: Int64?) throws -> (changed: Bool, other: String?) {
         lock.lock(); defer { lock.unlock() }
-        if let local = try localTime(id: id) {
-            if local.t > time { return false }
+        var mine: String?
+        try run("SELECT rec FROM items WHERE id = ?", [id]) { mine = Database.text($0, 0) }
+        let local = try localTime(id: id)
+        let bothChanged: Bool = {
+            guard let seen = lastSeen, let local = local, !local.deleted, record != nil, mine != record else { return false }
+            return local.t > seen && time > seen
+        }()
+        if let local = local {
+            if local.t > time { return (false, bothChanged ? record : nil) }
             if local.t == time {
                 // Same time on both sides: settle it the same way on every device, so they agree.
-                if local.deleted || record == nil { return false }
-                var mine = ""
-                try run("SELECT rec FROM items WHERE id = ?", [id]) { mine = Database.text($0, 0) }
-                if mine >= record! { return false }
+                if local.deleted || record == nil { return (false, nil) }
+                if (mine ?? "") >= record! {
+                    // This copy wins the tie. Make it newer, so it goes back to the folder and the other device takes it.
+                    try run("UPDATE items SET t = t + 1 WHERE id = ?", [id])
+                    return (false, bothChanged ? record : nil)
+                }
             }
         } else if record == nil {
             try run("INSERT INTO tomb (id, t) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET t = excluded.t", [id, String(time)])
-            return false
+            return (false, nil)
         }
         if let record = record {
             try run("INSERT INTO items (id, rec, t) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET rec = excluded.rec, t = excluded.t",
@@ -162,7 +176,7 @@ final class Database {
             try run("DELETE FROM items WHERE id = ?", [id])
             try run("INSERT INTO tomb (id, t) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET t = excluded.t", [id, String(time)])
         }
-        return true
+        return (true, bothChanged ? mine : nil)
     }
 
     /// What the sync folder held for each record the last time it was read or written.

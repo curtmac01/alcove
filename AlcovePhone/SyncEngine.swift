@@ -46,7 +46,8 @@ final class SyncEngine {
     private(set) var lastError: String?
 
     /// Called on the main thread with the ids of records that changed from the folder, and whether the keyring changed.
-    var onRemoteChange: (([String], Bool) -> Void)?
+    /// The third list holds the other version of each record that both devices changed: [["id": ..., "rec": ...]].
+    var onRemoteChange: (([String], Bool, [[String: String]]) -> Void)?
 
     init(database: Database) {
         db = database
@@ -209,9 +210,11 @@ final class SyncEngine {
             guard let self = self else { return }
             var changed: [String] = []
             var keyringChanged = false
+            var conflicts: [[String: String]] = []
             var failure: String?
             do {
-                (changed, keyringChanged) = try self.pass(picked)
+                // What a pass took in before a failure still reaches the interface, so no other version is dropped.
+                try self.pass(picked, changed: &changed, keyringChanged: &keyringChanged, conflicts: &conflicts)
             } catch {
                 failure = error.localizedDescription
             }
@@ -219,7 +222,7 @@ final class SyncEngine {
                 self.running = false
                 self.lastError = failure
                 if failure == nil { self.lastSync = Date() }
-                if !changed.isEmpty || keyringChanged { self.onRemoteChange?(changed, keyringChanged) }
+                if !changed.isEmpty || keyringChanged || !conflicts.isEmpty { self.onRemoteChange?(changed, keyringChanged, conflicts) }
                 done?(failure == nil)
                 if self.again {
                     self.again = false
@@ -232,7 +235,7 @@ final class SyncEngine {
     }
 
     /// One sync pass: the keyring, then records from the folder, then this iPhone's changes to the folder.
-    private func pass(_ picked: URL) throws -> ([String], Bool) {
+    private func pass(_ picked: URL, changed: inout [String], keyringChanged: inout Bool, conflicts: inout [[String: String]]) throws {
         let scoped = picked.startAccessingSecurityScopedResource()
         defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
         let fm = FileManager.default
@@ -243,7 +246,6 @@ final class SyncEngine {
         if !SyncEngine.exists(marker) { try writeJSON(["app": "Alcove", "format": SyncEngine.format], to: marker) }
 
         // 1. The keyring: the newer copy wins. It changes only when the password changes, and the data key inside stays the same.
-        var keyringChanged = false
         let keyURL = folder.appendingPathComponent("keyring.json")
         let localKey = try db.getMeta("keyring")
         let localT = Int64(try db.getMeta("sync.keyring.t") ?? "0") ?? 0
@@ -265,7 +267,6 @@ final class SyncEngine {
         let known = try db.remoteStamps()
         var seen = Set<String>()
         var unreadable = Set<String>()
-        var changed: [String] = []
         for url in try recordFiles(records) {
             guard let id = SyncEngine.id(fromFileName: url.lastPathComponent) else { continue }
             seen.insert(id)
@@ -277,7 +278,9 @@ final class SyncEngine {
             }
             let rec = obj["rec"] as? String
             if rec == nil && (obj["del"] as? Bool) != true { unreadable.insert(id); continue }
-            if try db.applyRemote(id: id, record: rec, time: t) { changed.append(id) }
+            let result = try db.applyRemote(id: id, record: rec, time: t, lastSeen: known[id]?.t)
+            if result.changed { changed.append(id) }
+            if let other = result.other { conflicts.append(["id": id, "rec": other]) }
             try db.setRemote(id: id, time: t, stamp: SyncEngine.stamp(url))
         }
         // A record file that disappeared from the folder is sent again from this iPhone, if it still has the record.
@@ -291,7 +294,6 @@ final class SyncEngine {
             try writeJSON(obj, to: url)
             try db.setRemote(id: up.id, time: up.t, stamp: SyncEngine.stamp(url))
         }
-        return (changed, keyringChanged)
     }
 
     /// The record files in the folder, using real names. Files iCloud hasn't downloaded yet are
