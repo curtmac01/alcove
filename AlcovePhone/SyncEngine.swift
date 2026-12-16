@@ -350,9 +350,14 @@ final class SyncEngine {
     }
 
     /// Alcove's folder inside the picked one, unless the picked folder already is Alcove's.
+    /// Picking iCloud Drive uses the Alcove folder inside it. Picking that Alcove folder itself, or any
+    /// folder named Alcove, uses it as is, unless an older setup already keeps its notes one level down.
     static func syncFolder(in picked: URL) -> URL {
         if exists(picked.appendingPathComponent("alcove-sync.json")) { return picked }
-        return picked.appendingPathComponent("Alcove", isDirectory: true)
+        let inside = picked.appendingPathComponent("Alcove", isDirectory: true)
+        if exists(inside.appendingPathComponent("alcove-sync.json")) { return inside }
+        if picked.lastPathComponent.caseInsensitiveCompare("Alcove") == .orderedSame { return picked }
+        return inside
     }
 
     /// True for a file that is here, or in iCloud and not downloaded yet.

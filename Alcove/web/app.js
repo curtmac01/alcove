@@ -3011,7 +3011,7 @@ async function sameKey(recs, remoteKeyring) {
 // Every device uses the same place: iCloud Drive itself, with Alcove's folder inside it. A Mac's Open panel starts
 // there, so one click does it. The iPhone's picker can't be sent there, so it says which two taps to make first.
 async function chooseSyncFolder() {
-  if (PHONE && !(await dialog({ title: 'Choose iCloud Drive', text: 'Next, tap iCloud Drive, then Open. Alcove keeps your notes in a folder named Alcove there, the same place on every device.', ok: 'Continue' }))) return null;
+  if (PHONE && !(await dialog({ title: 'Choose iCloud Drive', text: 'Next, tap iCloud Drive, then Open. Alcove keeps your notes in a folder named Alcove there, the same place on every device. If you see the Alcove folder, you can open that instead.', ok: 'Continue' }))) return null;
   return syncCall('choose');
 }
 

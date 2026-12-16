@@ -100,8 +100,18 @@ final class SyncEngine {
         panel.allowsMultipleSelection = false
         panel.prompt = "Use This Folder"
         panel.message = "Click Use This Folder to keep your notes in iCloud Drive, in a folder named Alcove. Use the same place on every device."
+        // Open at iCloud Drive's Alcove folder when another device already made it, so one click joins it.
+        // Otherwise open at iCloud Drive itself, and Alcove makes the Alcove folder there. A sandboxed app
+        // can't make the folder before the person picks, so the panel can't start inside a new one.
         let iCloud = URL(fileURLWithPath: SyncEngine.realHome()).appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
-        if FileManager.default.fileExists(atPath: iCloud.path) { panel.directoryURL = iCloud }
+        let alcove = iCloud.appendingPathComponent("Alcove", isDirectory: true)
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: alcove.path, isDirectory: &isDir), isDir.boolValue {
+            panel.directoryURL = alcove
+            panel.message = "Click Use This Folder to sync with the Alcove folder in iCloud Drive. Use the same place on every device."
+        } else if FileManager.default.fileExists(atPath: iCloud.path) {
+            panel.directoryURL = iCloud
+        }
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard let self = self, response == .OK, let url = panel.url else { done(.success(nil)); return }
             self.candidate = url
@@ -363,9 +373,14 @@ final class SyncEngine {
     }
 
     /// Alcove's folder inside the picked one, unless the picked folder already is Alcove's.
+    /// Picking iCloud Drive uses the Alcove folder inside it. Picking that Alcove folder itself, or any
+    /// folder named Alcove, uses it as is, unless an older setup already keeps its notes one level down.
     static func syncFolder(in picked: URL) -> URL {
         if exists(picked.appendingPathComponent("alcove-sync.json")) { return picked }
-        return picked.appendingPathComponent("Alcove", isDirectory: true)
+        let inside = picked.appendingPathComponent("Alcove", isDirectory: true)
+        if exists(inside.appendingPathComponent("alcove-sync.json")) { return inside }
+        if picked.lastPathComponent.caseInsensitiveCompare("Alcove") == .orderedSame { return picked }
+        return inside
     }
 
     /// True for a file that is here, or in iCloud and not downloaded yet.
