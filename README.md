@@ -47,6 +47,8 @@ On the first device, turn on **Settings > Data > iCloud Drive Sync** and pick a 
 | `tools/` | Signing scripts for updates |
 | `updates/` | The signed update feeds the apps read |
 
+To try a change, run `node tools/preview.mjs` and open http://localhost:4173. The interface runs in your browser with its own throwaway storage, so your real notes aren't touched. `node tools/check.mjs` runs quick checks (the JavaScript parses, encryption round-trips, the update feed is signed and matches its commit) in a few seconds, on your own computer, with no GitHub Actions.
+
 Encryption uses libsodium (XChaCha20-Poly1305, Argon2id) and Apple's CryptoKit with the Secure Enclave. Nothing is home-made.
 
 To publish, whoever holds the private update key runs `tools/release.mjs` for an interface update, or starts **Mac app release** on the Actions tab and then signs the feed with `tools/appcast.mjs`. The key is never stored in this repository.
