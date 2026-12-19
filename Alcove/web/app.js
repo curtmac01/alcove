@@ -362,7 +362,7 @@ function showLock(mode) {
   setTimeout(() => $('#pw1')?.focus(), 50);
 }
 async function eraseFromLock() {
-  const v = await dialog({ title: 'Erase all notes?', text: `Without ${hasPw() ? 'the password' : 'its key'}, your notes can't be opened. This deletes everything Alcove keeps on this ${here()} and can't be undone. Encrypted backups you exported are not affected.`, fields: [{ id: 'sure', label: 'I understand my notes will be gone', type: 'checkbox' }], ok: 'Erase everything', danger: true });
+  const v = await dialog({ title: 'Erase All Notes?', text: `Without ${hasPw() ? 'the password' : 'its key'}, your notes can't be opened. This deletes everything Alcove keeps on this ${here()} and can't be undone. Encrypted backups you exported are not affected.`, fields: [{ id: 'sure', label: 'I understand my notes will be gone', type: 'checkbox' }], ok: 'Erase Everything', danger: true });
   if (v?.sure) { await store.wipe(); await bioOff(); await devForget(); keyring = null; showLock('setup'); }
 }
 // A new install: its own key, kept on this device, then the starter notes. Touch ID or Face ID guards it where the device has them.
@@ -617,7 +617,7 @@ async function ensureVault(reason) {
   if (vaultC) return true;
   const vm = vaultMeta();
   if (!vm) {
-    const v = await dialog({ title: 'Create Your Private Vault', text: 'Locked notes get a second layer of encryption with a separate vault password. Forget it and those notes are gone for good.', fields: Object.assign([{ id: 'a', label: 'Vault Password', type: 'password' }, { id: 'b', label: 'Confirm vault password', type: 'password' }], { validate: v => v.a.length < 8 ? 'Use at least 8 characters.' : v.a !== v.b ? "The passwords don't match." : null }), ok: 'Create vault' });
+    const v = await dialog({ title: 'Create Your Private Vault', text: 'Locked notes get a second layer of encryption with a separate vault password. Forget it and those notes are gone for good.', fields: Object.assign([{ id: 'a', label: 'Vault Password', type: 'password' }, { id: 'b', label: 'Confirm Vault Password', type: 'password' }], { validate: v => v.a.length < 8 ? 'Use at least 8 characters.' : v.a !== v.b ? "The passwords don't match." : null }), ok: 'Create Vault' });
     if (!v) return false;
     const r = await C.createVault(v.a); save({ id: C.uid(), type: 'vault', ...r.meta }); vaultC = r.cipher; armVault(); return true;
   }
@@ -1810,7 +1810,7 @@ function renderReminders() {
 async function editReminder(r, noteId) {
   const isNew = !r;
   const at = r?.at || (Date.now() + 3600e3 - (Date.now() % 900e3));
-  const fields = [{ id: 'title', label: 'Remind Me To', value: r?.title || (noteId ? items.get(noteId)?.title : '') || '' }, { id: 'at', label: 'When', type: 'datetime-local', value: toLocalInput(at) }, { id: 'repeat', label: 'Repeat', type: 'select', value: r?.repeat || 'none', options: [{ value: 'none', label: 'Never' }, { value: 'daily', label: 'Every day' }, { value: 'weekly', label: 'Every week' }, { value: 'monthly', label: 'Every month' }] }];
+  const fields = [{ id: 'title', label: 'Remind Me To', value: r?.title || (noteId ? items.get(noteId)?.title : '') || '' }, { id: 'at', label: 'When', type: 'datetime-local', value: toLocalInput(at) }, { id: 'repeat', label: 'Repeat', type: 'select', value: r?.repeat || 'none', options: [{ value: 'none', label: 'Never' }, { value: 'daily', label: 'Every Day' }, { value: 'weekly', label: 'Every Week' }, { value: 'monthly', label: 'Every Month' }] }];
   fields.validate = v => !v.at ? 'Pick a date and time.' : null;
   const v = await dialog({ title: isNew ? 'New Reminder' : 'Edit Reminder', text: 'Reminders show here while Alcove is open and unlocked.', fields, ok: 'Save', cancel: 'Cancel' });
   if (!v) return;
@@ -1904,12 +1904,12 @@ async function arrangeBlocks(root = body) {
     childNodes.length === root.childNodes.length && childNodes.every((n,i) => n === root.childNodes[i]) && clean(body.innerHTML) === initial;
   document.activeElement?.blur();
   let sublist = null;
-  const ok = await dialog({ title: root === body ? 'Move blocks' : 'Move list items', wide: 'wide reorder',
+  const ok = await dialog({ title: root === body ? 'Move Blocks' : 'Move List Items', wide: 'wide reorder',
     text:'Drag the dots or use the arrows. Nested content moves with its parent.',
     html:'<div class="blockRows"></div><div class="blockStatus" aria-live="polite"></div>', ok:'Done',
     onOpen: f => {
       const rows = f.querySelector('.blockRows'), status = f.querySelector('.blockStatus');
-      const undo = document.createElement('button'); undo.type = 'button'; undo.className = 'btn'; undo.textContent = 'Undo move';
+      const undo = document.createElement('button'); undo.type = 'button'; undo.className = 'btn'; undo.textContent = 'Undo Move';
       undo.disabled = true; f.querySelector('.acts').prepend(undo);
       function move(from, to, record = true) {
         if (from === to || to < 0 || to >= order.length) return;
@@ -1983,7 +1983,7 @@ async function arrangeBlocks(root = body) {
   });
   if (sublist && valid()) return arrangeBlocks(sublist);
   if (!ok || order.every((g,i) => g === original[i])) return;
-  if (!valid()) return toast('The note changed. Open Move blocks again.');
+  if (!valid()) return toast('The note changed. Open Move Blocks again.');
   const fragment = document.createDocumentFragment();
   for (const node of leading) fragment.append(node);
   for (const [i,group] of order.entries()) {
@@ -2001,12 +2001,12 @@ async function arrangeBlocks(root = body) {
 }
 
 const TB = [
-  ['blocks', gripIcon, 'Move blocks'], '|',
+  ['blocks', gripIcon, 'Move Blocks'], '|',
   ['bold', '<b>B</b>', 'Bold'], ['italic', '<i>I</i>', 'Italic'], ['underline', '<u>U</u>', 'Underline'], ['strikeThrough', '<s>S</s>', 'Strikethrough'], '|',
-  ['h1', 'H1', 'Heading 1'], ['h2', 'H2', 'Heading 2'], ['h3', 'H3', 'Heading 3'], ['p', '¶', 'Body text'], '|',
-  ['insertUnorderedList', '•', 'Bulleted list'], ['insertOrderedList', '1.', 'Numbered list'], ['checklist', '☐', 'Checklist'], ['toggle', '<svg width="11" height="11" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M5 2.5L17 10 5 17.5Z"/></svg>', 'Toggle list (>> )'],
+  ['h1', 'H1', 'Heading 1'], ['h2', 'H2', 'Heading 2'], ['h3', 'H3', 'Heading 3'], ['p', '¶', 'Body Text'], '|',
+  ['insertUnorderedList', '•', 'Bulleted List'], ['insertOrderedList', '1.', 'Numbered List'], ['checklist', '☐', 'Checklist'], ['toggle', '<svg width="11" height="11" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M5 2.5L17 10 5 17.5Z"/></svg>', 'Toggle List (>> )'],
   ['outdent', indentIcon(false), 'Outdent'], ['indent', indentIcon(true), 'Indent'], '|',
-  ['blockquote', '“', 'Quote'], ['pre', '{ }', 'Code block'], ['link', ic('edit', 'currentColor', 14), 'Web Link'], ['wikilink', ic('link', 'currentColor', 14), 'Link to Note ([[)'], ['attach', ic('clip', 'currentColor', 14), 'Attach File'], ['insertHorizontalRule', '—', 'Divider'], ['removeFormat', 'Tx', 'Clear formatting']
+  ['blockquote', '“', 'Quote'], ['pre', '{ }', 'Code Block'], ['link', ic('edit', 'currentColor', 14), 'Web Link'], ['wikilink', ic('link', 'currentColor', 14), 'Link to Note ([[)'], ['attach', ic('clip', 'currentColor', 14), 'Attach File'], ['insertHorizontalRule', '—', 'Divider'], ['removeFormat', 'Tx', 'Clear Formatting']
 ];
 // Buttons can be hidden in Settings > Toolbar. Move blocks and clear formatting start hidden; Command-K still has them.
 const TB_HIDDEN = ['blocks', 'removeFormat'];
@@ -2524,7 +2524,7 @@ $('#edicons').addEventListener('click', async e => {
   if (act === 'fav') { n.favorite = !n.favorite; touch(n); renderEditorIcons(); renderSide(); }
   else if (act === 'pin') { n.pinned = !n.pinned; touch(n); renderEditorIcons(); }
   else if (act === 'restore') { n.deletedAt = null; save(n); renderAll(); toast('Restored'); }
-  else if (act === 'purge') { const v = await dialog({ title: 'Delete forever?', text: 'This note will be gone for good.', ok: 'Delete', danger: true }); if (v) { purge(n.id); sel = null; renderAll(); } }
+  else if (act === 'purge') { const v = await dialog({ title: 'Delete Forever?', text: 'This note will be gone for good.', ok: 'Delete', danger: true }); if (v) { purge(n.id); sel = null; renderAll(); } }
   else if (act === 'color') menu(b, [{ colors: true, value: n.color, pick: c => { n.color = c; touch(n); renderAll(); } }]);
   else if (act === 'remind') editReminder(null, n.id);
   else if (act === 'notebook') {
@@ -3185,7 +3185,7 @@ async function resolveSyncOther(n, how) {
 function renderSyncBar() {
   let bar = $('#syncbar'); const n = sel && items.get(sel), v = n && !n.deletedAt && n.syncOthers?.[0];
   if (!v) { bar?.remove(); return; }
-  if (!bar) { bar = document.createElement('div'); bar.id = 'syncbar'; ($('#sharebar') || $('#meta')).after(bar); }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'syncbar'; $('#meta').after(bar); }
   const more = n.syncOthers.length > 1 ? ` (1 of ${n.syncOthers.length})` : '';
   bar.innerHTML = `<div class="sb-t"><b>This note was changed on two devices${more}.</b> Another device saved a version ${esc(whenLabel(v.at).replace(/^(Today|Yesterday|Tomorrow)/, m => m.toLowerCase()))} before they synced. Which one should Alcove keep?</div><div class="sb-a"><button class="btn" data-so="view">See Other</button><button class="btn" data-so="theirs">Use Other</button><button class="btn" data-so="both">Keep Both</button><button class="btn primary" data-so="mine">Keep This One</button></div>`;
   bar.onclick = e => { const b = e.target.closest('[data-so]'); if (b) resolveSyncOther(n, b.dataset.so); };
@@ -3513,7 +3513,7 @@ async function openSettings(pane) {
     };
     f.querySelector('#s_wipe').onclick = async () => {
       f.close();
-      const v = await dialog({ title: 'Erase everything?', text: 'All notes, notebooks, tags and reminders in this browser will be deleted. Encrypted backups you exported are not affected.', fields: [{ id: 'sure', label: 'I understand this cannot be undone', type: 'checkbox' }], ok: 'Erase everything', danger: true });
+      const v = await dialog({ title: 'Erase Everything?', text: 'All notes, notebooks, tags and reminders in this browser will be deleted. Encrypted backups you exported are not affected.', fields: [{ id: 'sure', label: 'I understand this cannot be undone', type: 'checkbox' }], ok: 'Erase Everything', danger: true });
       if (!v?.sure) return;
       clearInterval(ticker); lockVault(true); cipher.wipe(); cipher = null; items.clear(); dirty.clear(); sel = null; await store.wipe(); await bioOff(); await devForget(); keyring = null; applyTheme(); $('#banner')?.remove(); showLock('setup');
     };
@@ -4266,7 +4266,7 @@ async function duplicateNote(n) {
 }
 async function emptyTrash() {
   const l = notes().filter(n => n.deletedAt); if (!l.length) return toast('The Trash is empty.');
-  const v = await dialog({ title: 'Empty the trash?', text: `${l.length} note${l.length === 1 ? '' : 's'} will be deleted for good.`, ok: 'Delete Forever', danger: true });
+  const v = await dialog({ title: 'Empty the Trash?', text: `${l.length} note${l.length === 1 ? '' : 's'} will be deleted for good.`, ok: 'Delete Forever', danger: true });
   if (v) { l.forEach(n => purge(n.id)); if (!items.has(sel)) sel = null; renderAll(); }
 }
 async function switchTab(step) {
