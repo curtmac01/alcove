@@ -561,10 +561,12 @@ function enterApp() {
   if (settings().calOpen === undefined) settings().calOpen = innerWidth > 1000;
   setCal(PHONE ? false : settings().calOpen); setRtab(settings().rtab || 'cal');
   view = homeView(); sel = null; tabs = []; act = -1; q = ''; $('#q').value = '';
+  const opened = quickDaily();
   if (!store.persistent) $('#list').insertAdjacentHTML('afterbegin', '<div id="banner">Storage is blocked in this browser, so notes vanish when you reload. Export an encrypted backup from Settings to keep them.</div>');
   renderAll(); lastActive = Date.now();
+  if (opened) { $('#app').classList.add('editing'); if (!opened.n.locked) caretEnd(body); }
   clearInterval(ticker); ticker = setInterval(tick, 10000); tick(); retireLeaflets();
-  startNote().then(resumeSettings);
+  startNote(false, !!opened).then(resumeSettings);
   setTimeout(() => { if (cipher) gcFiles(); }, 5000);
 }
 
@@ -1053,15 +1055,19 @@ async function keepStart() {
 function caretEnd(el) {
   try { el.focus({ preventScroll: true }); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } catch { /* nothing to focus */ }
 }
-async function startNote(wake) {
+async function startNote(wake, opened) {
   if (!cipher || startBusy) return;
   startBusy = true;
   try {
+    const awayLong = Date.now() - lastActive > 10 * 60000;
     startInfo = null; // read afresh: another window may have opened Alcove today
     const s = settings(), m = await startMeta(), today = dayKey(new Date()), first = m.day !== today;
-    if (wake && !first) return; // coming back on the same day: leave things as they are
-    const mode = s.startOpen || 'daily', once = s.startOnce !== false;
+    const mode = s.startOpen || 'daily', once = s.startOnce === true;
+    // Coming back on the same day leaves things as they are, unless you were away 10 minutes or more and
+    // Only the First Time Each Day is off: then Alcove opens where Open on Start says, as on unlocking.
+    if (wake && !first && (once || mode === 'home' || !awayLong)) return;
     m.day = today; try { await store.setMeta('start', m); } catch { /* storage may be blocked */ }
+    if (opened) return; // enterApp already opened today's note
     if (document.querySelector('#scrim, #palscrim')) return;
     const ok = id => { const n = id && items.get(id); return n && n.type === 'note' && !n.deletedAt ? n : null; };
     const show = async n => { view = homeView(); q = ''; $('#q').value = ''; await select(n.id); renderAll(); if (!n.locked) caretEnd(body); };
@@ -1106,6 +1112,23 @@ function notePicker(anchor, pick) {
   draw(); inp.focus();
   return el;
 }
+function makeDaily(k) {
+  const now = Date.now(), title = dailyTitle(k), nb = dailyNb();
+  const { html, text } = templateContent(ds('dailyTemplate'), { title, date: keyDate(k) });
+  const n = { id: C.uid(), type: 'note', title, daily: k, html, text, notebooks: nb ? [nb] : [], tags: [], color: null, favorite: false, pinned: false, locked: false, createdAt: now, updatedAt: now, deletedAt: null };
+  save(n); return n;
+}
+// Open on Start > Today's Daily Note, decided before the first draw, so Alcove opens straight on today's note,
+// made if it isn't there yet, without showing the list first. Returns null when it's for startNote to decide.
+function quickDaily() {
+  const s = settings();
+  if ((s.startOpen || 'daily') !== 'daily' || s.startOnce === true || document.querySelector('#scrim, #palscrim')) return null;
+  const k = dayKey(new Date()); let n = dailyMap().get(k), made = false;
+  if (!n) { n = makeDaily(k); made = true; startMade.add(n.id); }
+  const d = keyDate(k); calMonth = new Date(d.getFullYear(), d.getMonth(), 1);
+  view = { kind: 'daily' }; sel = n.id;
+  return { n, made };
+}
 async function openDaily(k, fromCal) {
   await commitBody();
   dropBlankDaily(dailyMap().get(k)?.id);
@@ -1115,10 +1138,7 @@ async function openDaily(k, fromCal) {
       const v = await dialog({ title: 'New Daily Note', text: `Create a daily note for ${dailyTitle(k)}?`, ok: 'Create' });
       if (!v) return;
     }
-    const now = Date.now(), title = dailyTitle(k), nb = dailyNb();
-    const { html, text } = templateContent(ds('dailyTemplate'), { title, date: keyDate(k) });
-    n = { id: C.uid(), type: 'note', title, daily: k, html, text, notebooks: nb ? [nb] : [], tags: [], color: null, favorite: false, pinned: false, locked: false, createdAt: now, updatedAt: now, deletedAt: null };
-    save(n); made = true;
+    n = makeDaily(k); made = true;
   }
   const d = keyDate(k); calMonth = new Date(d.getFullYear(), d.getMonth(), 1);
   view = { kind: 'daily' }; q = ''; $('#q').value = ''; sel = n.id; openLocked = null;
@@ -3268,7 +3288,7 @@ async function openSettings(pane) {
   ${line('Homepage', 'Where Alcove opens after you unlock it', opt('s_home', settings().homepage || 'notes', [['notes', 'Notes'], ['daily', 'Daily Notes'], ['favorites', 'Favorites'], ...nbList.map(([v, l]) => [v, l])]))}
   ${line('Open on Start', 'The note Alcove opens for you, ready to type', opt('s_start', s.startOpen || 'daily', START_OPTS))}
   ${line('Note to Open', 'Search for the note Alcove opens', `<button type="button" class="btn npbtn" id="s_startfile">${esc(items.get(s.startFile)?.title || (s.startFile && items.get(s.startFile) ? 'Untitled' : 'No note chosen'))}</button>`, (s.startOpen || 'daily') === 'file' ? ' id="s_startfrow"' : ' id="s_startfrow" hidden')}
-  ${line('Only the First Time Each Day', 'On: the first time you open Alcove each day. Later that day Alcove goes back to the note you had open. Off: every time you unlock Alcove.', sw('s_startonce', s.startOnce !== false, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
+  ${line('Only the First Time Each Day', 'On: the first time you open Alcove each day. Later that day Alcove goes back to the note you had open. Off: every time you open or unlock Alcove, or come back to it after 10 minutes away.', sw('s_startonce', s.startOnce === true, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
   ${line('Default Notebook', 'New notes made outside a notebook go here', opt('s_defnb', defaultNb() || '', [['', 'None'], ...nbList]))}
   ${upd ? `${line('Updates', `<span id="s_updnote">${upd.ready ? `Version ${upd.ready} is ready.` : `You have version ${upd.version}.`}</span>`, upd.ready ? '<button type="button" class="btn" id="s_upd" data-ready>Reload Now</button>' : '<button type="button" class="btn" id="s_upd">Check Now</button>')}
   ${line('Check Automatically', 'Looks for a new version every few hours. GitHub only sees that a copy of Alcove checked, never your notes.', sw('s_updauto', !!upd.auto, 'Check for updates automatically'))}` : ''}`],
