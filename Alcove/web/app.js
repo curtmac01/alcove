@@ -1859,7 +1859,7 @@ async function newNote(newTab) {
   if (view.kind === 'tag') n.tags.push(view.id);
   else if (view.kind === 'color') n.color = view.id;
   else if (view.kind === 'favorites') n.favorite = true;
-  else if (view.kind !== 'notes') view = { kind: 'notes' };
+  else if (view.kind !== 'notes' && view.kind !== 'notebook') view = { kind: 'notes' }; // stay in the notebook you're in
   save(n); q = ''; $('#q').value = '';
   if (newTab) { syncTabs(); tabs.push(n.id); act = tabs.length - 1; }
   sel = n.id; renderAll();
@@ -2476,8 +2476,11 @@ $('#title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preven
 function setSaving(on) { const el = $('#savestate'); if (!el) return; if (saveFails && on !== 'failed' && dirty.size) on = 'failed'; el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : 'Saved'; el.classList.toggle('unsaved', on === 'failed'); }
 function renderCrumb() {
   const n = items.get(sel); if (!n) return;
-  const nb = n.notebooks.map(id => items.get(id)?.title).filter(Boolean)[0];
-  $('#crumb').innerHTML = n.deletedAt ? `${ic('trash', 'currentColor', 13)} In Trash` : nb ? `${ic('folder', 'currentColor', 13)} ${esc(nb)}` : n.daily ? `${ic('cal', 'currentColor', 13)} Daily Notes` : n.period ? `${ic('cal', 'currentColor', 13)} ${PERIODS[n.period].label} Notes` : `${ic('notes', 'currentColor', 13)} Notes`;
+  // The notebook's whole path, so a note in a sub-notebook shows where it sits: Work › Projects › Launch.
+  const nb = n.notebooks.map(id => items.get(id)).find(x => x?.type === 'notebook');
+  const path = []; for (let x = nb, i = 0; x && i < 64; x = items.get(x.parentId), i++) path.unshift(x.title || 'Untitled');
+  const h = n.deletedAt ? `${ic('trash', 'currentColor', 13)} In Trash` : nb ? `${ic('folder', 'currentColor', 13)} ${path.map(esc).join('<span class="csep">›</span>')}` : n.daily ? `${ic('cal', 'currentColor', 13)} Daily Notes` : n.period ? `${ic('cal', 'currentColor', 13)} ${PERIODS[n.period].label} Notes` : `${ic('notes', 'currentColor', 13)} Notes`;
+  $('#crumb').innerHTML = h; const pc = $('#phcrumb'); if (pc) pc.innerHTML = h;
 }
 function renderFoot() {
   const n = items.get(sel); if (!n) return;
@@ -4800,6 +4803,8 @@ if (PHONE) {
   };
   // the formatting bar sits above the keyboard, under the note
   $('#edfoot').after($('#tb'));
+  // the top bar has no room for the notebook's path, so it sits above the title
+  $('#title').insertAdjacentHTML('beforebegin', '<div id="phcrumb"></div>');
 }
 
 (async function boot() {
