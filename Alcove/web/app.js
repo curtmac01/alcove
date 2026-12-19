@@ -2494,7 +2494,8 @@ function renderEditorIcons() {
 function renderMeta() {
   const n = items.get(sel); if (!n) return;
   const ro = !!n.deletedAt;
-  let h = n.notebooks.map(id => items.get(id)).filter(Boolean).map(nb => `<span class="chip">${ic('folder', 'currentColor', 12)}<span class="cn">${esc(nb.title)}</span>${ro ? '' : `<button data-rmnb="${esc(nb.id)}" aria-label="Remove from ${esc(nb.title)}">${ic('x', 'currentColor', 12)}</button>`}</span>`).join('');
+  // The notebook shows in the bar above the note, so only tags and reminders go under the title.
+  let h = '';
   h += n.tags.map(id => items.get(id)).filter(Boolean).map(t => `<span class="chip"><span class="cn">#${esc(t.title)}</span>${ro ? '' : `<button data-rmtag="${esc(t.id)}" aria-label="Remove tag ${esc(t.title)}">${ic('x', 'currentColor', 12)}</button>`}</span>`).join('');
   all('reminder').filter(r => r.noteId === n.id && !r.done).forEach(r => { h += `<span class="chip" style="color:var(--red)">${ic('bell', 'currentColor', 12)}${esc(whenLabel(r.at))}</span>`; });
   if (!ro) h += `<input id="tagin" list="taglist" placeholder="+ Add tag" aria-label="Add tag">`;
@@ -2507,8 +2508,7 @@ function renderMeta() {
   });
 }
 $('#meta').addEventListener('click', e => {
-  const n = items.get(sel); const a = e.target.closest('[data-rmnb]'), b = e.target.closest('[data-rmtag]');
-  if (a) { n.notebooks = n.notebooks.filter(x => x !== a.dataset.rmnb); touch(n); renderMeta(); renderCrumb(); renderSide(); }
+  const n = items.get(sel); const b = e.target.closest('[data-rmtag]');
   if (b) { n.tags = n.tags.filter(x => x !== b.dataset.rmtag); touch(n); renderMeta(); renderSide(); }
 });
 
