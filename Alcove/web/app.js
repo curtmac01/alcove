@@ -66,6 +66,15 @@ const P = {
   cmd: 'M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z',
   file: 'M7 3.5h7l4 4v13H7zM14 3.5v4h4',
   import: 'M12 15V3M7 10l5 5 5-5M5 21h14',
+  numlist: 'M10 6h10M10 12h10M10 18h10M4 5h1.5v3M4 11.5h2.5L4 14.5h2.5',
+  checks: 'M4 5h5v5H4zM4 14h5v5H4zM5.5 16.5l1.2 1.2 2-2.5M13 7.5h7M13 16.5h7',
+  quote: 'M6 6v12M10 8h10M10 12h10M10 16h7',
+  code: 'M8 7l-5 5 5 5M16 7l5 5-5 5',
+  rule: 'M4 12h16',
+  globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9M12 3c-2.5 2.5-3.5 5.5-3.5 9s1 6.5 3.5 9',
+  indentR: 'M3 4h18M12 9h9M12 15h9M3 20h18M4 9l3 3-3 3',
+  indentL: 'M3 4h18M12 9h9M12 15h9M3 20h18M7 9l-3 3 3 3',
+  clearfmt: 'M5 5h11M10.5 5L7 19M14 13l6 6M20 13l-6 6',
   paint: 'M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.9-.7-1.3-.7-2.1 0-.9.7-1.5 1.6-1.5H17a4 4 0 0 0 4-4c0-4.4-4-8.8-9-8.8zM7.5 11h.01M10 7.5h.01M14.5 7.5h.01'
 };
 const ic = (n, color = 'currentColor', size = 16, fill = false) =>
@@ -1855,7 +1864,6 @@ async function trashNote(n) {
 }
 
 // ---------- editor ----------
-const indentIcon = right => `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18M12 9h9M12 15h9M3 20h18"/><path d="${right ? 'M4 9l3 3-3 3' : 'M7 9l-3 3 3 3'}"/></svg>`;
 // Keep handles and draft order outside the editable DOM and encrypted note.
 function blockGroups(root) {
   const groups = [];
@@ -2004,9 +2012,10 @@ const TB = [
   ['blocks', gripIcon, 'Move Blocks'], '|',
   ['bold', '<b>B</b>', 'Bold'], ['italic', '<i>I</i>', 'Italic'], ['underline', '<u>U</u>', 'Underline'], ['strikeThrough', '<s>S</s>', 'Strikethrough'], '|',
   ['h1', 'H1', 'Heading 1'], ['h2', 'H2', 'Heading 2'], ['h3', 'H3', 'Heading 3'], ['p', '¶', 'Body Text'], '|',
-  ['insertUnorderedList', '•', 'Bulleted List'], ['insertOrderedList', '1.', 'Numbered List'], ['checklist', '☐', 'Checklist'], ['toggle', '<svg width="11" height="11" viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M5 2.5L17 10 5 17.5Z"/></svg>', 'Toggle List (>> )'],
-  ['outdent', indentIcon(false), 'Outdent'], ['indent', indentIcon(true), 'Indent'], '|',
-  ['blockquote', '“', 'Quote'], ['pre', '{ }', 'Code Block'], ['link', ic('edit', 'currentColor', 14), 'Web Link'], ['wikilink', ic('link', 'currentColor', 14), 'Link to Note ([[)'], ['attach', ic('clip', 'currentColor', 14), 'Attach File'], ['insertHorizontalRule', '—', 'Divider'], ['removeFormat', 'Tx', 'Clear Formatting']
+  // Letters for text styles, like Pages and Notes; one set of drawn icons, all the same size and weight, for the rest.
+  ['insertUnorderedList', ic('listv'), 'Bulleted List'], ['insertOrderedList', ic('numlist'), 'Numbered List'], ['checklist', ic('checks'), 'Checklist'], ['toggle', ic('chev'), 'Toggle List (>> )'],
+  ['outdent', ic('indentL'), 'Outdent'], ['indent', ic('indentR'), 'Indent'], '|',
+  ['blockquote', ic('quote'), 'Quote'], ['pre', ic('code'), 'Code Block'], ['link', ic('globe'), 'Web Link'], ['wikilink', ic('link'), 'Link to Note ([[)'], ['attach', ic('clip'), 'Attach File'], ['insertHorizontalRule', ic('rule'), 'Divider'], ['removeFormat', ic('clearfmt'), 'Clear Formatting']
 ];
 // Buttons can be hidden in Settings > Toolbar. Move blocks and clear formatting start hidden; Command-K still has them.
 const TB_HIDDEN = ['blocks', 'removeFormat'];
@@ -3182,12 +3191,26 @@ async function resolveSyncOther(n, how) {
   n.syncOthers = n.syncOthers.slice(1); if (!n.syncOthers.length) delete n.syncOthers;
   touch(n); loadedId = null; renderAll();
 }
+// Both versions side by side, with the lines that differ marked, so you can see which to keep.
 function renderSyncBar() {
   let bar = $('#syncbar'); const n = sel && items.get(sel), v = n && !n.deletedAt && n.syncOthers?.[0];
   if (!v) { bar?.remove(); return; }
   if (!bar) { bar = document.createElement('div'); bar.id = 'syncbar'; $('#meta').after(bar); }
   const more = n.syncOthers.length > 1 ? ` (1 of ${n.syncOthers.length})` : '';
-  bar.innerHTML = `<div class="sb-t"><b>This note was changed on two devices${more}.</b> Another device saved a version ${esc(whenLabel(v.at).replace(/^(Today|Yesterday|Tomorrow)/, m => m.toLowerCase()))} before they synced. Which one should Alcove keep?</div><div class="sb-a"><button class="btn" data-so="view">See Other</button><button class="btn" data-so="theirs">Use Other</button><button class="btn" data-so="both">Keep Both</button><button class="btn primary" data-so="mine">Keep This One</button></div>`;
+  const hereLocked = n.locked && openLocked?.id !== n.id, mineText = n.locked ? (openLocked?.id === n.id ? htmlText(openLocked.html || '') : '') : n.text || '';
+  const lines = t => String(t).split('\n').map(x => x.trim()).filter(Boolean);
+  const a = [...(n.title !== v.title ? [n.title || 'Untitled'] : []), ...lines(mineText)];
+  const b = [...(n.title !== v.title ? [v.title || 'Untitled'] : []), ...(v.locked ? [] : lines(htmlText(v.html || '')))];
+  const inA = new Set(a), inB = new Set(b);
+  // Start each preview a line before the first difference, so the change shows without scrolling.
+  let k = 0; while (k < a.length && k < b.length && a[k] === b[k]) k++;
+  const pv = (l, other, locked) => locked ? '<p class="sb-none">Locked. See it to open your vault.</p>'
+    : l.length ? l.slice(Math.max(0, k - 1), Math.max(0, k - 1) + 6).map(x => other.has(x) ? `<p>${esc(x)}</p>` : `<p><mark>${esc(x)}</mark></p>`).join('') : '<p class="sb-none">Empty</p>';
+  const when = t => esc(whenLabel(t).replace(/^(Today|Yesterday|Tomorrow)/, m => m.toLowerCase()));
+  bar.innerHTML = `<div class="sb-t">Changed on this ${DEV} and another device${more}. Pick the one to keep:</div>`
+    + `<div class="sb-cmp"><div class="sb-v on"><b>This ${DEV} · ${when(n.updatedAt)}</b><div class="sb-pv">${pv(a, inB, hereLocked)}</div><button class="btn primary" data-so="mine">Keep This One</button></div>`
+    + `<div class="sb-v"><b>Other device · ${when(v.at)}</b><div class="sb-pv">${pv(b, inA, v.locked)}</div><button class="btn" data-so="theirs">Keep This One</button></div></div>`
+    + `<div class="sb-a"><button class="btn" data-so="view">See Other in Full</button><button class="btn" data-so="both">Keep Both</button></div>`;
   bar.onclick = e => { const b = e.target.closest('[data-so]'); if (b) resolveSyncOther(n, b.dataset.so); };
 }
 
