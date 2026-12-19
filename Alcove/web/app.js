@@ -139,8 +139,18 @@ async function flush() {
   if (cipher) retryTimer = setTimeout(flush, Math.min(60000, 2000 * 2 ** Math.min(saveFails - 1, 5)));
   return false;
 }
-function touch(n) { n.updatedAt = Date.now(); save(n); queueList(); }
-let listQ = null; function queueList() { clearTimeout(listQ); listQ = setTimeout(() => { if (cipher) { renderList(); renderSide(); } }, 250); }
+function touch(n) { n.updatedAt = Date.now(); save(n); listEdits.add(n.id); queueList(true); }
+// After an edit, a long list changes only the edited rows (see patchList), so typing stays quick with thousands of notes.
+let listQ = null, listFull = false; const listEdits = new Set();
+function queueList(edit) {
+  if (!edit) listFull = true;
+  clearTimeout(listQ); listQ = setTimeout(() => {
+    if (!cipher) return;
+    const ids = [...listEdits], full = listFull; listEdits.clear(); listFull = false;
+    if (full || !ids.length || !patchList(ids)) renderList();
+    renderSide();
+  }, 250);
+}
 
 // ---------- sanitizing ----------
 const PUR = { ALLOWED_TAGS: ['p', 'div', 'br', 'h1', 'h2', 'h3', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'a', 'hr', 'span', 'img'], ALLOWED_ATTR: ['href', 'data-checked', 'data-open', 'data-folded', 'class', 'data-note', 'data-file', 'alt'], ALLOW_DATA_ATTR: false };
@@ -579,8 +589,8 @@ async function lock(auto) {
 }
 
 function tick() {
-  if (!cipher) return;
   const s = settings();
+  if (!cipher || !s) return;
   if (s.autolock && !noLock() && Date.now() - lastActive > s.autolock * 60000) return lock(true);
   keepStart();
   const now = Date.now();
@@ -769,7 +779,8 @@ function toggleShortcut(kind, id) {
   save(s); renderSide(); toast(on ? 'Shortcut removed from Home' : 'Shortcut added to Home');
 }
 const dropShortcut = id => { const s = uiState(); if (hasShortcut(id)) { s.shortcuts = s.shortcuts.filter(x => x.id !== id); save(s); } };
-const pad = d => 6 + d * 14;
+// Deep notebooks step in less after the sixth level, so their names still fit in the sidebar.
+const pad = d => 6 + Math.min(d, 6) * 14 + Math.max(0, d - 6) * 5;
 function navRow({ kind, id, icon, label, count, depth = 0, chev, more, file, sc, drag, badge }) {
   const on = file ? sel === id : view.kind === kind && (id == null || view.id === id);
   const ch = chev === undefined ? '' : `<span class="chev${chev === 'open' ? ' open' : chev ? '' : ' none'}" data-chev>${ic('chev', 'currentColor', 12)}</span>`;
@@ -1670,8 +1681,8 @@ function rowHTML(n) {
   const meta = [];
   if (view.kind === 'trash') { const td = settings().trashDays, left = Math.max(0, Math.ceil((n.deletedAt + td * 864e5 - Date.now()) / 864e5)); meta.push(`<span>Deleted ${esc(rel(n.deletedAt))}${td > 0 ? ` · ${left} day${left === 1 ? '' : 's'} left` : ''}</span>`); }
   else meta.push(`<span>${esc(rel(n.updatedAt))}</span>`);
-  if (view.kind !== 'notebook') nbs.slice(0, 1).forEach(b => meta.push(`<span class="chip">${ic('folder', 'currentColor', 11)}${esc(b)}</span>`));
-  tags.slice(0, 3).forEach(t => meta.push(`<span class="chip">#${esc(t)}</span>`));
+  if (view.kind !== 'notebook') nbs.slice(0, 1).forEach(b => meta.push(`<span class="chip">${ic('folder', 'currentColor', 11)}<span class="cn">${esc(b)}</span></span>`));
+  tags.slice(0, 3).forEach(t => meta.push(`<span class="chip"><span class="cn">#${esc(t)}</span></span>`));
   const marks = (n.favorite ? ic('star', 'var(--yellow)', 12, true) : '') + (n.locked ? ic('lock', 'var(--ink3)', 12) : '') + (remindIds.has(n.id) ? ic('bell', 'var(--ink3)', 13) : '');
   const dg = view.kind === 'trash' || PHONE ? '' : ' draggable="true"';
   const more = `<span class="rmore" data-rmore role="button" aria-label="Options for ${esc(n.title || 'Untitled')}">${ic('more', 'currentColor', 14)}</span>`;
@@ -1679,6 +1690,7 @@ function rowHTML(n) {
   return `<button class="row${n.id === sel ? ' on' : ''}" data-id="${esc(n.id)}"${dg}>${more}<div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}</div><div class="p">${hl(snippet(n))}</div><div class="m">${meta.join('')}</div></button>`;
 }
 function renderList() {
+  listEdits.clear();
   $('#listtitle').textContent = viewTitle();
   if (PHONE) queueMicrotask(phoneList);
   const tools = $('#tools');
@@ -1727,13 +1739,42 @@ function renderList() {
   remindIds = new Set(all('reminder').filter(r => !r.done && r.noteId).map(r => r.noteId));
   const seq = [];
   for (const [name, g] of groups) { if (name) seq.push([null, name]); for (const n of g) seq.push([n]); }
-  const key = [view.kind, view.id, q, settings().sort, settings().sortRev, listMode()].join('|');
+  const key = listKey();
   if (key !== listRows.key) { listRows.key = key; listRows.shown = 0; $('#listbody').scrollTop = 0; }
   let want = Math.max(ROWS_STEP, listRows.shown);
   const at = sel ? seq.findIndex(([n]) => n?.id === sel) : -1;
   if (at >= want) want = at + ROWS_STEP; // keep the open note's row in the list
   listRows.seq = seq; listRows.shown = Math.min(want, seq.length);
   $('#listbody').innerHTML = seq.slice(0, listRows.shown).map(seqHTML).join('') + (listRows.shown < seq.length ? '<div class="more-rows"></div>' : '');
+}
+const listKey = () => [view.kind, view.id, q, settings().sort, settings().sortRev, listMode()].join('|');
+// Redraws only the rows of notes that were edited, moving each to the top of Today when the list is newest first.
+// Returns false when that can't keep the list right (a note joined or left it, its order changed some other way),
+// and the whole list is drawn again instead. Short lists are always drawn again: that's quick.
+function patchList(ids) {
+  if (listRows.shown <= ROWS_STEP * 2 || view.kind === 'reminders' || listRows.key !== listKey()) return false;
+  const lb = $('#listbody'), seq = listRows.seq, s = settings();
+  const newest = (s.sort || 'edited') === 'edited' && !s.sortRev && view.kind !== 'trash' && view.kind !== 'daily';
+  remindIds = new Set(all('reminder').filter(r => !r.done && r.noteId).map(r => r.noteId));
+  for (const id of ids) {
+    const n = items.get(id), i = seq.findIndex(([x]) => x?.id === id);
+    const row = [...lb.querySelectorAll('.row')].find(r => r.dataset.id === id);
+    if (!n || i < 0 || i >= listRows.shown || !row) return false;
+    const box = document.createElement('div'); box.innerHTML = rowHTML(n); const fresh = box.firstElementChild;
+    if (!newest || n.pinned) { row.replaceWith(fresh); seq[i] = [n]; continue; }
+    const head = [...lb.querySelectorAll('.grp')].find(g => g.textContent === 'Today');
+    if (!head) return false;
+    seq.splice(i, 1); row.remove();
+    // A group left with no rows loses its heading.
+    if (seq[i - 1] && !seq[i - 1][0] && (!seq[i] || !seq[i][0]) && seq[i - 1][1] !== 'Today') {
+      const g = [...lb.querySelectorAll('.grp')].find(x => x.textContent === seq[i - 1][1]);
+      seq.splice(i - 1, 1); g?.remove(); listRows.shown--;
+    }
+    seq.splice(seq.findIndex(([x, name]) => !x && name === 'Today') + 1, 0, [n]); head.after(fresh);
+  }
+  const l = filtered(), pin = view.kind === 'trash' ? [] : l.filter(n => n.pinned);
+  const want = [...pin, ...l.filter(n => !pin.includes(n))].map(n => n.id), have = seq.filter(([x]) => x).map(([x]) => x.id);
+  return want.length === have.length && want.every((id, k) => id === have[k]);
 }
 function moreRows() {
   const lb = $('#listbody'), more = lb.querySelector('.more-rows'); if (!more) return;
@@ -2424,8 +2465,8 @@ function renderEditorIcons() {
 function renderMeta() {
   const n = items.get(sel); if (!n) return;
   const ro = !!n.deletedAt;
-  let h = n.notebooks.map(id => items.get(id)).filter(Boolean).map(nb => `<span class="chip">${ic('folder', 'currentColor', 12)}${esc(nb.title)}${ro ? '' : `<button data-rmnb="${esc(nb.id)}" aria-label="Remove from ${esc(nb.title)}">${ic('x', 'currentColor', 12)}</button>`}</span>`).join('');
-  h += n.tags.map(id => items.get(id)).filter(Boolean).map(t => `<span class="chip">#${esc(t.title)}${ro ? '' : `<button data-rmtag="${esc(t.id)}" aria-label="Remove tag ${esc(t.title)}">${ic('x', 'currentColor', 12)}</button>`}</span>`).join('');
+  let h = n.notebooks.map(id => items.get(id)).filter(Boolean).map(nb => `<span class="chip">${ic('folder', 'currentColor', 12)}<span class="cn">${esc(nb.title)}</span>${ro ? '' : `<button data-rmnb="${esc(nb.id)}" aria-label="Remove from ${esc(nb.title)}">${ic('x', 'currentColor', 12)}</button>`}</span>`).join('');
+  h += n.tags.map(id => items.get(id)).filter(Boolean).map(t => `<span class="chip"><span class="cn">#${esc(t.title)}</span>${ro ? '' : `<button data-rmtag="${esc(t.id)}" aria-label="Remove tag ${esc(t.title)}">${ic('x', 'currentColor', 12)}</button>`}</span>`).join('');
   all('reminder').filter(r => r.noteId === n.id && !r.done).forEach(r => { h += `<span class="chip" style="color:var(--red)">${ic('bell', 'currentColor', 12)}${esc(whenLabel(r.at))}</span>`; });
   if (!ro) h += `<input id="tagin" list="taglist" placeholder="+ Add tag" aria-label="Add tag">`;
   $('#meta').innerHTML = h; renderSyncBar();
@@ -3847,7 +3888,7 @@ function mdToHTML(md, imgFor) {
     s = esc(s)
       .replace(/\*\*(?=\S)(.+?)\*\*|__(?=\S)(.+?)__/g, (m, a, b) => `<b>${a ?? b}</b>`)
       .replace(/(^|[^*\w])\*(?=\S)([^*]+?)\*(?!\w)/g, '$1<i>$2</i>').replace(/(^|[^_\w])_(?=\S)([^_]+?)_(?!\w)/g, '$1<i>$2</i>')
-      .replace(/~~(?=\S)(.+?)~~/g, '<s>$1</s>').replace(/==(?=\S)(.+?)==/g, '$1').replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (m, a, b) => b || a);
+      .replace(/~~(?=\S)(.+?)~~/g, '<s>$1</s>').replace(/==(?=\S)(.+?)==/g, '$1').replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (m, a, b) => `\uE000${a}\uE001${b || a}\uE002`);
     return s.replace(/\u0000(\d+)\u0000/g, (m, k) => ph[+k]);
   };
   const LI = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
@@ -3941,7 +3982,7 @@ function nnChecklists(html) {
   return d.body.innerHTML;
 }
 async function importEntries(entries) {
-  const td = new TextDecoder(), now = Date.now(), r = { notes: 0, files: 0, notebooks: 0, locked: 0, encrypted: false, root: null, rootTitles: [] };
+  const td = new TextDecoder(), now = Date.now(), r = { notes: 0, files: 0, notebooks: 0, locked: 0, encrypted: false, root: null, rootTitles: [] }, made = [];
   const norm = p => p.replace(/\\/g, '/').replace(/^\.?\//, '');
   const byPath = new Map(entries.map(e => [norm(e.path).toLowerCase(), e]));
   const nbCache = new Map();
@@ -3970,7 +4011,7 @@ async function importEntries(entries) {
   const addNote = (o, html, nbId) => {
     html = clean(nnChecklists(html));
     const n = { id: C.uid(), type: 'note', title: String(o.title || 'Untitled').slice(0, 300), html, text: htmlText(html), notebooks: [nbId || rootNb()], tags: (o.tags || []).map(t => tagByName(String(t)).id), color: colorFrom(o.color), favorite: !!o.favorite, pinned: !!o.pinned, locked: false, createdAt: o.created || now, updatedAt: o.updated || o.created || now, deletedAt: null };
-    n.tags = [...new Set(n.tags)]; save(n); r.notes++; return n;
+    n.tags = [...new Set(n.tags)]; save(n); r.notes++; made.push(n); return n;
   };
   // A journal entry: the first heading becomes the title, otherwise the entry's date does.
   const entryNote = (o, { md, html }, nbId, imgFor, after = '') => {
@@ -4159,8 +4200,7 @@ async function importEntries(entries) {
       const colorRel = mine.find(y => y.fromType === 'color'), col = colorRel ? by.get(colorRel.fromId)?.title : x.color;
       let html = c?.data || '';
       if (c?.type && !/tiptap|content/.test(c.type) && !/<\w/.test(html)) html = mdToHTML(html);
-      addNote({ title: x.title, tags, color: col, favorite: x.favorite, pinned: x.pinned, created: x.dateCreated, updated: x.dateEdited || x.dateModified }, html, rootNb('Notesnook'));
-      const n = [...items.values()].filter(y => y.type === 'note').pop();
+      const n = addNote({ title: x.title, tags, color: col, favorite: x.favorite, pinned: x.pinned, created: x.dateCreated, updated: x.dateEdited || x.dateModified }, html, rootNb('Notesnook'));
       if (n && nbIds.length) { n.notebooks = [...new Set(nbIds)]; save(n); }
     }
   }
@@ -4194,6 +4234,19 @@ async function importEntries(entries) {
     } else html = src.replace(/\r\n?/g, '\n').split(/\n{2,}/).map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
     e.used = true;
     addNote(o, html, dirs.length ? nbForDirs(dirs, stemOver ? 'Bear' : '') : rootNb(stemOver ? 'Bear' : ''));
+  }
+  // Links between notes, written [[Title]] in Markdown, become note links once every note is in. A link to a note
+  // that wasn't imported stays as its text.
+  const titled = new Map();
+  for (const n of made) { const k = n.title.trim().toLowerCase(); if (!titled.has(k)) titled.set(k, n.id); }
+  const plain = h => new DOMParser().parseFromString(h, 'text/html').body.textContent;
+  for (const n of made) {
+    if (!n.html.includes('\uE000')) continue;
+    n.html = n.html.replace(/\uE000([^\uE001]*)\uE001([^\uE002]*)\uE002/g, (m, to, label) => {
+      const id = titled.get(plain(to).split('#')[0].trim().toLowerCase());
+      return id ? `<a class="wikilink" data-note="${esc(id)}">${label}</a>` : label;
+    });
+    n.text = htmlText(n.html); save(n);
   }
   return r;
 }

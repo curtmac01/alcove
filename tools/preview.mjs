@@ -7,6 +7,7 @@
 // (IndexedDB), so nothing here touches your real notes, your device key or iCloud Drive.
 // Touch ID, sync, sharing and updates are app features and stay off in the browser.
 // Use made-up notes only: anything typed here stays in that browser until you clear its site data.
+// For a big library to try, run node tools/test-notes.mjs and import the zip it makes (Settings > Data > Import).
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
