@@ -712,6 +712,24 @@ html.phone .pal{max-height:100%}
 .reorder .acts button:first-child{margin-right:auto}
 html.phone .reorder .acts button{min-height:44px}
 html.phone .dlg.reorder{padding:14px;width:min(100%,580px)}
+/* Desktop notebook and note list */
+html:not(.phone) #t_note{display:none}
+html:not(.phone) .spacehead:not(:hover):not(:focus-within) [data-act="collapse"]{opacity:0}
+html:not(.phone) #side .nav.on{background:color-mix(in srgb,var(--sel) 86%,transparent)}
+html:not(.phone) #listhead{padding:10px 12px}
+html:not(.phone) .lhrow{gap:7px;margin-bottom:10px;padding-left:1px}
+html:not(.phone) #listtitle{flex:0 1 auto;min-width:0}
+html:not(.phone) #listsub{margin:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:42%;flex-shrink:0;color:var(--ink2)}
+html:not(.phone) #tools{margin-left:auto;flex:none}
+html:not(.phone) #tools .ib{color:var(--ink2)}
+html:not(.phone) #tools .ib:hover{color:var(--ink)}
+html:not(.phone) #listhead .search{height:32px;border-radius:8px}
+html:not(.phone) #q{min-width:0}
+.firstNote{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:75%;padding:26px 6px;gap:8px;color:var(--ink2)}
+.firstNote strong{font-size:14px;font-weight:600}
+#createFirst{color:var(--blue);padding:4px 6px;font-size:13px}
+#createFirst:hover{text-decoration:underline}
+#createFirst kbd{font:inherit;color:var(--ink2);margin-left:5px}
 </style>
 </head>
 <body>
@@ -748,8 +766,7 @@ html.phone .dlg.reorder{padding:14px;width:min(100%,580px)}
   </aside>
   <section id="list">
     <div id="listhead">
-      <div class="lhrow"><button class="ib" id="menu" aria-label="Show sidebar"></button><h1 id="listtitle"></h1><span id="tools" style="display:flex;gap:1px;align-items:center"></span></div>
-      <div id="listsub"></div>
+      <div class="lhrow"><button class="ib" id="menu" aria-label="Show sidebar"></button><h1 id="listtitle"></h1><div id="listsub"></div><span id="tools" style="display:flex;gap:1px;align-items:center"></span></div>
       <label class="search"><span id="searchico" style="display:grid"></span><input id="q" type="search" placeholder="Search" aria-label="Search notes"></label>
     </div>
     <div id="listbody"></div>
