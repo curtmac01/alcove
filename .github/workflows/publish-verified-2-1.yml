@@ -1,0 +1,40 @@
+name: Publish verified Alcove 2.1 Mac build
+on:
+  push:
+    branches: ['publish/mac-2.1-verified']
+    paths: ['.github/workflows/publish-verified-2-1.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check the tested archive and release it once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_SHA: 991662c095ef723ed964418cc4eeaaa191b81e62
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/actions/runs/50665553347 --jq '.conclusion')" = success
+          test "$(gh api repos/$GH_REPO/git/commits/561d640fa8de223c443c965f03f661ce8bca8eea --jq '.tree.sha')" = "$(gh api repos/$GH_REPO/git/commits/$RELEASE_SHA --jq '.tree.sha')"
+          gh api repos/$GH_REPO/actions/artifacts/17381877786/zip > artifact.zip
+          echo '7df6d5f071ee094f5a7fabdd90db5081d9270e8c0ac8ea915c6afe10e05f5a38  artifact.zip' | sha256sum -c -
+          unzip -j artifact.zip Alcove.dmg Alcove.zip
+          echo 'e8f22e3532cb119ea88779d72359be075a7a492cfa2725b68710fd93faa562e2  Alcove.dmg' > SHA256SUMS
+          echo '5df4968ffbb4a4727748d7426f5ebc5300cfc099d3edbc092bb66f119a7eaee9  Alcove.zip' >> SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat > notes.md <<'NOTES'
+          **Alcove 2.1 for Mac · build 9**
+
+          - Open Today and pin notes, notebooks, tags and views together. Existing favorites appear as pinned notes.
+          - Browse and search nested notebooks. Reorder pins with drag and drop or their menu.
+          - Open past notes from the compact Flashback list beneath the calendar. Return to the original note and scroll position.
+          - Use previous and next arrows for daily and periodic notes. The calendar overlays smaller windows to leave room for writing.
+
+          Download Alcove.dmg for manual installation. This build uses local ad hoc Mac signing and is not Apple-notarized. Back up important notes before replacing your copy. The signed auto-update feeds and iPhone distribution are separate.
+          NOTES
+          gh release create mac-v2.1 Alcove.dmg Alcove.zip SHA256SUMS --target "$RELEASE_SHA" --title 'Alcove 2.1' --notes-file notes.md
+          gh release view mac-v2.1 --json url,assets,isDraft,tagName
