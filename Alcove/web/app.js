@@ -49,6 +49,7 @@ const P = {
   newfolder: 'M7.5 3.5h10a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5h-10a1.5 1.5 0 0 1-1.5-1.5V5a1.5 1.5 0 0 1 1.5-1.5zM4 7.5h4M4 12h4M4 16.5h4M14.5 9.5v5M12 12h5',
   calcheck: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4',
   flash: 'M11 20H4V6h16v4.5M4 10h16M8 3v4M16 3v4M17 13a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM17 15.2V17l1.2 1',
+  sliders: 'M3 6h10m4 0h4M3 12h4m4 0h10M3 18h10m4 0h4M17 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   newnote: 'M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M17.5 3.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z',
   today: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M11 14h2v2h-2z',
   collapse: 'M7 4l5 5 5-5M7 20l5-5 5 5',
@@ -833,7 +834,7 @@ function renderSide() {
     }
   } else if (tab === 'notebooks') {
     const nbs = all('notebook');
-    h += `<div class="spacehead droproot" data-drop-root title="Drop a notebook here to move it to the top level"><span class="lbl">Notebooks</span>${hb('collapse', 'collapse', 'Collapse All') + hb('newnb', 'newfolder', 'New Notebook')}</div>`;
+    h += `<div class="spacehead droproot" data-drop-root title="Drop a notebook here to move it to the top level"><span class="lbl">Notebooks</span>${hb('collapse', 'collapse', 'Collapse All') + hb('newnb', PHONE ? 'newfolder' : 'plus', 'New Notebook')}</div>`;
     const jn = journalNb(), dn = defaultNb(), hp = settings().homepage;
     const periodIds = new Set([dailyNb(), ...Object.keys(PERIODS).map(p => pcfg(p).nb)].filter(Boolean));
     const rank = n => { const i = JOURNAL_ORDER.indexOf(n.title); return i < 0 ? 99 : i; };
@@ -1710,20 +1711,35 @@ function renderList() {
   const sortName = { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[settings()?.sort || 'edited'] + (settings()?.sortRev ? ((settings()?.sort === 'title') ? ', Z to A' : ', Oldest First') : '');
   tools.innerHTML = view.kind === 'trash'
     ? `<button class="ib" id="modeb" title="${listMode() === 'list' ? 'Show as Cards' : 'Show as List'}" aria-label="Switch card or list view">${ic(listMode() === 'list' ? 'cards' : 'listv', 'currentColor', 15)}</button>` + (l.length ? `<button class="pill red" id="empty">Empty</button>` : '')
-    : (view.kind === 'daily' ? '' : `<button class="ib" id="sortb" title="Sort: ${sortName}" aria-label="Sort, now by ${sortName.toLowerCase()}">${ic('sort', 'currentColor', 15)}</button>`)
+    : (!PHONE ? `<button class="ib" id="viewOptions" title="View Options" aria-label="View options" aria-haspopup="menu">${ic('sliders', 'currentColor', 17)}</button>` : (view.kind === 'daily' ? '' : `<button class="ib" id="sortb" title="Sort: ${sortName}" aria-label="Sort, now by ${sortName.toLowerCase()}">${ic('sort', 'currentColor', 15)}</button>`)
       + `<button class="ib" id="modeb" title="${listMode() === 'list' ? 'Show as Cards' : 'Show as List'}" aria-label="${listMode() === 'list' ? 'Show notes as cards' : 'Show notes as a list'}">${ic(listMode() === 'list' ? 'cards' : 'listv', 'currentColor', 15)}</button>`
-      + (view.kind === 'daily' ? '' : `<button class="ib" id="tplnew" title="New Note from Template" aria-label="New note from a template">${ic('tpl', 'currentColor', 15)}</button>`)
+      + (view.kind === 'daily' ? '' : `<button class="ib" id="tplnew" title="New Note from Template" aria-label="New note from a template">${ic('tpl', 'currentColor', 15)}</button>`))
       + `<button class="ib" id="newnote" title="${view.kind === 'daily' ? "Today's Note" : 'New Note'}" aria-label="${view.kind === 'daily' ? "Open today's note" : 'New note'}">${ic(view.kind === 'daily' ? 'today' : 'newnote', 'currentColor', 16)}</button>`;
   $('#newnote')?.addEventListener('click', () => newNote());
   $('#tplnew')?.addEventListener('click', e => templateMenu(e.currentTarget, async id => { await newNote(); await insertTemplate(id); }));
   $('#modeb')?.addEventListener('click', () => { settings().listMode = listMode() === 'list' ? 'cards' : 'list'; save(settings()); renderList(); });
-  $('#sortb')?.addEventListener('click', e => {
+  const sortOptions = () => {
     const s = settings(), byT = (s.sort || 'edited') === 'title';
-    menu(e.currentTarget, [...['edited', 'created', 'title'].map(k => ({ label: { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[k], check: (s.sort || 'edited') === k, act: () => { s.sort = k; save(s); renderList(); } })), '-',
-      ...[[false, byT ? 'A to Z' : 'Newest First'], [true, byT ? 'Z to A' : 'Oldest First']].map(([rev, label]) => ({ label, check: !!s.sortRev === rev, act: () => { s.sortRev = rev; save(s); renderList(); } }))]);
+    return [...['edited', 'created', 'title'].map(k => ({ label: { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[k], check: (s.sort || 'edited') === k, act: () => { s.sort = k; save(s); renderList(); } })), '-',
+      ...[[false, byT ? 'A to Z' : 'Newest First'], [true, byT ? 'Z to A' : 'Oldest First']].map(([rev, label]) => ({ label, check: !!s.sortRev === rev, act: () => { s.sortRev = rev; save(s); renderList(); } }))];
+  };
+  $('#sortb')?.addEventListener('click', e => menu(e.currentTarget, sortOptions()));
+  $('#viewOptions')?.addEventListener('click', e => {
+    const anchor = e.currentTarget;
+    menu(anchor, [
+      ...['list', 'cards'].map(mode => ({ label: mode === 'list' ? 'List' : 'Cards', check: listMode() === mode,
+        act: () => { settings().listMode = mode; save(settings()); renderList(); } })),
+      ...(view.kind === 'daily' ? [] : ['-', ...sortOptions(), '-',
+        { label: 'New Note from Template…', act: () => templateMenu(anchor, async id => { await newNote(); await insertTemplate(id); }) }])
+    ]);
   });
   $('#empty')?.addEventListener('click', emptyTrash);
   if (!l.length) {
+    if (!PHONE && !q && ['notes','notebook','favorites','color','tag'].includes(view.kind)) {
+      $('#listbody').innerHTML = `<div class="empty firstNote">${ic('notes','currentColor',36)}<strong>No notes yet</strong><button id="createFirst">Create your first note <kbd>${isMac ? '⌘N' : 'Alt+N'}</kbd></button></div>`;
+      $('#createFirst').onclick = () => newNote();
+      return;
+    }
     $('#listbody').innerHTML = `<div class="empty">${ic(view.kind === 'trash' ? 'trash' : q ? 'search' : view.kind === 'daily' ? 'cal' : 'notes', 'currentColor', 36)}<div>${q ? 'No notes match your search.' : view.kind === 'trash' ? 'Trash is empty.' : view.kind === 'daily' ? 'No daily notes yet. Pick a day in the calendar.' : 'No notes here yet.'}</div></div>`;
     return;
   }
@@ -1839,7 +1855,7 @@ async function newNote(newTab) {
   if (view.kind === 'tag') n.tags.push(view.id);
   else if (view.kind === 'color') n.color = view.id;
   else if (view.kind === 'favorites') n.favorite = true;
-  else if (view.kind !== 'notes') view = { kind: 'notes' };
+  else if (!['notes', 'notebook'].includes(view.kind)) view = { kind: 'notes' };
   save(n); q = ''; $('#q').value = '';
   if (newTab) { syncTabs(); tabs.push(n.id); act = tabs.length - 1; }
   sel = n.id; renderAll();
