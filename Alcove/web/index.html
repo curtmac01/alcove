@@ -802,6 +802,13 @@ html.phone #rbody .memories{padding-bottom:18px}
 #sidescroll .nav[data-pin] .more{flex:none}
 #sidescroll .nav[data-pin]:focus-visible .more{opacity:1}
 @media(min-width:1001px) and (max-width:1279px){#app:not(.calopen) #rside{visibility:hidden}}
+/* Keep the writing surface quiet on phones. */
+html.phone #periodBar.dated + #phcrumb,
+html.phone #meta:not(.adding):has(#tagin:only-child),
+html.phone #edfoot span:not(#savestate):not(.ok),
+html.phone #edmain:has(#body:focus) #edfoot:not(:has(.unsaved)),
+html.phone #edmain:not(:focus-within) #tb {display:none}
+html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
 </style>
 </head>
 <body>
