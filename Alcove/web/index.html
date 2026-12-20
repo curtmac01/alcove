@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Notes are decrypted in this page, so it loads nothing from the internet and sends nothing out. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' folio:; script-src 'self' folio: 'wasm-unsafe-eval'; style-src 'self' folio: 'unsafe-inline'; img-src 'self' folio: data: blob:; media-src 'self' folio: data: blob:; font-src 'self' folio: data:; connect-src 'self' folio: data: blob:; frame-src blob: data:; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Alcove</title>
 <meta name="description" content="Alcove — Your private place to think. Encrypted notes for Mac and iPhone.">
