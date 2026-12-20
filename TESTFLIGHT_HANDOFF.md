@@ -18,6 +18,10 @@ Resume on a Mac with Xcode and access to curtmac01/alcove. Scope is an internal 
 - Use Distribute App and TestFlight Internal Only. Verify tester groups and automatic distribution before uploading. Stop if access cannot be limited to Curtis. Wait for processing, resolve compliance prompts accurately, and assign the build only to Curtis's internal group. Never submit for public review.
 - Report tested commit, version/build, checks, processing status, and whether Curtis can install in TestFlight. Record remaining blockers and avoid duplicate uploads.
 
-## Notebook toolbar integration
+## Alcove 2.1 handoff
 
-The approved desktop layout is on origin/ui/notebook-toolbar (through 7fe86ad), branched separately from main. For the combined build integrate both branches on a clean integration branch. Retain the device protection and restore checks. Verify the gray compose button, inline count, sliders menu, templates, list mode, sorting and notebook selection after creation on Mac. Chromium preview passed these interaction checks using disposable data, with the phone layout checked for count and floating button presence. Native Xcode and device testing remain outstanding.
+PR #1 merged into main at 991662c095ef723ed964418cc4eeaaa191b81e62. The toolbar, Today, unified pins and compact Flashback UI are already there. Mac 2.1 build 9 was published at https://github.com/curtmac01/alcove/releases/tag/mac-v2.1 for manual install. Mac CI launch and packaging plus unsigned iPhone build passed (run 50665553347). No physical device tests, TestFlight upload, Sparkle signing or signed interface feed update yet.
+
+Start any combined test branch from current main. The security and restore changes on this separate branch are NOT in 2.1. Integrate those only for the intended security test build, keep the latest UI, and test using disposable data. Run node tools/check.mjs, node tools/check-protection.mjs after integration, and python3 tools/check-navigation.py with Playwright Chromium. Test real device unlock, save, offline relaunch, recovery and horizontal calendar gestures.
+
+If Curtis requests the signed interface update, use a clean checkout of the verified main release, confirm updates/manifest.json is still version 38, then use the local signing key with tools/release.mjs for the next version. Verify with tools/check.mjs before publishing the three feed files. Never expose the key. For Sparkle use the zip from mac-v2.1 after checking SHA256SUMS, not the older mac-builds branch.
