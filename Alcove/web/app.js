@@ -378,18 +378,18 @@ async function eraseFromLock() {
 async function startFresh() {
   const msg = $('#lockmsg');
   await devStatus();
-  if (!dev.available) return showLock('pwsetup');
+  if (!dev.available || (!dev.web && !dev.canPresence)) return showLock('pwsetup');
   busy(true, 'Setting up…');
   let r = null;
   try {
     r = await C.createDeviceKeyring(); keyring = r.keyring; cipher = r.cipher;
-    let locked = false;
-    if (dev.canPresence) { try { locked = await devSave(true); } catch { locked = false; } }
-    if (!locked) { let kept = false; try { kept = await devSave(false); } catch { kept = false; }
-      // This device can't keep the key after all (an unusual set-up): fall back to a password.
-      if (!kept) { r.cipher.wipe(); cipher = null; keyring = null; await devForget(); dev.available = false; busy(false); return showLock('pwsetup'); } }
+    // Only the standalone browser preview may use unprotected storage.
+    if (!(await saveProtectedDevice())) {
+      r.cipher.wipe(); cipher = null; keyring = null;
+      msg.textContent = 'Device protection was not set up. Enable device authentication and try again.';
+      return;
+    }
     await beginNew(r.keyring, r.cipher);
-    if (dev.canPresence && !locked) setTimeout(() => toast(`Alcove opens without ${presenceWord()} for now. Change that in Settings, under Security.`), 1200);
   } catch (err) {
     r?.cipher.wipe(); cipher = null; keyring = null; await devForget();
     msg.textContent = err?.message || String(err);
@@ -406,9 +406,11 @@ async function beginNew(kr, c) {
 // After notes come from another device or a backup: keep Alcove's key on this device too, so it opens without the password.
 async function adoptDevice() {
   await devStatus(); if (!dev.available || dev.stored || !cipher) return;
-  let ok = false;
-  if (dev.canPresence) { try { ok = await devSave(true); } catch { ok = false; } }
-  if (!ok) { try { await devSave(false); } catch { /* the password still opens Alcove */ } }
+  if (!(await saveProtectedDevice())) toast('Device protection was not set up. Your existing password is still required.');
+}
+async function saveProtectedDevice() {
+  if (!dev.web && !dev.canPresence) return false;
+  try { return await devSave(!dev.web); } catch { return false; }
 }
 // ---------- the device key ----------
 // A new install keeps its data key on the device instead of asking for a password. The Mac and iPhone apps seal it with
@@ -477,6 +479,19 @@ function devFailed(text) {
 addEventListener('focus', () => { if (!cipher && keyring && lockMode === 'device' && dev.stored && !$('#lock').classList.contains('hidden') && !document.querySelector('#scrim')) devUnlock(); });
 // The first screen's Restore a Backup: the backup's notes and password become this install's, and the key is kept on this device.
 function pickFile(accept) { return new Promise(res => { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = accept; inp.onchange = () => res(inp.files[0] || null); inp.click(); }); }
+// Validate every sealed record before replacing local data or starting a merge.
+async function verifiedBackupItems(b, bc) {
+  if (b.v !== 1 || !b.items.length) throw Error('Unsupported or empty backup.');
+  const seen = new Set(), objects = [];
+  for (const rec of b.items) {
+    if (typeof rec?.id !== 'string' || !rec.id || seen.has(rec.id)) throw Error('Invalid backup ID.');
+    seen.add(rec.id);
+    const obj = await C.openJSON(bc, rec, C.itemAD(rec.id));
+    if (obj?.id !== rec.id) throw Error('Mismatched backup ID.');
+    objects.push(obj);
+  }
+  return objects;
+}
 async function readBackup(file) {
   let b; try { b = JSON.parse(await file.text()); } catch { return null; }
   return b?.format === 'folio-backup' && b.keyring?.wrap && Array.isArray(b.items) ? b : null;
@@ -490,6 +505,8 @@ async function restoreFromStart() {
   const fields = Object.assign([{ id: 'pw', label: "The backup's password", type: 'password' }], { validate: async v => { try { bc = await C.openKeyring(b.keyring, v.pw); return null; } catch (e) { return e.message === 'Wrong password' ? "That password didn't open this backup." : e.message; } } });
   const v = await dialog({ title: 'Restore a Backup', text: `Alcove opens the notes in ${file.name}. Enter the password the backup was made with.`, fields, ok: 'Restore' });
   if (!v || !bc) return;
+  try { await verifiedBackupItems(b, bc); }
+  catch { bc.wipe(); msg.textContent = 'Backup verification failed. Nothing was replaced.'; return; }
   try {
     await store.wipe(); await bioOff(); await devForget();
     for (const rec of b.items) if (rec?.id) await store.put(rec);
@@ -2903,8 +2920,10 @@ function restoreBackup() {
     const v = await dialog({ title: 'Restore Backup', text: `Notes from ${f.name} are merged in. Where a note exists in both, the newer version is kept.`, fields, ok: 'Restore' });
     if (!v || !bc) return;
     await commitBody(); await flush(); // the open note's last typing is saved first, so it can't overwrite a restored copy later
-    let added = 0, skipped = 0, bad = 0; const curVault = vaultMeta(); const objs = [], restored = new Set();
-    for (const rec of b.items) { try { objs.push(await C.openJSON(bc, rec, C.itemAD(rec.id))); } catch { bad++; } }
+    let added = 0, skipped = 0, objs;
+    const curVault = vaultMeta(), restored = new Set();
+    try { objs = await verifiedBackupItems(b, bc); }
+    catch { bc.wipe(); return toast('Backup verification failed. Nothing was merged.'); }
     const bVault = objs.find(o => o.type === 'vault');
     const vaultClash = curVault && bVault && bVault.salt !== curVault.salt;
     for (const o of objs) {
@@ -2920,7 +2939,7 @@ function restoreBackup() {
     if (openLocked && restored.has(openLocked.id)) openLocked = null;
     if (sel && restored.has(sel)) loadedId = null; // show the restored copy rather than keep editing the old one
     await flush(); renderAll();
-    toast(`Restored ${added} item${added === 1 ? '' : 's'}` + (bad ? `, ${bad} failed integrity checks` : '') + (skipped ? `, ${skipped} locked notes skipped because they use a different vault password` : ''));
+    toast(`Restored ${added} item${added === 1 ? '' : 's'}` + (skipped ? `, ${skipped} locked notes skipped because they use a different vault password` : ''));
   };
   inp.click();
 }
