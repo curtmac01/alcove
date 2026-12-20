@@ -376,23 +376,36 @@ async function eraseFromLock() {
   if (v?.sure) { await store.wipe(); await bioOff(); await devForget(); keyring = null; showLock('setup'); }
 }
 // A new install: its own key, kept on this device, then the starter notes. Touch ID or Face ID guards it where the device has them.
+async function saveProtectedDevice() {
+  if (!dev.web && !dev.canPresence) return false;
+  try { return await devSave(!dev.web); } catch { return false; }
+}
 async function startFresh() {
   const msg = $('#lockmsg');
   await devStatus();
-  if (!dev.available) return showLock('pwsetup');
+  if (!dev.available || (!dev.web && !dev.canPresence)) return showLock('pwsetup');
   busy(true, 'Setting up…');
-  let r = null;
+  let r = null, deviceSaved = false;
   try {
     r = await C.createDeviceKeyring(); keyring = r.keyring; cipher = r.cipher;
-    let locked = false;
-    if (dev.canPresence) { try { locked = await devSave(true); } catch { locked = false; } }
-    if (!locked) { let kept = false; try { kept = await devSave(false); } catch { kept = false; }
-      // This device can't keep the key after all (an unusual set-up): fall back to a password.
-      if (!kept) { r.cipher.wipe(); cipher = null; keyring = null; await devForget(); dev.available = false; busy(false); return showLock('pwsetup'); } }
+    // Only the standalone browser preview may use unprotected storage.
+    if (!(await saveProtectedDevice())) {
+      r.cipher.wipe(); cipher = null; keyring = null;
+      msg.textContent = 'Device protection was not set up. Enable device authentication and try again.';
+      return;
+    }
+    deviceSaved = true;
     await beginNew(r.keyring, r.cipher);
-    if (dev.canPresence && !locked) setTimeout(() => toast(`Alcove opens without ${presenceWord()} for now. Change that in Settings, under Security.`), 1200);
   } catch (err) {
-    r?.cipher.wipe(); cipher = null; keyring = null; await devForget();
+    // A later rendering error must never delete the only saved key.
+    if (deviceSaved) {
+      $('#app').classList.add('hidden');
+      $('#lock').classList.remove('hidden');
+      $('#lockfields').replaceChildren();
+      msg.textContent = 'Setup was interrupted. Reopen Alcove to try again.';
+      return;
+    }
+    r?.cipher.wipe(); cipher = null; keyring = null;
     msg.textContent = err?.message || String(err);
   } finally { busy(false); }
 }
@@ -407,9 +420,7 @@ async function beginNew(kr, c) {
 // After notes come from another device or a backup: keep Alcove's key on this device too, so it opens without the password.
 async function adoptDevice() {
   await devStatus(); if (!dev.available || dev.stored || !cipher) return;
-  let ok = false;
-  if (dev.canPresence) { try { ok = await devSave(true); } catch { ok = false; } }
-  if (!ok) { try { await devSave(false); } catch { /* the password still opens Alcove */ } }
+  if (!(await saveProtectedDevice())) toast('Device protection was not set up. Your existing password is still required.');
 }
 // ---------- the device key ----------
 // A new install keeps its data key on the device instead of asking for a password. The Mac and iPhone apps seal it with
@@ -482,6 +493,18 @@ async function readBackup(file) {
   let b; try { b = JSON.parse(await file.text()); } catch { return null; }
   return b?.format === 'folio-backup' && b.keyring?.wrap && Array.isArray(b.items) ? b : null;
 }
+async function verifiedBackupItems(b, bc) {
+  if (b.v !== 1 || !b.items.length) throw Error('Unsupported or empty backup.');
+  const seen = new Set(), objects = [];
+  for (const rec of b.items) {
+    if (typeof rec?.id !== 'string' || !rec.id || seen.has(rec.id)) throw Error('Invalid backup ID.');
+    seen.add(rec.id);
+    const obj = await C.openJSON(bc, rec, C.itemAD(rec.id));
+    if (obj?.id !== rec.id) throw Error('Mismatched backup ID.');
+    objects.push(obj);
+  }
+  return objects;
+}
 async function restoreFromStart() {
   const msg = $('#lockmsg'); msg.textContent = '';
   const file = await pickFile('.json,application/json'); if (!file) return;
@@ -491,6 +514,8 @@ async function restoreFromStart() {
   const fields = Object.assign([{ id: 'pw', label: "The backup's password", type: 'password' }], { validate: async v => { try { bc = await C.openKeyring(b.keyring, v.pw); return null; } catch (e) { return e.message === 'Wrong password' ? "That password didn't open this backup." : e.message; } } });
   const v = await dialog({ title: 'Restore a Backup', text: `Alcove opens the notes in ${file.name}. Enter the password the backup was made with.`, fields, ok: 'Restore' });
   if (!v || !bc) return;
+  try { await verifiedBackupItems(b, bc); }
+  catch { bc.wipe(); msg.textContent = 'Backup verification failed. Nothing was replaced.'; return; }
   try {
     await store.wipe(); await bioOff(); await devForget();
     for (const rec of b.items) if (rec?.id) await store.put(rec);
@@ -1018,8 +1043,13 @@ const DAILY_DEFAULTS = { dailyFormat: 'MM-DD-YYYY', dailyTemplate: '', wordsPerD
 const ds = k => { const s = settings(); return s?.[k] ?? DAILY_DEFAULTS[k]; };
 const DATE_PRESETS = ['MM-DD-YYYY', 'YYYY-MM-DD', 'DD-MM-YYYY', 'MMM D, YYYY', 'dddd, MMMM D, YYYY'];
 const LOCALES = [['en-US', 'English (US)'], ['en-GB', 'English (UK)'], ['en-AU', 'English (Australia)'], ['en-CA', 'English (Canada)'], ['de-DE', 'Deutsch'], ['es-ES', 'Español'], ['es-MX', 'Español (México)'], ['fr-FR', 'Français'], ['it-IT', 'Italiano'], ['nl-NL', 'Nederlands'], ['pt-BR', 'Português (Brasil)'], ['ja-JP', '日本語'], ['zh-CN', '中文 (简体)']];
-const sysLocale = () => navigator.language || 'en-US';
-const calLocale = () => { const l = ds('locale'); return l === 'system' ? sysLocale() : l; };
+function dateLocale(value) {
+  // Some environments expose POSIX identifiers such as en-US@posix.
+  try { return Intl.getCanonicalLocales(String(value || '').split('@')[0].replace(/_/g, '-'))[0] || 'en-US'; }
+  catch { return 'en-US'; }
+}
+const sysLocale = () => dateLocale(navigator.language);
+const calLocale = () => { const l = ds('locale'); return l === 'system' ? sysLocale() : dateLocale(l); };
 function localeWeekStart(loc) {
   try { const L = new Intl.Locale(loc); const wi = L.getWeekInfo?.() || L.weekInfo; if (wi?.firstDay) return wi.firstDay % 7; } catch { /* fall through */ }
   const region = (loc.split('-')[1] || '').toUpperCase();
@@ -3044,8 +3074,10 @@ function restoreBackup() {
     const v = await dialog({ title: 'Restore Backup', text: `Notes from ${f.name} are merged in. Where a note exists in both, the newer version is kept.`, fields, ok: 'Restore' });
     if (!v || !bc) return;
     await commitBody(); await flush(); // the open note's last typing is saved first, so it can't overwrite a restored copy later
-    let added = 0, skipped = 0, bad = 0; const curVault = vaultMeta(); const objs = [], restored = new Set();
-    for (const rec of b.items) { try { objs.push(await C.openJSON(bc, rec, C.itemAD(rec.id))); } catch { bad++; } }
+    let added = 0, skipped = 0, objs;
+    const curVault = vaultMeta(), restored = new Set();
+    try { objs = await verifiedBackupItems(b, bc); }
+    catch { bc.wipe(); return toast('Backup verification failed. Nothing was merged.'); }
     const bVault = objs.find(o => o.type === 'vault');
     const vaultClash = curVault && bVault && bVault.salt !== curVault.salt;
     for (const o of objs) {
@@ -3061,7 +3093,7 @@ function restoreBackup() {
     if (openLocked && restored.has(openLocked.id)) openLocked = null;
     if (sel && restored.has(sel)) loadedId = null; // show the restored copy rather than keep editing the old one
     await flush(); renderAll();
-    toast(`Restored ${added} item${added === 1 ? '' : 's'}` + (bad ? `, ${bad} failed integrity checks` : '') + (skipped ? `, ${skipped} locked notes skipped because they use a different vault password` : ''));
+    toast(`Restored ${added} item${added === 1 ? '' : 's'}` + (skipped ? `, ${skipped} locked notes skipped because they use a different vault password` : ''));
   };
   inp.click();
 }
