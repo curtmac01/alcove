@@ -115,7 +115,6 @@ def run():
         c('#periodBar button:has-text("Return")')
     for name in ["Previous", "Next"]:
         c('[aria-label="' + name + ' day"]')
-        c(".dlg .primary")
         t.wait_for_timeout(160)
         expect(t.is_visible('#periodBar button:has-text("Today")'), name + " day")
         c('#periodBar button:has-text("Today")')
@@ -186,7 +185,10 @@ def run():
         expect(width >= 380, "editor at " + str(w) + " = " + str(width))
     page(390, 844, True)
     seed()
-    c("#phedpal")
+    expect(not t.is_visible("#phedpal") and not t.is_visible("#periodBar"), "quiet phone draft")
+    touch = t.context.new_cdp_session(t)
+    for event, x in [("touchStart", 386), ("touchMove", 285), ("touchEnd", None)]:
+        touch.send("Input.dispatchTouchEvent", dict(type=event, touchPoints=[] if x is None else [dict(x=x, y=410)]))
     t.wait_for_timeout(300)
     verify()
     caltest()
