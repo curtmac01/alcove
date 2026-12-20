@@ -1415,6 +1415,7 @@ function setRtab(t) {
 
 function renderPeriodBar(n) {
   const bar = $('#periodBar');
+  bar.classList.toggle('dated', !!(n?.daily || n?.period));
   if (historyOrigin && historyOrigin.target !== n?.id) { historyOrigin = null; renderFlash(); }
   bar.replaceChildren();
   if (!n || n.deletedAt) return;
@@ -1422,6 +1423,7 @@ function renderPeriodBar(n) {
     const back = document.createElement('button'); back.textContent = '‹ Return'; back.onclick = returnToOrigin;
     bar.append(back);
   }
+  if (PHONE) return; // Date navigation lives in the right sidebar.
   const p = n.period;
   if (!n.daily && !PERIODS[p]) return;
   const d = n.daily ? keyDate(n.daily) : periodDate(p,n.pkey);
@@ -4915,6 +4917,7 @@ function phoneBars() {
 }
 function phoneList() {
   const k = view.kind, fab = $('#tools #newnote, #tools #newrem, #tools #openshared');
+  $('#phoneCalendar').classList.toggle('hidden', k === 'notebook');
   $('#fabnew').hidden = !fab;
   $('#fabnew').innerHTML = ic(k === 'daily' ? 'today' : k === 'reminders' ? 'plus' : 'newnote','currentColor',23);
   $('#fabnew').setAttribute('aria-label', k === 'daily' ? 'Today' : k === 'reminders' ? 'New reminder' : 'New note');
@@ -4953,7 +4956,6 @@ if (PHONE) {
     + `<button class="ib" id="phundo" aria-label="Undo">${ic('undo', 'currentColor', 19)}</button>`
     + `<button class="ib" id="phredo" aria-label="Redo">${ic('redo', 'currentColor', 19)}</button>`
     + `<button class="ib" id="phtabs" aria-label="Open notes"><b>1</b></button>`
-    + `<button class="ib" id="phedpal" aria-label="Find or do anything">${ic('cmd', 'currentColor', 18)}</button>`
     + `<button class="ib" id="phmore" aria-label="Note options">${ic('vmore', 'currentColor', 19)}</button></span>`);
   // Undo and Redo keep the keyboard up: the tap doesn't take focus from the note.
   for (const c of ['undo', 'redo']) {
@@ -4962,7 +4964,6 @@ if (PHONE) {
     b.addEventListener('mousedown', e => e.preventDefault());
     b.onclick = () => { document.execCommand(c); phoneBars(); };
   }
-  $('#phedpal').innerHTML = ic('cal'); $('#phedpal').setAttribute('aria-label','Show calendar'); $('#phedpal').onclick = () => setCal(true);
   let barT = null; const later = () => { clearTimeout(barT); barT = setTimeout(phoneBars, 120); };
   $('#body').addEventListener('input', later); $('#title').addEventListener('input', later);
   document.addEventListener('selectionchange', later);
@@ -4980,19 +4981,47 @@ if (PHONE) {
     const n = items.get(sel); if (!n) return;
     const go = a => () => $(`#edicons [data-act=${a}]`)?.click();
     noteMenu(e.currentTarget, null, n.deletedAt ? [] : [
+      ...($('#tagin') ? [{ label: 'Add Tag…', act: () => {
+        const input = $('#tagin');
+        input.parentElement.classList.add('adding');
+        input.addEventListener('blur', () => $('#meta').classList.remove('adding'), {once:true});
+        input.focus();
+      }}] : []),
       { label: 'Notebooks…', icon: ic('folder', 'currentColor', 15), act: go('notebook') },
       { label: 'Color…', icon: ic('palette', 'currentColor', 15), act: go('color') },
       { label: 'Remind Me…', icon: ic('bell', 'currentColor', 15), act: go('remind') },
       { label: n.locked ? 'Vault…' : 'Lock in Vault', icon: ic('lock', 'currentColor', 15), act: go('lock') },
       { label: 'Insert Template…', icon: ic('tpl', 'currentColor', 15), act: go('tpl') },
       '-',
-      { label: 'Calendar', icon: ic('cal', 'currentColor', 15), act: () => { setRtab('cal'); setCal(true); } },
-      { label: 'Flashback', icon: ic('flash', 'currentColor', 15), act: () => { setRtab('flash'); setCal(true); } },
-      '-'
     ]);
   };
   // the formatting bar sits above the keyboard, under the note
   $('#edfoot').after($('#tb'));
+  // iOS changes the visible frame after focus, sometimes in several steps.
+  const scroller = $('#edscroll');
+  let frame, settle;
+  function revealCaret() {
+    const selection = getSelection();
+    if (document.activeElement !== body || !selection?.isCollapsed ||
+        !selection.rangeCount || !body.contains(selection.anchorNode)) return;
+    const box = scroller.getBoundingClientRect(), vv = window.visualViewport;
+    const top = Math.max(box.top, vv?.offsetTop || 0) + 12;
+    const bottom = Math.min(box.bottom, vv ? vv.offsetTop + vv.height : innerHeight) - 30;
+    const rect = caretBox();
+    if (!rect?.height || rect.height > bottom - top) return;
+    if (rect.bottom > bottom) scroller.scrollTop += Math.ceil(rect.bottom - bottom);
+    else if (rect.top < top) scroller.scrollTop -= Math.ceil(top - rect.top);
+  }
+  function scheduleReveal() {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(revealCaret);
+    clearTimeout(settle);
+    settle = setTimeout(revealCaret, 320);
+  }
+  body.addEventListener('focus', scheduleReveal);
+  body.addEventListener('click', scheduleReveal);
+  window.visualViewport?.addEventListener('resize', scheduleReveal);
+  new ResizeObserver(scheduleReveal).observe(scroller);
   // the top bar has no room for the notebook's path, so it sits above the title
   $('#title').insertAdjacentHTML('beforebegin', '<div id="phcrumb"></div>');
 }
