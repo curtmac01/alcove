@@ -21,6 +21,8 @@ const P = {
   lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
   unlock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 6.8-1.2',
   pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7',
+  // Pinned to the sidebar; the pushpin above is for Pin to Top in a list.
+  bookmark: 'M7 4h10v16l-5-4-5 4z',
   gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
   plus: 'M12 5v14M5 12h14',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
@@ -757,7 +759,7 @@ function tidyStarter() {
 const VIEWS = {
   notes: { label: 'All Notes', icon: 'notes' },
   daily: { label: 'Daily Notes', icon: 'cal' },
-  favorites: { label: 'Pinned Notes', icon: 'pin' },
+  favorites: { label: 'Pinned Notes', icon: 'bookmark' },
   reminders: { label: 'Reminders', icon: 'bell' },
   trash: { label: 'Trash', icon: 'trash' }
 };
@@ -1009,6 +1011,7 @@ async function openFromTree(noteId, nbId) {
 function setCal(open) {
   const s = settings(); if (s && !PHONE && innerWidth >= 1280) { s.calOpen = open; save(s); }
   $('#app').classList.toggle('calopen', open); $('#calbtn').classList.toggle('on', open);
+  if (open && cipher) renderCal();
 }
 
 // ---------- daily notes + calendar ----------
@@ -1203,11 +1206,13 @@ async function openDaily(k, fromCal) {
   dropBlankDaily(dailyMap().get(k)?.id);
   let n = dailyMap().get(k), made = false;
   if (!n) {
-    if (fromCal && ds('confirmCreate')) {
+    if (fromCal === true && ds('confirmCreate')) {
       const v = await dialog({ title: 'New Daily Note', text: `Create a daily note for ${dailyTitle(k)}?`, ok: 'Create' });
       if (!v) return;
     }
     n = makeDaily(k); made = true;
+    // A day reached with the arrows opens without asking, and goes away again if nothing is typed in it.
+    if (fromCal === 'step') startMade.add(n.id);
   }
   historyOrigin = null; dismissCalendar();
   const d = keyDate(k); calMonth = new Date(d.getFullYear(), d.getMonth(), 1);
@@ -1393,7 +1398,7 @@ function renderPeriodBar(n) {
   const label = n.daily ? d.toLocaleDateString(calLocale(),{month:'short',day:'numeric',year:'numeric'}) : periodTitle(p,n.pkey);
   const step = dir => {
     const next = shiftBack(d, -dir * (p === 'quarter' ? 3 : 1), p === 'quarter' ? 'month' : p || 'day');
-    return n.daily ? openDaily(dayKey(next),true) : openPeriodic(p,periodKey(p,next),true);
+    return n.daily ? openDaily(dayKey(next),'step') : openPeriodic(p,periodKey(p,next),'step');
   };
   for (const dir of [-1,0,1]) {
     const b = document.createElement('button');
@@ -1463,12 +1468,13 @@ async function openPeriodic(p, k, fromCal) {
   dropBlankDaily(n?.id);
   if (!n) {
     const title = periodTitle(p, k);
-    if (fromCal && ds('confirmCreate')) {
+    if (fromCal === true && ds('confirmCreate')) {
       const v = await dialog({ title: `New ${PERIODS[p].label} Note`, text: `Create a ${PERIODS[p].noun} for ${title}?`, ok: 'Create' });
       if (!v) return;
     }
     const nb = periodNb(p), { html, text } = templateContent(pcfg(p).template, { title, date: periodDate(p, k) });
     n = blankNote({ title, period: p, pkey: k, html, text, notebooks: nb ? [nb] : [] }); save(n); made = true;
+    if (fromCal === 'step') startMade.add(n.id);
   }
   if (fromCal && n.id !== sel) rememberOrigin(n.id);
   dismissCalendar();
@@ -1836,7 +1842,7 @@ function rowHTML(n) {
   else meta.push(`<span>${esc(rel(n.updatedAt))}</span>`);
   if (view.kind !== 'notebook') nbs.slice(0, 1).forEach(b => meta.push(`<span class="chip">${ic('folder', 'currentColor', 11)}<span class="cn">${esc(b)}</span></span>`));
   tags.slice(0, 3).forEach(t => meta.push(`<span class="chip"><span class="cn">#${esc(t)}</span></span>`));
-  const marks = (n.favorite ? ic('pin', 'var(--ink2)', 12, true) : '') + (n.locked ? ic('lock', 'var(--ink3)', 12) : '') + (remindIds.has(n.id) ? ic('bell', 'var(--ink3)', 13) : '');
+  const marks = (n.favorite ? ic('bookmark', 'var(--ink2)', 12, true) : '') + (n.locked ? ic('lock', 'var(--ink3)', 12) : '') + (remindIds.has(n.id) ? ic('bell', 'var(--ink3)', 13) : '');
   const dg = view.kind === 'trash' || PHONE ? '' : ' draggable="true"';
   const more = `<span class="rmore" data-rmore role="button" aria-label="Options for ${esc(n.title || 'Untitled')}">${ic('more', 'currentColor', 14)}</span>`;
   if (listMode() === 'list') return `<button class="row compact${n.id === sel ? ' on' : ''}" data-id="${esc(n.id)}"${dg}>${more}<div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}<time>${esc(rel(view.kind === 'trash' ? n.deletedAt : n.updatedAt))}</time></div></button>`;
@@ -2013,7 +2019,17 @@ async function select(id) {
     document.querySelectorAll('#listbody .row.on').forEach(r => r.classList.remove('on')); row.classList.add('on');
     if (PHONE) queueMicrotask(phoneList);
   } else renderList();
-  renderSide(); renderEditor(); $('#app').classList.add('editing');
+  markSide(); renderEditor(); $('#app').classList.add('editing');
+}
+// Opening a note changes only which sidebar rows are lit and the calendar's marks, so redraw just those.
+function markSide() {
+  const today = items.get(sel)?.daily === dayKey(new Date());
+  for (const b of document.querySelectorAll('#sidescroll .nav')) {
+    const { kind, id } = b.dataset;
+    if (kind === 'file') b.classList.toggle('on', id === sel);
+    else if (kind === 'daily' && !('sc' in b.dataset)) b.classList.toggle('on', today);
+  }
+  if ($('#app').classList.contains('calopen')) renderCal();
 }
 function purge(id) { removeItem(id); for (const r of all('reminder').filter(r => r.noteId === id)) { r.noteId = null; save(r); } for (const v of all('version').filter(v => v.noteId === id)) removeItem(v.id); scheduleGC(); }
 async function trashNote(n) {
@@ -2632,7 +2648,7 @@ function renderEditorIcons() {
   const ib = (id, icon, label, on) => `<button class="ib${on ? ' on' : ''}" data-act="${id}" title="${label}" aria-label="${label}" aria-pressed="${!!on}">${icon}</button>`;
   $('#edicons').innerHTML = n.deletedAt
     ? `<button class="pill" data-act="restore">${ic('restore', 'currentColor', 13)}Restore</button><button class="pill" data-act="purge" style="color:var(--red)">Delete Forever</button>`
-    : ib('notebook', ic('folder'), 'Notebooks') + ib('color', n.color ? `<span class="dot" style="background:${colorHex(n.color)};width:13px;height:13px"></span>` : ic('palette'), 'Color') + ib('remind', ic('bell'), 'Remind Me') + ib('fav', ic('pin', 'currentColor', 16, n.favorite), n.favorite ? 'Unpin from Sidebar' : 'Pin to Sidebar', n.favorite) + ib('lock', ic(n.locked ? (vaultC ? 'unlock' : 'lock') : 'lock', n.locked ? 'var(--blue)' : 'currentColor'), n.locked ? 'Locked Note Options' : 'Lock in Vault', n.locked) + ib('tpl', ic('tpl'), 'Insert Template') + ib('share', ic('share'), 'Send a Copy') + ib('more', ic('more'), 'More');
+    : ib('notebook', ic('folder'), 'Notebooks') + ib('color', n.color ? `<span class="dot" style="background:${colorHex(n.color)};width:13px;height:13px"></span>` : ic('palette'), 'Color') + ib('remind', ic('bell'), 'Remind Me') + ib('fav', ic('bookmark', 'currentColor', 16, n.favorite), n.favorite ? 'Unpin from Sidebar' : 'Pin to Sidebar', n.favorite) + ib('lock', ic(n.locked ? (vaultC ? 'unlock' : 'lock') : 'lock', n.locked ? 'var(--blue)' : 'currentColor'), n.locked ? 'Locked Note Options' : 'Lock in Vault', n.locked) + ib('tpl', ic('tpl'), 'Insert Template') + ib('share', ic('share'), 'Send a Copy') + ib('more', ic('more'), 'More');
 }
 function renderMeta() {
   const n = items.get(sel); if (!n) return;
@@ -4490,7 +4506,7 @@ function commandList() {
   add('rename', 'Rename Note', 'Note', () => { $('#title').focus(); $('#title').select(); }, { icon: 'edit', when: !!n });
   add('dup', 'Duplicate Note', 'Note', () => duplicateNote(n), { icon: 'copy', when: !!n });
   add('pin', n?.pinned ? 'Unpin Note' : 'Pin Note to Top', 'Note', () => { n.pinned = !n.pinned; touch(n); renderAll(); }, { icon: 'pin', when: !!n });
-  add('fav', n?.favorite ? 'Unpin from Sidebar' : 'Pin to Sidebar', 'Note', () => { n.favorite = !n.favorite; touch(n); renderAll(); }, { icon: 'star', when: !!n });
+  add('fav', n?.favorite ? 'Unpin from Sidebar' : 'Pin to Sidebar', 'Note', () => { n.favorite = !n.favorite; touch(n); renderAll(); }, { icon: 'bookmark', when: !!n });
   add('move', 'Move Note to Notebook…', 'Note', null, { icon: 'folder', when: !!n, sub: () => ({ ph: 'Pick a notebook', items: all('notebook').map(nb => ({ name: nbPathOf(nb), icon: 'folder', run: () => moveNotes([n.id], nb.id) })).sort((a, b) => a.name.localeCompare(b.name)) }) });
   add('tag', 'Add Tag…', 'Note', null, { icon: 'hash', when: !!n, sub: () => ({ ph: 'Pick a tag or type a new one', create: t => { const tg = tagByName(t); if (!n.tags.includes(tg.id)) { n.tags.push(tg.id); touch(n); } renderAll(); toast(`Tagged #${tg.title}`); }, createLabel: t => `Add new tag #${t.trim().replace(/^#/, '').replace(/\s+/g, '-').toLowerCase()}`, items: all('tag').filter(t => !n.tags.includes(t.id)).sort(byTitle).map(t => ({ name: '#' + t.title, icon: 'hash', run: () => { n.tags.push(t.id); touch(n); renderAll(); toast(`Tagged #${t.title}`); } })) }) });
   add('color', 'Set Note Color…', 'Note', null, { icon: 'palette', when: !!n, sub: () => ({ ph: 'Pick a color', items: [{ name: 'No Color', icon: 'x', run: () => { n.color = null; touch(n); renderAll(); } }, ...COLORS.map(c => ({ name: c.name, dot: c.hex, check: n.color === c.id, run: () => { n.color = c.id; touch(n); renderAll(); } }))] }) });
