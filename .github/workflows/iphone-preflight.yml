@@ -1,0 +1,15 @@
+name: iPhone archive preflight
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check unsigned iPhone archive without uploading
+        run: bash tools/iphone-archive.sh
