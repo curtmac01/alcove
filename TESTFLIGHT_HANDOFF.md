@@ -17,3 +17,7 @@ Resume on a Mac with Xcode and access to curtmac01/alcove. Scope is an internal 
 - Set APPLE_TEAM_ID locally to the verified team ID. Run bash tools/iphone-archive.sh --signed with local signing configured. Open the printed .xcarchive in Xcode Organizer. Inspect signing, entitlements, bundle ID, version and build. Validate and resolve errors. The script does not upload anything.
 - Use Distribute App and TestFlight Internal Only. Verify tester groups and automatic distribution before uploading. Stop if access cannot be limited to Curtis. Wait for processing, resolve compliance prompts accurately, and assign the build only to Curtis's internal group. Never submit for public review.
 - Report tested commit, version/build, checks, processing status, and whether Curtis can install in TestFlight. Record remaining blockers and avoid duplicate uploads.
+
+## Notebook toolbar integration
+
+The approved desktop layout is on origin/ui/notebook-toolbar (through 7fe86ad), branched separately from main. For the combined build integrate both branches on a clean integration branch. Retain the device protection and restore checks. Verify the gray compose button, inline count, sliders menu, templates, list mode, sorting and notebook selection after creation on Mac. Chromium preview passed these interaction checks using disposable data, with the phone layout checked for count and floating button presence. Native Xcode and device testing remain outstanding.
