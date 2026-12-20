@@ -21,6 +21,8 @@ const P = {
   lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
   unlock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 6.8-1.2',
   pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7',
+  // Pinned to the sidebar; the pushpin above is for Pin to Top in a list.
+  bookmark: 'M7 4h10v16l-5-4-5 4z',
   gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
   plus: 'M12 5v14M5 12h14',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
@@ -587,10 +589,12 @@ function enterApp() {
   if (settings().calOpen === undefined) settings().calOpen = innerWidth > 1000;
   setCal(!PHONE && innerWidth >= 1280 && settings().calOpen);
   view = homeView(); sel = null; tabs = []; act = -1; q = ''; $('#q').value = '';
+  const opened = quickDaily();
   if (!store.persistent) $('#list').insertAdjacentHTML('afterbegin', '<div id="banner">Storage is blocked in this browser, so notes vanish when you reload. Export an encrypted backup from Settings to keep them.</div>');
   renderAll(); lastActive = Date.now();
+  if (opened) { $('#app').classList.add('editing'); if (!opened.n.locked) caretEnd(body); }
   clearInterval(ticker); ticker = setInterval(tick, 10000); tick(); retireLeaflets();
-  startNote().then(resumeSettings);
+  startNote(false, !!opened).then(resumeSettings);
   setTimeout(() => { if (cipher) gcFiles(); }, 5000);
 }
 
@@ -780,7 +784,7 @@ function tidyStarter() {
 const VIEWS = {
   notes: { label: 'All Notes', icon: 'notes' },
   daily: { label: 'Daily Notes', icon: 'cal' },
-  favorites: { label: 'Pinned Notes', icon: 'pin' },
+  favorites: { label: 'Pinned Notes', icon: 'bookmark' },
   reminders: { label: 'Reminders', icon: 'bell' },
   trash: { label: 'Trash', icon: 'trash' }
 };
@@ -1032,6 +1036,7 @@ async function openFromTree(noteId, nbId) {
 function setCal(open) {
   const s = settings(); if (s && !PHONE && innerWidth >= 1280) { s.calOpen = open; save(s); }
   $('#app').classList.toggle('calopen', open); $('#calbtn').classList.toggle('on', open);
+  if (open && cipher) renderCal();
 }
 
 // ---------- daily notes + calendar ----------
@@ -1152,15 +1157,19 @@ async function keepStart() {
 function caretEnd(el) {
   try { el.focus({ preventScroll: true }); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } catch { /* nothing to focus */ }
 }
-async function startNote(wake) {
+async function startNote(wake, opened) {
   if (!cipher || startBusy) return;
   startBusy = true;
   try {
+    const awayLong = Date.now() - lastActive > 10 * 60000;
     startInfo = null; // read afresh: another window may have opened Alcove today
     const s = settings(), m = await startMeta(), today = dayKey(new Date()), first = m.day !== today;
-    if (wake && !first) return; // coming back on the same day: leave things as they are
-    const mode = s.startOpen || 'daily', once = s.startOnce !== false;
+    const mode = s.startOpen || 'daily', once = s.startOnce === true;
+    // Coming back on the same day leaves things as they are, unless you were away 10 minutes or more and
+    // Only the First Time Each Day is off: then Alcove opens where Open on Start says, as on unlocking.
+    if (wake && !first && (once || mode === 'home' || !awayLong)) return;
     m.day = today; try { await store.setMeta('start', m); } catch { /* storage may be blocked */ }
+    if (opened) return; // enterApp already opened today's note
     if (document.querySelector('#scrim, #palscrim')) return;
     const ok = id => { const n = id && items.get(id); return n && n.type === 'note' && !n.deletedAt ? n : null; };
     const show = async n => { view = homeView(); q = ''; $('#q').value = ''; await select(n.id); renderAll(); if (!n.locked) caretEnd(body); };
@@ -1205,19 +1214,35 @@ function notePicker(anchor, pick) {
   draw(); inp.focus();
   return el;
 }
+function makeDaily(k) {
+  const now = Date.now(), title = dailyTitle(k), nb = dailyNb();
+  const { html, text } = templateContent(ds('dailyTemplate'), { title, date: keyDate(k) });
+  const n = { id: C.uid(), type: 'note', title, daily: k, html, text, notebooks: nb ? [nb] : [], tags: [], color: null, favorite: false, pinned: false, locked: false, createdAt: now, updatedAt: now, deletedAt: null };
+  save(n); return n;
+}
+// Open on Start > Today's Daily Note, decided before the first draw, so Alcove opens straight on today's note,
+// made if it isn't there yet, without showing the list first. Returns null when it's for startNote to decide.
+function quickDaily() {
+  const s = settings();
+  if ((s.startOpen || 'daily') !== 'daily' || s.startOnce === true || document.querySelector('#scrim, #palscrim')) return null;
+  const k = dayKey(new Date()); let n = dailyMap().get(k), made = false;
+  if (!n) { n = makeDaily(k); made = true; startMade.add(n.id); }
+  const d = keyDate(k); calMonth = new Date(d.getFullYear(), d.getMonth(), 1);
+  view = { kind: 'daily' }; sel = n.id;
+  return { n, made };
+}
 async function openDaily(k, fromCal) {
   await commitBody();
   dropBlankDaily(dailyMap().get(k)?.id);
   let n = dailyMap().get(k), made = false;
   if (!n) {
-    if (fromCal && ds('confirmCreate')) {
+    if (fromCal === true && ds('confirmCreate')) {
       const v = await dialog({ title: 'New Daily Note', text: `Create a daily note for ${dailyTitle(k)}?`, ok: 'Create' });
       if (!v) return;
     }
-    const now = Date.now(), title = dailyTitle(k), nb = dailyNb();
-    const { html, text } = templateContent(ds('dailyTemplate'), { title, date: keyDate(k) });
-    n = { id: C.uid(), type: 'note', title, daily: k, html, text, notebooks: nb ? [nb] : [], tags: [], color: null, favorite: false, pinned: false, locked: false, createdAt: now, updatedAt: now, deletedAt: null };
-    save(n); made = true;
+    n = makeDaily(k); made = true;
+    // A day reached with the arrows opens without asking, and goes away again if nothing is typed in it.
+    if (fromCal === 'step') startMade.add(n.id);
   }
   historyOrigin = null; dismissCalendar();
   const d = keyDate(k); calMonth = new Date(d.getFullYear(), d.getMonth(), 1);
@@ -1403,7 +1428,7 @@ function renderPeriodBar(n) {
   const label = n.daily ? d.toLocaleDateString(calLocale(),{month:'short',day:'numeric',year:'numeric'}) : periodTitle(p,n.pkey);
   const step = dir => {
     const next = shiftBack(d, -dir * (p === 'quarter' ? 3 : 1), p === 'quarter' ? 'month' : p || 'day');
-    return n.daily ? openDaily(dayKey(next),true) : openPeriodic(p,periodKey(p,next),true);
+    return n.daily ? openDaily(dayKey(next),'step') : openPeriodic(p,periodKey(p,next),'step');
   };
   for (const dir of [-1,0,1]) {
     const b = document.createElement('button');
@@ -1473,12 +1498,13 @@ async function openPeriodic(p, k, fromCal) {
   dropBlankDaily(n?.id);
   if (!n) {
     const title = periodTitle(p, k);
-    if (fromCal && ds('confirmCreate')) {
+    if (fromCal === true && ds('confirmCreate')) {
       const v = await dialog({ title: `New ${PERIODS[p].label} Note`, text: `Create a ${PERIODS[p].noun} for ${title}?`, ok: 'Create' });
       if (!v) return;
     }
     const nb = periodNb(p), { html, text } = templateContent(pcfg(p).template, { title, date: periodDate(p, k) });
     n = blankNote({ title, period: p, pkey: k, html, text, notebooks: nb ? [nb] : [] }); save(n); made = true;
+    if (fromCal === 'step') startMade.add(n.id);
   }
   if (fromCal && n.id !== sel) rememberOrigin(n.id);
   dismissCalendar();
@@ -1846,7 +1872,7 @@ function rowHTML(n) {
   else meta.push(`<span>${esc(rel(n.updatedAt))}</span>`);
   if (view.kind !== 'notebook') nbs.slice(0, 1).forEach(b => meta.push(`<span class="chip">${ic('folder', 'currentColor', 11)}<span class="cn">${esc(b)}</span></span>`));
   tags.slice(0, 3).forEach(t => meta.push(`<span class="chip"><span class="cn">#${esc(t)}</span></span>`));
-  const marks = (n.favorite ? ic('pin', 'var(--ink2)', 12, true) : '') + (n.locked ? ic('lock', 'var(--ink3)', 12) : '') + (remindIds.has(n.id) ? ic('bell', 'var(--ink3)', 13) : '');
+  const marks = (n.favorite ? ic('bookmark', 'var(--ink2)', 12, true) : '') + (n.locked ? ic('lock', 'var(--ink3)', 12) : '') + (remindIds.has(n.id) ? ic('bell', 'var(--ink3)', 13) : '');
   const dg = view.kind === 'trash' || PHONE ? '' : ' draggable="true"';
   const more = `<span class="rmore" data-rmore role="button" aria-label="Options for ${esc(n.title || 'Untitled')}">${ic('more', 'currentColor', 14)}</span>`;
   if (listMode() === 'list') return `<button class="row compact${n.id === sel ? ' on' : ''}" data-id="${esc(n.id)}"${dg}>${more}<div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}<time>${esc(rel(view.kind === 'trash' ? n.deletedAt : n.updatedAt))}</time></div></button>`;
@@ -2023,7 +2049,17 @@ async function select(id) {
     document.querySelectorAll('#listbody .row.on').forEach(r => r.classList.remove('on')); row.classList.add('on');
     if (PHONE) queueMicrotask(phoneList);
   } else renderList();
-  renderSide(); renderEditor(); $('#app').classList.add('editing');
+  markSide(); renderEditor(); $('#app').classList.add('editing');
+}
+// Opening a note changes only which sidebar rows are lit and the calendar's marks, so redraw just those.
+function markSide() {
+  const today = items.get(sel)?.daily === dayKey(new Date());
+  for (const b of document.querySelectorAll('#sidescroll .nav')) {
+    const { kind, id } = b.dataset;
+    if (kind === 'file') b.classList.toggle('on', id === sel);
+    else if (kind === 'daily' && !('sc' in b.dataset)) b.classList.toggle('on', today);
+  }
+  if ($('#app').classList.contains('calopen')) renderCal();
 }
 function purge(id) { removeItem(id); for (const r of all('reminder').filter(r => r.noteId === id)) { r.noteId = null; save(r); } for (const v of all('version').filter(v => v.noteId === id)) removeItem(v.id); scheduleGC(); }
 async function trashNote(n) {
@@ -2626,8 +2662,11 @@ $('#title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preven
 function setSaving(on) { const el = $('#savestate'); if (!el) return; if (saveFails && on !== 'failed' && dirty.size) on = 'failed'; el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : 'Saved'; el.classList.toggle('unsaved', on === 'failed'); }
 function renderCrumb() {
   const n = items.get(sel); if (!n) return;
-  const nb = n.notebooks.map(id => items.get(id)?.title).filter(Boolean)[0];
-  $('#crumb').innerHTML = n.deletedAt ? `${ic('trash', 'currentColor', 13)} In Trash` : nb ? `${ic('folder', 'currentColor', 13)} ${esc(nb)}` : n.daily ? `${ic('cal', 'currentColor', 13)} Daily Notes` : n.period ? `${ic('cal', 'currentColor', 13)} ${PERIODS[n.period].label} Notes` : `${ic('notes', 'currentColor', 13)} Notes`;
+  // The notebook's whole path, so a note in a sub-notebook shows where it sits: Work › Projects › Launch.
+  const nb = n.notebooks.map(id => items.get(id)).find(x => x?.type === 'notebook');
+  const path = []; for (let x = nb, i = 0; x && i < 64; x = items.get(x.parentId), i++) path.unshift(x.title || 'Untitled');
+  const h = n.deletedAt ? `${ic('trash', 'currentColor', 13)} In Trash` : nb ? `${ic('folder', 'currentColor', 13)} ${path.map(esc).join('<span class="csep">›</span>')}` : n.daily ? `${ic('cal', 'currentColor', 13)} Daily Notes` : n.period ? `${ic('cal', 'currentColor', 13)} ${PERIODS[n.period].label} Notes` : `${ic('notes', 'currentColor', 13)} Notes`;
+  $('#crumb').innerHTML = h; const pc = $('#phcrumb'); if (pc) pc.innerHTML = h;
 }
 function renderFoot() {
   const n = items.get(sel); if (!n) return;
@@ -2639,12 +2678,13 @@ function renderEditorIcons() {
   const ib = (id, icon, label, on) => `<button class="ib${on ? ' on' : ''}" data-act="${id}" title="${label}" aria-label="${label}" aria-pressed="${!!on}">${icon}</button>`;
   $('#edicons').innerHTML = n.deletedAt
     ? `<button class="pill" data-act="restore">${ic('restore', 'currentColor', 13)}Restore</button><button class="pill" data-act="purge" style="color:var(--red)">Delete Forever</button>`
-    : ib('notebook', ic('folder'), 'Notebooks') + ib('color', n.color ? `<span class="dot" style="background:${colorHex(n.color)};width:13px;height:13px"></span>` : ic('palette'), 'Color') + ib('remind', ic('bell'), 'Remind Me') + ib('fav', ic('pin', 'currentColor', 16, n.favorite), n.favorite ? 'Unpin from Sidebar' : 'Pin to Sidebar', n.favorite) + ib('lock', ic(n.locked ? (vaultC ? 'unlock' : 'lock') : 'lock', n.locked ? 'var(--blue)' : 'currentColor'), n.locked ? 'Locked Note Options' : 'Lock in Vault', n.locked) + ib('tpl', ic('tpl'), 'Insert Template') + ib('share', ic('share'), 'Send a Copy') + ib('more', ic('more'), 'More');
+    : ib('notebook', ic('folder'), 'Notebooks') + ib('color', n.color ? `<span class="dot" style="background:${colorHex(n.color)};width:13px;height:13px"></span>` : ic('palette'), 'Color') + ib('remind', ic('bell'), 'Remind Me') + ib('fav', ic('bookmark', 'currentColor', 16, n.favorite), n.favorite ? 'Unpin from Sidebar' : 'Pin to Sidebar', n.favorite) + ib('lock', ic(n.locked ? (vaultC ? 'unlock' : 'lock') : 'lock', n.locked ? 'var(--blue)' : 'currentColor'), n.locked ? 'Locked Note Options' : 'Lock in Vault', n.locked) + ib('tpl', ic('tpl'), 'Insert Template') + ib('share', ic('share'), 'Send a Copy') + ib('more', ic('more'), 'More');
 }
 function renderMeta() {
   const n = items.get(sel); if (!n) return;
   const ro = !!n.deletedAt;
-  let h = n.notebooks.map(id => items.get(id)).filter(Boolean).map(nb => `<span class="chip">${ic('folder', 'currentColor', 12)}<span class="cn">${esc(nb.title)}</span>${ro ? '' : `<button data-rmnb="${esc(nb.id)}" aria-label="Remove from ${esc(nb.title)}">${ic('x', 'currentColor', 12)}</button>`}</span>`).join('');
+  // The notebook shows in the bar above the note, so only tags and reminders go under the title.
+  let h = '';
   h += n.tags.map(id => items.get(id)).filter(Boolean).map(t => `<span class="chip"><span class="cn">#${esc(t.title)}</span>${ro ? '' : `<button data-rmtag="${esc(t.id)}" aria-label="Remove tag ${esc(t.title)}">${ic('x', 'currentColor', 12)}</button>`}</span>`).join('');
   all('reminder').filter(r => r.noteId === n.id && !r.done).forEach(r => { h += `<span class="chip" style="color:var(--red)">${ic('bell', 'currentColor', 12)}${esc(whenLabel(r.at))}</span>`; });
   if (!ro) h += `<input id="tagin" list="taglist" placeholder="+ Add tag" aria-label="Add tag">`;
@@ -2657,8 +2697,7 @@ function renderMeta() {
   });
 }
 $('#meta').addEventListener('click', e => {
-  const n = items.get(sel); const a = e.target.closest('[data-rmnb]'), b = e.target.closest('[data-rmtag]');
-  if (a) { n.notebooks = n.notebooks.filter(x => x !== a.dataset.rmnb); touch(n); renderMeta(); renderCrumb(); renderSide(); }
+  const n = items.get(sel); const b = e.target.closest('[data-rmtag]');
   if (b) { n.tags = n.tags.filter(x => x !== b.dataset.rmtag); touch(n); renderMeta(); renderSide(); }
 });
 
@@ -3441,7 +3480,7 @@ async function openSettings(pane) {
   ${line('Homepage', 'Where Alcove opens after you unlock it', opt('s_home', settings().homepage || 'notes', [['notes', 'Notes'], ['daily', 'Daily Notes'], ['favorites', 'Pinned Notes'], ...nbList.map(([v, l]) => [v, l])]))}
   ${line('Open on Start', 'The note Alcove opens for you, ready to type', opt('s_start', s.startOpen || 'daily', START_OPTS))}
   ${line('Note to Open', 'Search for the note Alcove opens', `<button type="button" class="btn npbtn" id="s_startfile">${esc(items.get(s.startFile)?.title || (s.startFile && items.get(s.startFile) ? 'Untitled' : 'No note chosen'))}</button>`, (s.startOpen || 'daily') === 'file' ? ' id="s_startfrow"' : ' id="s_startfrow" hidden')}
-  ${line('Only the First Time Each Day', 'On: the first time you open Alcove each day. Later that day Alcove goes back to the note you had open. Off: every time you unlock Alcove.', sw('s_startonce', s.startOnce !== false, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
+  ${line('Only the First Time Each Day', 'On: the first time you open Alcove each day. Later that day Alcove goes back to the note you had open. Off: every time you open or unlock Alcove, or come back to it after 10 minutes away.', sw('s_startonce', s.startOnce === true, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
   ${line('Default Notebook', 'New notes made outside a notebook go here', opt('s_defnb', defaultNb() || '', [['', 'None'], ...nbList]))}
   ${upd ? `${line('Updates', `<span id="s_updnote">${upd.ready ? `Version ${upd.ready} is ready.` : `You have version ${upd.version}.`}</span>`, upd.ready ? '<button type="button" class="btn" id="s_upd" data-ready>Reload Now</button>' : '<button type="button" class="btn" id="s_upd">Check Now</button>')}
   ${line('Check Automatically', 'Looks for a new version every few hours. GitHub only sees that a copy of Alcove checked, never your notes.', sw('s_updauto', !!upd.auto, 'Check for updates automatically'))}` : ''}`],
@@ -4499,7 +4538,7 @@ function commandList() {
   add('rename', 'Rename Note', 'Note', () => { $('#title').focus(); $('#title').select(); }, { icon: 'edit', when: !!n });
   add('dup', 'Duplicate Note', 'Note', () => duplicateNote(n), { icon: 'copy', when: !!n });
   add('pin', n?.pinned ? 'Unpin Note' : 'Pin Note to Top', 'Note', () => { n.pinned = !n.pinned; touch(n); renderAll(); }, { icon: 'pin', when: !!n });
-  add('fav', n?.favorite ? 'Unpin from Sidebar' : 'Pin to Sidebar', 'Note', () => { n.favorite = !n.favorite; touch(n); renderAll(); }, { icon: 'star', when: !!n });
+  add('fav', n?.favorite ? 'Unpin from Sidebar' : 'Pin to Sidebar', 'Note', () => { n.favorite = !n.favorite; touch(n); renderAll(); }, { icon: 'bookmark', when: !!n });
   add('move', 'Move Note to Notebook…', 'Note', null, { icon: 'folder', when: !!n, sub: () => ({ ph: 'Pick a notebook', items: all('notebook').map(nb => ({ name: nbPathOf(nb), icon: 'folder', run: () => moveNotes([n.id], nb.id) })).sort((a, b) => a.name.localeCompare(b.name)) }) });
   add('tag', 'Add Tag…', 'Note', null, { icon: 'hash', when: !!n, sub: () => ({ ph: 'Pick a tag or type a new one', create: t => { const tg = tagByName(t); if (!n.tags.includes(tg.id)) { n.tags.push(tg.id); touch(n); } renderAll(); toast(`Tagged #${tg.title}`); }, createLabel: t => `Add new tag #${t.trim().replace(/^#/, '').replace(/\s+/g, '-').toLowerCase()}`, items: all('tag').filter(t => !n.tags.includes(t.id)).sort(byTitle).map(t => ({ name: '#' + t.title, icon: 'hash', run: () => { n.tags.push(t.id); touch(n); renderAll(); toast(`Tagged #${t.title}`); } })) }) });
   add('color', 'Set Note Color…', 'Note', null, { icon: 'palette', when: !!n, sub: () => ({ ph: 'Pick a color', items: [{ name: 'No Color', icon: 'x', run: () => { n.color = null; touch(n); renderAll(); } }, ...COLORS.map(c => ({ name: c.name, dot: c.hex, check: n.color === c.id, run: () => { n.color = c.id; touch(n); renderAll(); } }))] }) });
@@ -4954,6 +4993,8 @@ if (PHONE) {
   };
   // the formatting bar sits above the keyboard, under the note
   $('#edfoot').after($('#tb'));
+  // the top bar has no room for the notebook's path, so it sits above the title
+  $('#title').insertAdjacentHTML('beforebegin', '<div id="phcrumb"></div>');
 }
 
 (async function boot() {

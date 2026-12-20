@@ -59,6 +59,20 @@ async function roundTrip(label) {
     let wrong = false; try { await C.openVault(meta, 'nope'); } catch { wrong = true; }
     must(wrong, 'a wrong vault password opened the vault');
   });
+  await check(`${label}: changed key settings are refused, and a new password gets today's settings`, async () => {
+    const { keyring, cipher } = await C.createKeyring('pw one');
+    const argon = keyring.kdf.alg === 'argon2id13';
+    const bad = argon ? [{ ...keyring.kdf, mem: 4 * 1024 ** 3 }, { ...keyring.kdf, ops: 1e6 }, { ...keyring.kdf, mem: 1024 }]
+      : [{ ...keyring.kdf, iter: 1 }, { ...keyring.kdf, iter: 1e9 }, { ...keyring.kdf, iter: '600000' }];
+    for (const kdf of [...bad, { alg: 'md5' }, undefined]) {
+      let refused = false; try { await C.openKeyring({ ...keyring, kdf }, 'pw one'); } catch { refused = true; }
+      must(refused, `key settings ${JSON.stringify(kdf)} were used`);
+    }
+    const weak = argon ? { ...keyring.kdf, ops: 1, mem: 8 * 1024 * 1024 } : { ...keyring.kdf, iter: 100000 };
+    const again = await C.rewrapKeyring({ ...keyring, kdf: weak }, cipher, 'pw two');
+    must(JSON.stringify(again.kdf) === JSON.stringify(keyring.kdf), 'a new password kept the old file\'s key settings');
+    await C.openKeyring(again, 'pw two');
+  });
 }
 await roundTrip('WebCrypto fallback');
 must(await C.loadSodium(), 'libsodium failed to load');

@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- Notes are decrypted in this page, so it loads nothing from the internet and sends nothing out. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' folio:; script-src 'self' folio: 'wasm-unsafe-eval'; style-src 'self' folio: 'unsafe-inline'; img-src 'self' folio: data: blob:; media-src 'self' folio: data: blob:; font-src 'self' folio: data:; connect-src 'self' folio: data: blob:; frame-src blob: data:; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Alcove</title>
 <meta name="description" content="Alcove — Your private place to think. Encrypted notes for Mac and iPhone.">
@@ -271,6 +273,7 @@ body.dnd-nb .dropspace.drop{border-color:var(--blue);background:var(--sel);box-s
 .tabadd:hover{background:var(--hover);color:var(--ink)}
 #edbar{display:flex;align-items:center;gap:1px;padding:8px 12px;min-height:44px;flex:none}
 #edbar .vsep{width:1px;height:16px;background:var(--line);margin:0 4px}
+.csep{margin:0 5px;color:var(--ink3);opacity:.7}
 #edbar .crumb{flex:1;color:var(--ink3);font-size:12.5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:flex;align-items:center;gap:5px;padding-left:4px}
 #edscroll{flex:1;overflow-y:auto}
 #edwrap{max-width:720px;margin:0 auto;padding:18px 56px 120px}
@@ -649,6 +652,8 @@ html.phone #tb button{height:44px;min-width:44px;font-size:15px;touch-action:man
 html.phone #tb button svg{width:20px;height:20px}
 html.phone .setdlg .acts [data-x]{min-width:64px;min-height:44px;touch-action:manipulation}
 html.phone #edfoot{padding:5px 16px}
+html.phone #phcrumb{display:block;color:var(--ink3);font-size:13.5px;margin:4px 0 2px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+html.phone #phcrumb:empty{display:none}html.phone #phcrumb svg{vertical-align:-2px;margin-right:4px}
 html.phone #edwrap{padding-bottom:40px}
 html.phone #meta{margin-bottom:6px}
 html.phone #edmain:has(#tb.hidden) #edfoot{padding-bottom:calc(env(safe-area-inset-bottom) + 5px)}

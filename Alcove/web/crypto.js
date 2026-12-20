@@ -31,7 +31,15 @@ export const uid = () => b64e(rand(12)).replace(/[+/=]/g, c => ({ '+': '-', '/':
 const ARGON = { alg: 'argon2id13', ops: 3, mem: 128 * 1024 * 1024 };
 const PBKDF2 = { alg: 'pbkdf2-sha256', iter: 600000 };
 
+// Key settings come from files that sync and backups carry, so a changed file could ask for a key that takes
+// forever or runs out of memory. Only settings within these limits are used (Alcove itself writes ARGON and PBKDF2).
+const MiB = 1024 * 1024;
+const whole = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi;
+export const kdfOK = kdf => (kdf?.alg === ARGON.alg && whole(kdf.ops, 1, 10) && whole(kdf.mem, 8 * MiB, 512 * MiB))
+  || (kdf?.alg === PBKDF2.alg && whole(kdf.iter, 100000, 5000000));
+
 async function deriveKey(pw, salt, kdf) {
+  if (!kdfOK(kdf)) throw new Error("This file's key settings aren't ones Alcove uses, so it wasn't opened.");
   if (kdf.alg === 'argon2id13') {
     if (!sodium) throw new Error('This data needs libsodium, which failed to load.');
     return sodium.crypto_pwhash(32, pw, salt, kdf.ops, kdf.mem, sodium.crypto_pwhash_ALG_ARGON2ID13);
@@ -101,7 +109,8 @@ export async function openKeyring(keyring, pw) {
 // Also adds a password to a keyring that had none (one kept by the device, below).
 export async function rewrapKeyring(keyring, cipher, newPw) {
   const { nopw, ...rest } = keyring;
-  const kdf = keyring.kdf || kdfFor(keyring.suite);
+  // A new password always gets today's key settings, never ones read from the old file.
+  const kdf = kdfFor(keyring.suite);
   const salt = rand(16);
   const kek = await deriveKey(newPw, salt, kdf);
   const kc = await makeCipher(keyring.suite, kek); wipe(kek);
