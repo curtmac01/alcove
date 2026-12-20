@@ -49,6 +49,7 @@ const P = {
   newfolder: 'M7.5 3.5h10a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5h-10a1.5 1.5 0 0 1-1.5-1.5V5a1.5 1.5 0 0 1 1.5-1.5zM4 7.5h4M4 12h4M4 16.5h4M14.5 9.5v5M12 12h5',
   calcheck: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4',
   flash: 'M11 20H4V6h16v4.5M4 10h16M8 3v4M16 3v4M17 13a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM17 15.2V17l1.2 1',
+  sliders: 'M3 6h10m4 0h4M3 12h4m4 0h10M3 18h10m4 0h4M17 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   newnote: 'M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M17.5 3.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z',
   today: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M11 14h2v2h-2z',
   collapse: 'M7 4l5 5 5-5M7 20l5-5 5 5',
@@ -559,7 +560,7 @@ function enterApp() {
   for (const n of notes()) if (n.locked && n.autoTitle) { const t = n.title; lockedTitle(n); if (n.title !== t) save(n); }
   ensureJournal(); ensureDailyNotebook(); ensureTemplates(); tidyStarter(); applyTheme(settings().theme, settings().mode);
   if (settings().calOpen === undefined) settings().calOpen = innerWidth > 1000;
-  setCal(PHONE ? false : settings().calOpen); setRtab(settings().rtab || 'cal');
+  setCal(!PHONE && innerWidth >= 1280 && settings().calOpen);
   view = homeView(); sel = null; tabs = []; act = -1; q = ''; $('#q').value = '';
   if (!store.persistent) $('#list').insertAdjacentHTML('afterbegin', '<div id="banner">Storage is blocked in this browser, so notes vanish when you reload. Export an encrypted backup from Settings to keep them.</div>');
   renderAll(); lastActive = Date.now();
@@ -592,7 +593,7 @@ async function lock(auto) {
   await keepStart(); await keepSettingsPlace(); setPlace = null;
   lockVault(true);
   cipher.wipe(); cipher = null; items.clear(); sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
-  $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; calMonth = null;
+  $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; $('#periodBar').replaceChildren(); historyOrigin = null; calMonth = null;
   $('#banner')?.remove(); closePop(); document.querySelectorAll('#scrim').forEach(s => s.remove());
   clearInterval(ticker); shareForgetKeys(); devAuto = false; showLock(dev.stored ? 'device' : 'unlock');
 }
@@ -752,9 +753,9 @@ function tidyStarter() {
 
 // ---------- sidebar ----------
 const VIEWS = {
-  notes: { label: 'Notes', icon: 'notes' },
+  notes: { label: 'All Notes', icon: 'notes' },
   daily: { label: 'Daily Notes', icon: 'cal' },
-  favorites: { label: 'Favorites', icon: 'star' },
+  favorites: { label: 'Pinned Notes', icon: 'pin' },
   reminders: { label: 'Reminders', icon: 'bell' },
   trash: { label: 'Trash', icon: 'trash' }
 };
@@ -785,21 +786,59 @@ const hasShortcut = id => uiState().shortcuts.some(x => x.id === id);
 function toggleShortcut(kind, id) {
   const s = uiState(); const on = hasShortcut(id);
   s.shortcuts = on ? s.shortcuts.filter(x => x.id !== id) : [...s.shortcuts, { kind, id }];
-  save(s); renderSide(); toast(on ? 'Shortcut removed from Home' : 'Shortcut added to Home');
+  save(s); renderSide(); toast(on ? 'Unpinned' : 'Pinned');
 }
 const dropShortcut = id => { const s = uiState(); if (hasShortcut(id)) { s.shortcuts = s.shortcuts.filter(x => x.id !== id); save(s); } };
 // Deep notebooks step in less after the sixth level, so their names still fit in the sidebar.
 const pad = d => 6 + Math.min(d, 6) * 14 + Math.max(0, d - 6) * 5;
 function navRow({ kind, id, icon, label, count, depth = 0, chev, more, file, sc, drag, badge }) {
-  const on = file ? sel === id : view.kind === kind && (id == null || view.id === id);
+  const on = file ? sel === id : view.kind === kind && (id == null || view.id === id || (sc && id === 'view:'+kind));
+  const active = kind === 'daily' && !sc ? items.get(sel)?.daily === dayKey(new Date()) : on;
   const ch = chev === undefined ? '' : `<span class="chev${chev === 'open' ? ' open' : chev ? '' : ' none'}" data-chev>${ic('chev', 'currentColor', 12)}</span>`;
-  return `<button class="nav${file ? ' file' : ''}${on ? ' on' : ''}" data-kind="${kind}" ${id ? `data-id="${esc(id)}"` : ''}${sc ? ' data-sc' : ''} style="padding-left:${pad(depth)}px"${drag && !PHONE ? ' draggable="true"' : ''}>${ch}${icon ? `<span class="ico">${icon}</span>` : ''}<span class="lbl">${esc(label)}</span>${badge ? `<span class="badge" title="${esc(badge[1])}">${badge[0]}</span>` : ''}${count !== undefined && count !== '' ? `<span class="cnt">${count}</span>` : ''}${more ? `<span class="more" data-more role="button" aria-label="Options for ${esc(label)}">${ic('more', 'currentColor', 14)}</span>` : ''}</button>`;
+  return `<button class="nav${file ? ' file' : ''}${active ? ' on' : ''}" data-kind="${kind}" ${id ? `data-id="${esc(id)}"` : ''}${sc ? ' data-sc' : ''} style="padding-left:${pad(depth)}px"${drag && !PHONE ? ' draggable="true"' : ''}>${ch}${icon ? `<span class="ico">${icon}</span>` : ''}<span class="lbl">${esc(label)}</span>${badge ? `<span class="badge" title="${esc(badge[1])}">${badge[0]}</span>` : ''}${count !== undefined && count !== '' ? `<span class="cnt">${count}</span>` : ''}${more ? `<span class="more" data-more role="button" aria-label="Options for ${esc(label)}">${ic('more', 'currentColor', 14)}</span>` : ''}</button>`;
 }
 const head = (label, btns = '') => `<div class="spacehead"><span class="lbl">${label}</span>${btns}</div>`;
 const hb = (act, icon, label) => `<button class="ib" data-act="${act}" title="${label}" aria-label="${label}">${ic(icon, 'currentColor', 15)}</button>`;
+// Existing shortcuts and favorite notes stay compatible with older devices.
+function pins() {
+  const s = uiState(), order = new Map((s.pinOrder || []).map((id,i) => [id,i]));
+  const rows = s.shortcuts.map(x => items.get(x.id)).filter(o => ['notebook','tag'].includes(o?.type));
+  rows.push(...alive().filter(n => n.favorite));
+  for (const k of s.pinViews || []) if (Object.hasOwn(VIEWS,k)) rows.push({ id:'view:'+k, type:'view', kind:k, title:VIEWS[k].label });
+  return rows.sort((a,b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
+}
+function movePin(id, to) {
+  const ids = pins().map(o => o.id), from = ids.indexOf(id);
+  if (from < 0 || to < 0 || to >= ids.length || from === to) return;
+  ids.splice(from,1); ids.splice(to,0,id);
+  const s = uiState(); s.pinOrder = ids; save(s); renderSide();
+}
+function toggleView(k) {
+  const s = uiState(), all = s.pinViews || [];
+  s.pinViews = all.includes(k) ? all.filter(x => x !== k) : [...all,k];
+  save(s); renderSide();
+}
+function pinMenu(b) {
+  const rows = pins(), i = rows.findIndex(o => o.id === b.dataset.pin), o = rows[i];
+  if (!o) return;
+  menu(b, [
+    ...(i ? [{ label:'Move Up', act:() => movePin(o.id,i-1) }] : []),
+    ...(i+1 < rows.length ? [{ label:'Move Down', act:() => movePin(o.id,i+1) }] : []),
+    { label:'Unpin from Sidebar', act:() => {
+      if (o.type === 'view') return toggleView(o.kind);
+      if (o.type !== 'note') return toggleShortcut(o.type,o.id);
+      o.favorite = false; touch(o); renderAll();
+    }}
+  ]);
+}
+function sidePage(tab) {
+  const s = uiState(); s.sideTab = tab; save(s); renderSide();
+  const el = $('#sidescroll'); el.scrollTop = 0;
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+    el.animate([{transform:'translateX('+(tab === 'home' ? -20 : 20)+'px)',opacity:.4}, {transform:'none',opacity:1}],{duration:155});
+}
 function renderSide() {
   const live = alive(), s = uiState(), tab = s.sideTab;
-  document.querySelectorAll('#tabs [data-tab]').forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
   // One pass over the notes for every count, rather than one pass per notebook, tag and color.
   const nbC = new Map(), tagC = new Map(), colC = new Map(), bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
   const tplNb = templatesNb(); let nTpl = 0, nDaily = 0, nFav = 0;
@@ -820,20 +859,20 @@ function renderSide() {
     const eod = new Date(); eod.setHours(23, 59, 59, 999);
     const due = all('reminder').filter(r => !r.done && r.at <= eod.getTime()).length;
     const row = (k, extra = {}) => navRow({ kind: k, icon: ic(VIEWS[k].icon, 'currentColor', 15), label: VIEWS[k].label, count: cnt(counts[k]), ...extra });
-    const tn = templatesNb();
-    h += row('notes') + row('daily') + row('favorites');
-    if (tn) h += navRow({ kind: 'notebook', id: tn, icon: ic('tpl', 'currentColor', 15), label: 'Templates', count: cnt(nbCount(tn)) });
-    h += '<div class="gap"></div>' + row('reminders', { count: due ? `<b class="due" title="${due} due today or earlier">${due}</b>` : '' }) + row('trash');
-    const scs = s.shortcuts.map(x => ({ ...x, o: items.get(x.id) })).filter(x => x.o);
-    if (scs.length) {
-      h += '<div class="divider"></div>';
-      h += scs.map(x => x.kind === 'tag'
-        ? navRow({ kind: 'tag', id: x.id, icon: ic('hash', 'currentColor', 14), label: x.o.title, count: cnt(tagCount(x.id)), sc: true })
-        : navRow({ kind: 'notebook', id: x.id, icon: ic('book', 'currentColor', 15), label: x.o.title, count: cnt(nbCount(x.id)), sc: true })).join('');
-    }
+    const browse = (tab, icon, title, count='') => `<button class="nav browse" data-page="${tab}">${ic(icon)}<span class="lbl">${title}</span><span class="cnt">${count}</span>${ic('chev','currentColor',13)}</button>`;
+    h += row('notes',{count:''}) + row('daily',{label:'Today',icon:ic('today'),count:''});
+    h += '<div class="divider"></div>' + head('Pinned', hb('pinview','plus','Pin a view'));
+    h += pins().map(o => {
+      const file = o.type === 'note', kind = file ? 'file' : o.kind || o.type;
+      const icon = file ? (o.locked ? 'lock' : 'notes') : o.type === 'view' ? VIEWS[o.kind].icon : kind === 'tag' ? 'hash' : 'folder';
+      return navRow({kind,id:o.id,file,sc:true,more:true,drag:true,icon:ic(icon),label:file && o.locked ? 'Locked note' : o.title || 'Untitled'});
+    }).join('') || '<div class="muted">Pin notes, notebooks or tags from their menus.</div>';
+    h += '<div class="divider"></div>'+head('Library')+browse('notebooks','book','Notebooks',cnt(all('notebook').length))
+      +browse('tags','hash','Tags')+row('reminders',{count:due ? due : ''});
   } else if (tab === 'notebooks') {
     const nbs = all('notebook');
-    h += `<div class="spacehead droproot" data-drop-root title="Drop a notebook here to move it to the top level"><span class="lbl">Notebooks</span>${hb('collapse', 'collapse', 'Collapse All') + hb('newnb', 'newfolder', 'New Notebook')}</div>`;
+    h += `<div class="spacehead droproot" data-drop-root><span class="lbl">Notebooks · ${nbs.length}</span>${hb('collapse','collapse','Collapse All')+hb('newnb','plus','New Notebook')}</div>
+      <div class="search nbSearch">${ic('search')}<input type="search" aria-label="Find notebook" placeholder="Find notebook"></div><div id="nbMatches" hidden></div><div id="nbTree">`;
     const jn = journalNb(), dn = defaultNb(), hp = settings().homepage;
     const periodIds = new Set([dailyNb(), ...Object.keys(PERIODS).map(p => pcfg(p).nb)].filter(Boolean));
     const rank = n => { const i = JOURNAL_ORDER.indexOf(n.title); return i < 0 ? 99 : i; };
@@ -847,7 +886,7 @@ function renderSide() {
       return r;
     }).join('');
     h += tree(null, 0) || `<div class="muted">No notebooks yet</div>`;
-    h += '<div class="dropspace" data-drop-root></div>';
+    h += '<div class="dropspace" data-drop-root></div></div>';
   } else {
     h += head('Tags', hb('newtag', 'plus', 'New tag'));
     h += all('tag').sort(byTitle).map(t => navRow({ kind: 'tag', id: t.id, icon: ic('hash', 'currentColor', 14), label: t.title, count: cnt(tagCount(t.id)), more: true })).join('') || `<div class="muted">No tags yet</div>`;
@@ -855,13 +894,36 @@ function renderSide() {
     const used = COLORS.filter(c => colC.has(c.id));
     h += used.map(c => navRow({ kind: 'color', id: c.id, icon: `<span class="dot" style="background:${c.hex}"></span>`, label: c.name, count: cnt(colC.get(c.id)) })).join('') || `<div class="muted">Give a note a color and it shows here.</div>`;
   }
-  $('#sidescroll').innerHTML = h;
+  if (tab !== 'home') h = `<button class="nav" data-page="home">${ic('chevL')} Home</button>` + h;
+  const root = $('#sidescroll');
+  const finding = root.querySelector('.nbSearch input:focus');
+  const filter = root.querySelector('.nbSearch input')?.value;
+  root.innerHTML = h;
+  root.querySelectorAll('[data-sc]').forEach(b => b.dataset.pin = b.dataset.id);
+  const search = root.querySelector('.nbSearch input');
+  if (search) {
+    search.value = filter || '';
+    search.oninput = () => {
+      const query = search.value.trim().toLowerCase();
+      $('#nbTree').hidden = !!query; $('#nbMatches').hidden = !query;
+      $('#nbMatches').innerHTML = !query ? '' : all('notebook').filter(n => n.title.toLowerCase().includes(query)).sort(byTitle)
+        .map(n => navRow({kind:'notebook',id:n.id,label:n.title,icon:ic('folder'),more:true})).join('') || '<div class="muted">No notebooks found</div>';
+    };
+    search.oninput();
+    if (finding) { search.focus({preventScroll:true}); search.setSelectionRange(finding.selectionStart,finding.selectionEnd); }
+  }
+  $('#sideTrash').classList.toggle('on',view.kind === 'trash');
   renderCal();
 }
-$('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b || !cipher) return; uiState().sideTab = b.dataset.tab; save(settings()); renderSide(); });
 $('#sidescroll').addEventListener('click', e => {
+  const page = e.target.closest('[data-page]');
+  if (page) return sidePage(page.dataset.page);
   const a = e.target.closest('.spacehead [data-act]');
   if (a) {
+    if (a.dataset.act === 'pinview') return menu(a, [
+      ...['daily','favorites','reminders'].map(k => ({label:VIEWS[k].label,check:uiState().pinViews?.includes(k),act:()=>toggleView(k)})),
+      '-', {label:'Browse Notebooks…',act:()=>sidePage('notebooks')}, {label:'Browse Tags…',act:()=>sidePage('tags')}
+    ]);
     if (a.dataset.act === 'newnb') return newNotebook();
     if (a.dataset.act === 'newtag') return newTag();
     if (a.dataset.act === 'collapse') { const s = uiState(); s.expanded = []; save(s); return renderSide(); }
@@ -869,13 +931,18 @@ $('#sidescroll').addEventListener('click', e => {
   const b = e.target.closest('.nav'); if (!b) return;
   const { kind, id } = b.dataset;
   const more = e.target.closest('[data-more]');
+  if (more && b.dataset.pin) return pinMenu(b);
+  if (kind === 'daily' && !b.dataset.pin) return openDaily(dayKey(new Date()));
+  if (b.dataset.pin && id.startsWith('view:')) return go({kind});
   if (more) { e.stopPropagation(); return kind === 'notebook' ? notebookMenu(more, id) : tagMenu(more, id); }
   if (kind === 'file') return openFromTree(id, b.closest('.kids')?.previousElementSibling?.dataset.id);
   if (kind === 'notebook' && !('sc' in b.dataset) && e.target.closest('[data-chev]')) { setOpen(id, !isOpen(id)); return renderSide(); }
   go({ kind, id });
 });
 $('#sidescroll').addEventListener('contextmenu', e => {
-  const b = e.target.closest('.nav'); if (!b || !['notebook', 'tag'].includes(b.dataset.kind)) return;
+  const b = e.target.closest('.nav');
+  if (b?.dataset.pin) { e.preventDefault(); return pinMenu(b); }
+  if (!b || !['notebook', 'tag'].includes(b.dataset.kind)) return;
   e.preventDefault(); b.dataset.kind === 'notebook' ? notebookMenu(b, b.dataset.id) : tagMenu(b, b.dataset.id);
 });
 // ---------- drag and drop ----------
@@ -885,9 +952,9 @@ const DND = 'application/x-folio';
 let drag = null, dropEl = null, dropTimer = null;
 function clearDrop() { dropEl?.classList.remove('drop'); dropEl = null; clearTimeout(dropTimer); }
 document.addEventListener('dragstart', e => {
-  const el = e.target.closest?.('#listbody .row[draggable], #sidescroll .nav[data-kind=notebook][draggable]');
+  const el = e.target.closest?.('#listbody .row[draggable], #sidescroll .nav[draggable]');
   if (!el || !cipher) return;
-  drag = el.classList.contains('row') ? { kind: 'note', ids: [el.dataset.id] } : { kind: 'nb', ids: [el.dataset.id] };
+  drag = el.dataset.pin ? { kind:'pin', ids:[el.dataset.pin] } : el.classList.contains('row') ? { kind: 'note', ids: [el.dataset.id] } : { kind: 'nb', ids: [el.dataset.id] };
   const o = items.get(drag.ids[0]);
   e.dataTransfer.effectAllowed = 'copyMove';
   e.dataTransfer.setData(DND, drag.kind);
@@ -899,6 +966,7 @@ document.addEventListener('dragend', endDrag);
 function dropTarget(e) {
   if (!drag || !e.dataTransfer?.types?.includes(DND)) return null;
   const nav = e.target.closest?.('#sidescroll .nav');
+  if (drag.kind === 'pin') return nav?.dataset.pin ? {el:nav,kind:'pin',id:nav.dataset.pin} : null;
   if (nav) {
     const { kind, id } = nav.dataset;
     if (kind === 'notebook' && id) return drag.kind === 'nb' && within(id, drag.ids[0]) ? null : { el: nav, kind, id };
@@ -920,23 +988,24 @@ $('#side').addEventListener('dragleave', e => { if (dropEl && !dropEl.contains(e
 $('#side').addEventListener('drop', async e => {
   const t = dropTarget(e); const d = drag; endDrag(); if (!t || !d) return;
   e.preventDefault();
+  if (d.kind === 'pin') return movePin(d.ids[0], pins().findIndex(o => o.id === t.id));
   if (d.kind === 'nb') return moveNotebook(d.ids[0], t.kind === 'notebook' ? t.id : null);
   await commitBody();
   if (t.kind === 'notebook') return moveNotes(d.ids, t.id, e.altKey);
   if (t.kind === 'tag') return tagNotes(d.ids, t.id);
   const n = items.get(d.ids[0]); if (!n) return;
-  if (t.kind === 'favorites') { if (!n.favorite) { n.favorite = true; touch(n); renderAll(); toast('Added to Favorites'); } return; }
+  if (t.kind === 'favorites') { if (!n.favorite) { n.favorite = true; touch(n); renderAll(); toast('Pinned to sidebar'); } return; }
   if (t.kind === 'trash') { if (sel !== n.id) await select(n.id); trashNote(n); }
 });
 
-async function go(v) { await commitBody(); dropBlankDaily(); view = v; q = ''; $('#q').value = ''; $('#app').classList.remove('sideopen'); renderAll(); }
+async function go(v) { await commitBody(); historyOrigin = null; dropBlankDaily(); view = v; q = ''; if (v.kind !== 'reminders' && !filtered().some(x => x.id === sel)) { sel = null; openLocked = null; } $('#q').value = ''; $('#app').classList.remove('sideopen'); renderAll(); }
 async function openFromTree(noteId, nbId) {
   await commitBody(); dropBlankDaily(noteId); if (nbId) view = { kind: 'notebook', id: nbId };
   q = ''; $('#q').value = ''; sel = noteId; openLocked = null;
   $('#app').classList.remove('sideopen'); renderAll(); $('#app').classList.add('editing');
 }
 function setCal(open) {
-  const s = settings(); if (s && !PHONE) { s.calOpen = open; save(s); }
+  const s = settings(); if (s && !PHONE && innerWidth >= 1280) { s.calOpen = open; save(s); }
   $('#app').classList.toggle('calopen', open); $('#calbtn').classList.toggle('on', open);
 }
 
@@ -1120,6 +1189,7 @@ async function openDaily(k, fromCal) {
     n = { id: C.uid(), type: 'note', title, daily: k, html, text, notebooks: nb ? [nb] : [], tags: [], color: null, favorite: false, pinned: false, locked: false, createdAt: now, updatedAt: now, deletedAt: null };
     save(n); made = true;
   }
+  historyOrigin = null; dismissCalendar();
   const d = keyDate(k); calMonth = new Date(d.getFullYear(), d.getMonth(), 1);
   view = { kind: 'daily' }; q = ''; $('#q').value = ''; sel = n.id; openLocked = null;
   $('#app').classList.remove('sideopen'); renderAll(); $('#app').classList.add('editing');
@@ -1191,7 +1261,9 @@ function shiftBack(d, n, unit) {
 }
 const fbAgo = (n, unit) => n === 1 ? (unit === 'day' ? 'yesterday' : `a ${unit} ago`) : `${n} ${unit}s ago`;
 const fbSpanText = sp => `${sp.every ? 'every ' : ''}${sp.n} ${sp.unit}${sp.n === 1 ? '' : 's'}`;
+let historyOrigin = null;
 function fbBase() {
+  if (historyOrigin && historyOrigin.target === sel) return historyOrigin.base;
   const n = items.get(sel);
   return fbCfg().bySelected && n?.daily && !n.deletedAt ? keyDate(n.daily) : new Date();
 }
@@ -1236,40 +1308,89 @@ function flashbackGroups(base = fbBase()) {
   return out;
 }
 function renderFlash() {
-  const el = $('#flash'); if (!el) return;
-  if (!cipher) { el.innerHTML = ''; return; }
-  if ((settings().rtab || 'cal') !== 'flash') return;
-  const base = fbBase(), isToday = dayKey(base) === dayKey(new Date());
-  const groups = flashbackGroups(base);
-  const card = ({ n, k }) => {
+  const el = $('#flash');
+  if (!cipher) { el.replaceChildren(); return; }
+  const base = fbBase(), entries = flashbackGroups(base).flatMap(g =>
+    g.notes.map(({n,k}) => ({n,k,label:k.slice(5) === dayKey(base).slice(5) ? k.slice(0,4) : g.label})));
+  const collapsed = !!settings().flashCollapsed;
+  const rows = collapsed ? '' : entries.map(({n,k,label}) => {
     const date = dailyTitle(k), title = (n.title || '').trim();
-    const showTitle = title && title !== date;
-    const content = n.locked ? `<p class="fbmuted">${ic('lock', 'currentColor', 12)} Locked note</p>` : clean(n.html || esc(n.text || ''));
-    return `<div class="fbn" role="button" tabindex="0" data-fb="${esc(n.id)}" aria-label="Open ${esc(title || date)}"><div class="fbd">${esc(date)}</div>${showTitle ? `<div class="fbt">${esc(title)}</div>` : ''}<div class="fbc">${content || '<p class="fbmuted">Empty note</p>'}</div></div>`;
-  };
-  const spans = fbCfg().spans;
-  el.innerHTML = `<h2 class="fbh">${isToday ? 'On today…' : `On ${esc(dailyTitle(dayKey(base)))}…`}</h2>`
-    + (groups.length ? groups.map(g => `<section class="fbg"><h3>${esc(g.label)}:</h3>${g.notes.map(card).join('')}</section>`).join('')
-      : `<p class="fbempty">${spans.length ? 'Nothing from earlier on this day yet. As you keep writing, notes from ' + esc(spans.map(fbSpanText).join(', ')) + ' back will show up here.' : 'No time spans are set up yet.'}</p>`)
-    + `<button class="fbset" data-fbset>${ic('gear', 'currentColor', 13)} Flashback Settings</button>`;
-  for (const c of el.querySelectorAll('.fbc')) { hydrate(c); c.querySelectorAll('input,button,a').forEach(x => x.setAttribute('tabindex', '-1')); }
+    const content = n.locked ? '' : (n.text || '').replace(/\s+/g,' ').trim();
+    const line = n.locked ? 'Locked note' : title && title !== date ? title : content.slice(0,120) || date;
+    return `<button class="memory${sel === n.id ? ' on' : ''}" data-fb="${esc(n.id)}" aria-label="${esc(date+' '+line)}">
+      <span>${esc(label)}</span><b>${esc(line)}</b>${content && content !== line ? `<small>${esc(content.slice(0,210))}</small>` : ''}</button>`;
+  }).join('');
+  const old = el.querySelector('.memories')?.scrollTop || 0;
+  el.innerHTML = `<button class="flashToggle" aria-expanded="${!collapsed}">${ic('flash')} Flashback <span>${entries.length}</span>${ic('chev','currentColor',13)}</button>
+    ${collapsed ? '' : `<div class="memories">${rows || '<p class="fbempty">No matching notes for this date.</p>'}
+    <button class="fbset" data-fbset>${ic('gear','currentColor',13)} Flashback Settings</button></div>`}`;
+  if (!collapsed && el.dataset.base === dayKey(base)) el.querySelector('.memories').scrollTop = old;
+  el.dataset.base = dayKey(base);
 }
-function fbOpen(id) { const n = items.get(id); if (!n) return; n.daily ? openDaily(n.daily) : openFromTree(id); }
-$('#flash').addEventListener('click', e => {
-  if (e.target.closest('[data-fbset]')) return openSettings('flashback');
-  const c = e.target.closest('[data-fb]'); if (c) { e.preventDefault(); fbOpen(c.dataset.fb); }
+function rememberOrigin(target) {
+  if (historyOrigin && historyOrigin.target === sel) { historyOrigin.target = target; return; }
+  historyOrigin = {target, id:sel, view, query:q, month:calMonth, base:fbBase(),
+    scroll:$('#edscroll').scrollTop, list:$('#listbody').scrollTop, editing:$('#app').classList.contains('editing')};
+}
+async function returnToOrigin() {
+  const prev = historyOrigin;
+  if (!prev) return;
+  await commitBody(); historyOrigin = null;
+  view = prev.view; sel = items.has(prev.id) ? prev.id : null; openLocked = null;
+  q = prev.query; $('#q').value = q; calMonth = prev.month;
+  renderAll(); $('#app').classList.toggle('editing',!!sel && prev.editing);
+  $('#edscroll').scrollTop = prev.scroll; $('#listbody').scrollTop = prev.list;
+}
+function dismissCalendar() { if (PHONE || innerWidth < 1280) setCal(false); }
+$('#flash').addEventListener('click', async e => {
+  if (e.target.closest('.flashToggle')) {
+    const s = settings(); s.flashCollapsed = !s.flashCollapsed; save(s); renderFlash();
+    $('#flash .flashToggle').focus({preventScroll:true}); return;
+  }
+  if (e.target.closest('[data-fbset]')) { dismissCalendar(); return openSettings('flashback'); }
+  const id = e.target.closest('[data-fb]')?.dataset.fb;
+  if (!id || !items.has(id) || id === sel) return;
+  await commitBody(); rememberOrigin(id); dismissCalendar();
+  sel = id; openLocked = null; renderAll(); $('#app').classList.add('editing');
 });
-$('#flash').addEventListener('keydown', e => { const c = e.target.closest('[data-fb]'); if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); fbOpen(c.dataset.fb); } });
 function setRtab(t) {
-  const s = settings(); if (s) { s.rtab = t; save(s); }
-  document.querySelectorAll('#rhead [data-rtab]').forEach(b => { const on = b.dataset.rtab === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
-  $('#cal').hidden = t !== 'cal'; $('#flash').hidden = t !== 'flash';
-  $('#rside').setAttribute('aria-label', t === 'flash' ? 'Flashback' : 'Calendar');
+  if (t === 'flash' && settings()?.flashCollapsed) { settings().flashCollapsed = false; save(settings()); }
   renderFlash();
 }
-$('#rhead').addEventListener('click', e => { const b = e.target.closest('[data-rtab]'); if (!b) return; setRtab(b.dataset.rtab); if (!$('#app').classList.contains('calopen')) setCal(true); });
 
-// ---------- periodic notes ----------
+function renderPeriodBar(n) {
+  const bar = $('#periodBar');
+  if (historyOrigin && historyOrigin.target !== n?.id) { historyOrigin = null; renderFlash(); }
+  bar.replaceChildren();
+  if (!n || n.deletedAt) return;
+  if (historyOrigin) {
+    const back = document.createElement('button'); back.textContent = '‹ Return'; back.onclick = returnToOrigin;
+    bar.append(back);
+  }
+  const p = n.period;
+  if (!n.daily && !PERIODS[p]) return;
+  const d = n.daily ? keyDate(n.daily) : periodDate(p,n.pkey);
+  const label = n.daily ? d.toLocaleDateString(calLocale(),{month:'short',day:'numeric',year:'numeric'}) : periodTitle(p,n.pkey);
+  const step = dir => {
+    const next = shiftBack(d, -dir * (p === 'quarter' ? 3 : 1), p === 'quarter' ? 'month' : p || 'day');
+    return n.daily ? openDaily(dayKey(next),true) : openPeriodic(p,periodKey(p,next),true);
+  };
+  for (const dir of [-1,0,1]) {
+    const b = document.createElement('button');
+    if (dir) {
+      b.setAttribute('aria-label',(dir < 0 ? 'Previous ' : 'Next ')+(p || 'day'));
+      b.innerHTML = ic(dir < 0 ? 'chevL':'chev'); b.onclick = () => step(dir);
+    } else {
+      b.textContent = label; b.title = 'Show calendar';
+      b.onclick = () => { calMonth = new Date(d.getFullYear(),d.getMonth(),1); renderCal(); setCal(true); };
+    }
+    bar.append(b);
+  }
+  if (n.daily !== dayKey(new Date())) {
+    const b = document.createElement('button'); b.textContent = 'Today'; b.onclick = () => openDaily(dayKey(new Date())); bar.append(b);
+  }
+}
+
 const PERIODS = {
   week: { label: 'Weekly', noun: 'weekly note', nb: 'Weekly', format: 'gggg-[W]ww', tpl: 'Weekly Note', presets: ['gggg-[W]ww', '[Week] w, gggg', '[W]ww gggg'] },
   month: { label: 'Monthly', noun: 'monthly note', nb: 'Monthly', format: 'YYYY-MM', tpl: 'Monthly Note', presets: ['YYYY-MM', 'MMMM YYYY', 'MMM YYYY', 'MM-YYYY'] },
@@ -1329,13 +1450,16 @@ async function openPeriodic(p, k, fromCal) {
     const nb = periodNb(p), { html, text } = templateContent(pcfg(p).template, { title, date: periodDate(p, k) });
     n = blankNote({ title, period: p, pkey: k, html, text, notebooks: nb ? [nb] : [] }); save(n); made = true;
   }
+  if (fromCal && n.id !== sel) rememberOrigin(n.id);
+  dismissCalendar();
   if (p === 'week' || p === 'month') {
     const d = periodDate(p, n.pkey), mid = p === 'week' ? new Date(d.getFullYear(), d.getMonth(), d.getDate() + 3) : d;
     const inView = calMonth && p === 'week' && [0, 6].some(i => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + i); return x.getMonth() === calMonth.getMonth() && x.getFullYear() === calMonth.getFullYear(); });
     if (!inView) calMonth = new Date(mid.getFullYear(), mid.getMonth(), 1);
   }
   const nb = n.notebooks.find(id => items.get(id)?.type === 'notebook');
-  view = nb ? { kind: 'notebook', id: nb } : { kind: 'notes' }; q = ''; $('#q').value = ''; sel = n.id; openLocked = null;
+  if (!fromCal) { view = nb ? { kind: 'notebook', id: nb } : { kind: 'notes' }; q = ''; $('#q').value = ''; }
+  sel = n.id; openLocked = null;
   $('#app').classList.remove('sideopen'); renderAll(); $('#app').classList.add('editing');
   if (made) body.focus();
 }
@@ -1574,7 +1698,7 @@ function notebookMenu(anchor, id) {
     '-',
     { label: 'Set as Default', check: st.defaultNb === id, act: () => { st.defaultNb = st.defaultNb === id ? '' : id; save(st); renderSide(); toast(st.defaultNb ? `New notes go to ${nb.title}` : 'No default notebook'); } },
     { label: 'Set as Homepage', check: st.homepage === id, act: () => { st.homepage = st.homepage === id ? '' : id; save(st); renderSide(); toast(st.homepage ? `Alcove opens on ${nb.title}` : 'Alcove opens on Notes'); } },
-    { label: hasShortcut(id) ? 'Remove Shortcut' : 'Add Shortcut to Home', act: () => toggleShortcut('notebook', id) },
+    { label: hasShortcut(id) ? 'Unpin from Sidebar' : 'Pin to Sidebar', act: () => toggleShortcut('notebook', id) },
     '-',
     { label: 'Move To…', act: () => moveNotebookDialog(id) },
     ...(nb.parentId ? [{ label: 'Move to Top Level', act: () => moveNotebook(id, null) }] : []),
@@ -1634,7 +1758,7 @@ function tagNotes(ids, tagId) {
 function tagMenu(anchor, id) {
   const t = items.get(id);
   menu(anchor, [
-    { label: hasShortcut(id) ? 'Remove Shortcut' : 'Add Shortcut to Home', act: () => toggleShortcut('tag', id) },
+    { label: hasShortcut(id) ? 'Unpin from Sidebar' : 'Pin to Sidebar', act: () => toggleShortcut('tag', id) },
     { label: 'Rename', act: async () => { const v = await dialog({ title: 'Rename Tag', fields: [{ id: 't', label: 'Name', value: t.title }], ok: 'Rename' }); if (v?.t.trim()) { t.title = v.t.trim().replace(/^#/, '').replace(/\s+/g, '-').toLowerCase(); save(t); renderAll(); } } },
     { label: 'Delete Tag', danger: true, act: async () => { const v = await dialog({ title: `Delete #${t.title}?`, text: 'The tag is removed from every note. The notes stay.', ok: 'Delete', danger: true }); if (!v) return; for (const n of notes().filter(n => n.tags.includes(id))) { n.tags = n.tags.filter(x => x !== id); save(n); } dropShortcut(id); removeItem(id); if (view.id === id) view = { kind: 'notes' }; renderAll(); } }
   ]);
@@ -1692,7 +1816,7 @@ function rowHTML(n) {
   else meta.push(`<span>${esc(rel(n.updatedAt))}</span>`);
   if (view.kind !== 'notebook') nbs.slice(0, 1).forEach(b => meta.push(`<span class="chip">${ic('folder', 'currentColor', 11)}<span class="cn">${esc(b)}</span></span>`));
   tags.slice(0, 3).forEach(t => meta.push(`<span class="chip"><span class="cn">#${esc(t)}</span></span>`));
-  const marks = (n.favorite ? ic('star', 'var(--yellow)', 12, true) : '') + (n.locked ? ic('lock', 'var(--ink3)', 12) : '') + (remindIds.has(n.id) ? ic('bell', 'var(--ink3)', 13) : '');
+  const marks = (n.favorite ? ic('pin', 'var(--ink2)', 12, true) : '') + (n.locked ? ic('lock', 'var(--ink3)', 12) : '') + (remindIds.has(n.id) ? ic('bell', 'var(--ink3)', 13) : '');
   const dg = view.kind === 'trash' || PHONE ? '' : ' draggable="true"';
   const more = `<span class="rmore" data-rmore role="button" aria-label="Options for ${esc(n.title || 'Untitled')}">${ic('more', 'currentColor', 14)}</span>`;
   if (listMode() === 'list') return `<button class="row compact${n.id === sel ? ' on' : ''}" data-id="${esc(n.id)}"${dg}>${more}<div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}<time>${esc(rel(view.kind === 'trash' ? n.deletedAt : n.updatedAt))}</time></div></button>`;
@@ -1710,20 +1834,35 @@ function renderList() {
   const sortName = { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[settings()?.sort || 'edited'] + (settings()?.sortRev ? ((settings()?.sort === 'title') ? ', Z to A' : ', Oldest First') : '');
   tools.innerHTML = view.kind === 'trash'
     ? `<button class="ib" id="modeb" title="${listMode() === 'list' ? 'Show as Cards' : 'Show as List'}" aria-label="Switch card or list view">${ic(listMode() === 'list' ? 'cards' : 'listv', 'currentColor', 15)}</button>` + (l.length ? `<button class="pill red" id="empty">Empty</button>` : '')
-    : (view.kind === 'daily' ? '' : `<button class="ib" id="sortb" title="Sort: ${sortName}" aria-label="Sort, now by ${sortName.toLowerCase()}">${ic('sort', 'currentColor', 15)}</button>`)
+    : (!PHONE ? `<button class="ib" id="viewOptions" title="View Options" aria-label="View options" aria-haspopup="menu">${ic('sliders', 'currentColor', 17)}</button>` : (view.kind === 'daily' ? '' : `<button class="ib" id="sortb" title="Sort: ${sortName}" aria-label="Sort, now by ${sortName.toLowerCase()}">${ic('sort', 'currentColor', 15)}</button>`)
       + `<button class="ib" id="modeb" title="${listMode() === 'list' ? 'Show as Cards' : 'Show as List'}" aria-label="${listMode() === 'list' ? 'Show notes as cards' : 'Show notes as a list'}">${ic(listMode() === 'list' ? 'cards' : 'listv', 'currentColor', 15)}</button>`
-      + (view.kind === 'daily' ? '' : `<button class="ib" id="tplnew" title="New Note from Template" aria-label="New note from a template">${ic('tpl', 'currentColor', 15)}</button>`)
+      + (view.kind === 'daily' ? '' : `<button class="ib" id="tplnew" title="New Note from Template" aria-label="New note from a template">${ic('tpl', 'currentColor', 15)}</button>`))
       + `<button class="ib" id="newnote" title="${view.kind === 'daily' ? "Today's Note" : 'New Note'}" aria-label="${view.kind === 'daily' ? "Open today's note" : 'New note'}">${ic(view.kind === 'daily' ? 'today' : 'newnote', 'currentColor', 16)}</button>`;
   $('#newnote')?.addEventListener('click', () => newNote());
   $('#tplnew')?.addEventListener('click', e => templateMenu(e.currentTarget, async id => { await newNote(); await insertTemplate(id); }));
   $('#modeb')?.addEventListener('click', () => { settings().listMode = listMode() === 'list' ? 'cards' : 'list'; save(settings()); renderList(); });
-  $('#sortb')?.addEventListener('click', e => {
+  const sortOptions = () => {
     const s = settings(), byT = (s.sort || 'edited') === 'title';
-    menu(e.currentTarget, [...['edited', 'created', 'title'].map(k => ({ label: { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[k], check: (s.sort || 'edited') === k, act: () => { s.sort = k; save(s); renderList(); } })), '-',
-      ...[[false, byT ? 'A to Z' : 'Newest First'], [true, byT ? 'Z to A' : 'Oldest First']].map(([rev, label]) => ({ label, check: !!s.sortRev === rev, act: () => { s.sortRev = rev; save(s); renderList(); } }))]);
+    return [...['edited', 'created', 'title'].map(k => ({ label: { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[k], check: (s.sort || 'edited') === k, act: () => { s.sort = k; save(s); renderList(); } })), '-',
+      ...[[false, byT ? 'A to Z' : 'Newest First'], [true, byT ? 'Z to A' : 'Oldest First']].map(([rev, label]) => ({ label, check: !!s.sortRev === rev, act: () => { s.sortRev = rev; save(s); renderList(); } }))];
+  };
+  $('#sortb')?.addEventListener('click', e => menu(e.currentTarget, sortOptions()));
+  $('#viewOptions')?.addEventListener('click', e => {
+    const anchor = e.currentTarget;
+    menu(anchor, [
+      ...['list', 'cards'].map(mode => ({ label: mode === 'list' ? 'List' : 'Cards', check: listMode() === mode,
+        act: () => { settings().listMode = mode; save(settings()); renderList(); } })),
+      ...(view.kind === 'daily' ? [] : ['-', ...sortOptions(), '-',
+        { label: 'New Note from Template…', act: () => templateMenu(anchor, async id => { await newNote(); await insertTemplate(id); }) }])
+    ]);
   });
   $('#empty')?.addEventListener('click', emptyTrash);
   if (!l.length) {
+    if (!PHONE && !q && ['notes','notebook','favorites','color','tag'].includes(view.kind)) {
+      $('#listbody').innerHTML = `<div class="empty firstNote">${ic('notes','currentColor',36)}<strong>No notes yet</strong><button id="createFirst">Create your first note <kbd>${isMac ? '⌘N' : 'Alt+N'}</kbd></button></div>`;
+      $('#createFirst').onclick = () => newNote();
+      return;
+    }
     $('#listbody').innerHTML = `<div class="empty">${ic(view.kind === 'trash' ? 'trash' : q ? 'search' : view.kind === 'daily' ? 'cal' : 'notes', 'currentColor', 36)}<div>${q ? 'No notes match your search.' : view.kind === 'trash' ? 'Trash is empty.' : view.kind === 'daily' ? 'No daily notes yet. Pick a day in the calendar.' : 'No notes here yet.'}</div></div>`;
     return;
   }
@@ -1839,13 +1978,14 @@ async function newNote(newTab) {
   if (view.kind === 'tag') n.tags.push(view.id);
   else if (view.kind === 'color') n.color = view.id;
   else if (view.kind === 'favorites') n.favorite = true;
-  else if (view.kind !== 'notes') view = { kind: 'notes' };
+  else if (!['notes', 'notebook'].includes(view.kind)) view = { kind: 'notes' };
   save(n); q = ''; $('#q').value = '';
   if (newTab) { syncTabs(); tabs.push(n.id); act = tabs.length - 1; }
   sel = n.id; renderAll();
   $('#app').classList.add('editing'); $('#title').focus();
 }
 async function select(id) {
+  historyOrigin = null;
   if (sel === id) { $('#app').classList.add('editing'); return; }
   await commitBody(); const had = items.size; dropBlankDaily(id); sel = id; openLocked = null;
   const row = [...document.querySelectorAll('#listbody .row')].find(r => r.dataset.id === id);
@@ -1853,7 +1993,7 @@ async function select(id) {
     document.querySelectorAll('#listbody .row.on').forEach(r => r.classList.remove('on')); row.classList.add('on');
     if (PHONE) queueMicrotask(phoneList);
   } else renderList();
-  renderEditor(); $('#app').classList.add('editing');
+  renderSide(); renderEditor(); $('#app').classList.add('editing');
 }
 function purge(id) { removeItem(id); for (const r of all('reminder').filter(r => r.noteId === id)) { r.noteId = null; save(r); } for (const v of all('version').filter(v => v.noteId === id)) removeItem(v.id); scheduleGC(); }
 async function trashNote(n) {
@@ -2469,7 +2609,7 @@ function renderEditorIcons() {
   const ib = (id, icon, label, on) => `<button class="ib${on ? ' on' : ''}" data-act="${id}" title="${label}" aria-label="${label}" aria-pressed="${!!on}">${icon}</button>`;
   $('#edicons').innerHTML = n.deletedAt
     ? `<button class="pill" data-act="restore">${ic('restore', 'currentColor', 13)}Restore</button><button class="pill" data-act="purge" style="color:var(--red)">Delete Forever</button>`
-    : ib('notebook', ic('folder'), 'Notebooks') + ib('color', n.color ? `<span class="dot" style="background:${colorHex(n.color)};width:13px;height:13px"></span>` : ic('palette'), 'Color') + ib('remind', ic('bell'), 'Remind Me') + ib('fav', ic('star', n.favorite ? 'var(--yellow)' : 'currentColor', 16, n.favorite), n.favorite ? 'Remove from Favorites' : 'Add to Favorites', n.favorite) + ib('pin', ic('pin', 'currentColor', 16, n.pinned), n.pinned ? 'Unpin' : 'Pin', n.pinned) + ib('lock', ic(n.locked ? (vaultC ? 'unlock' : 'lock') : 'lock', n.locked ? 'var(--blue)' : 'currentColor'), n.locked ? 'Locked Note Options' : 'Lock in Vault', n.locked) + ib('tpl', ic('tpl'), 'Insert Template') + ib('share', ic('share'), 'Send a Copy') + ib('more', ic('more'), 'More');
+    : ib('notebook', ic('folder'), 'Notebooks') + ib('color', n.color ? `<span class="dot" style="background:${colorHex(n.color)};width:13px;height:13px"></span>` : ic('palette'), 'Color') + ib('remind', ic('bell'), 'Remind Me') + ib('fav', ic('pin', 'currentColor', 16, n.favorite), n.favorite ? 'Unpin from Sidebar' : 'Pin to Sidebar', n.favorite) + ib('lock', ic(n.locked ? (vaultC ? 'unlock' : 'lock') : 'lock', n.locked ? 'var(--blue)' : 'currentColor'), n.locked ? 'Locked Note Options' : 'Lock in Vault', n.locked) + ib('tpl', ic('tpl'), 'Insert Template') + ib('share', ic('share'), 'Send a Copy') + ib('more', ic('more'), 'More');
 }
 function renderMeta() {
   const n = items.get(sel); if (!n) return;
@@ -2495,6 +2635,7 @@ $('#meta').addEventListener('click', e => {
 function renderEditor() {
   renderTabs();
   const n = sel && items.get(sel);
+  renderPeriodBar(n);
   $('#edempty').classList.toggle('hidden', !!n); $('#edmain').classList.toggle('hidden', !n);
   $('#edbar .vsep').classList.toggle('hidden', !n);
   if (!n) { loadedId = null; $('#crumb').innerHTML = ''; $('#edicons').innerHTML = ''; $('#app').classList.remove('editing'); return; }
@@ -2530,7 +2671,7 @@ async function openLockedNote(n) {
 $('#edicons').addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return; const n = items.get(sel); if (!n) return;
   const act = b.dataset.act;
-  if (act === 'fav') { n.favorite = !n.favorite; touch(n); renderEditorIcons(); renderSide(); }
+  if (act === 'fav') { n.favorite = !n.favorite; touch(n); renderEditorIcons(); renderSide(); renderList(); }
   else if (act === 'pin') { n.pinned = !n.pinned; touch(n); renderEditorIcons(); }
   else if (act === 'restore') { n.deletedAt = null; save(n); renderAll(); toast('Restored'); }
   else if (act === 'purge') { const v = await dialog({ title: 'Delete Forever?', text: 'This note will be gone for good.', ok: 'Delete', danger: true }); if (v) { purge(n.id); sel = null; renderAll(); } }
@@ -2573,7 +2714,7 @@ async function noteMenu(anchor, prev, extra = []) {
   menu(anchor, [...extra,
     ...(prev && prev !== n.id && items.has(prev) ? [{ label: 'Open in New Tab', act: () => { const i = tabs.indexOf(n.id); if (i >= 0 && !tabs.includes(prev)) tabs[i] = prev; tabs = tabs.filter(x => x !== n.id); tabs.push(n.id); act = tabs.length - 1; renderEditor(); renderList(); } }, '-'] : []),
     { label: n.pinned ? 'Unpin' : 'Pin to Top', act: () => { n.pinned = !n.pinned; touch(n); renderAll(); } },
-    { label: n.favorite ? 'Remove from Favorites' : 'Add to Favorites', act: () => { n.favorite = !n.favorite; touch(n); renderAll(); } },
+    { label: n.favorite ? 'Unpin from Sidebar' : 'Pin to Sidebar', act: () => { n.favorite = !n.favorite; touch(n); renderAll(); } },
     { label: 'Duplicate', act: () => duplicateNote(n) },
     '-',
     ...(n.locked ? [] : [{ label: 'Version History…', icon: ic('history', 'currentColor', 14), act: () => showHistory(n) }]),
@@ -3265,7 +3406,7 @@ async function openSettings(pane) {
   const look = s.theme || 'folio', mode = s.mode || 'system';
   const panes = [
     ['general', 'General', 'gear', `
-  ${line('Homepage', 'Where Alcove opens after you unlock it', opt('s_home', settings().homepage || 'notes', [['notes', 'Notes'], ['daily', 'Daily Notes'], ['favorites', 'Favorites'], ...nbList.map(([v, l]) => [v, l])]))}
+  ${line('Homepage', 'Where Alcove opens after you unlock it', opt('s_home', settings().homepage || 'notes', [['notes', 'Notes'], ['daily', 'Daily Notes'], ['favorites', 'Pinned Notes'], ...nbList.map(([v, l]) => [v, l])]))}
   ${line('Open on Start', 'The note Alcove opens for you, ready to type', opt('s_start', s.startOpen || 'daily', START_OPTS))}
   ${line('Note to Open', 'Search for the note Alcove opens', `<button type="button" class="btn npbtn" id="s_startfile">${esc(items.get(s.startFile)?.title || (s.startFile && items.get(s.startFile) ? 'Untitled' : 'No note chosen'))}</button>`, (s.startOpen || 'daily') === 'file' ? ' id="s_startfrow"' : ' id="s_startfrow" hidden')}
   ${line('Only the First Time Each Day', 'On: the first time you open Alcove each day. Later that day Alcove goes back to the note you had open. Off: every time you unlock Alcove.', sw('s_startonce', s.startOnce !== false, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
@@ -3291,7 +3432,7 @@ async function openSettings(pane) {
   ${line('Start Week On', 'Choose the first day of the week. Locale Default follows your language for dates.', opt('s_ws', ds('weekStart'), [['locale', `Locale Default (${esc(wsName(localeWeekStart(calLocale())))})`], ...[0, 1, 2, 3, 4, 5, 6].map(i => [String(i), esc(wsName(i))])]))}
   ${line('Confirm Before Creating', 'Ask before a calendar click creates a note', sw('s_cc', ds('confirmCreate'), 'Confirm before creating a new note'))}
   ${line('Show Week Number', 'Add a column with the week number', sw('s_sw', ds('showWeek'), 'Show week number'))}`],
-    ['flashback', 'Flashback', 'flash', `<p class="pintro">Shows notes from earlier on this day in the right sidebar, under the second tab beside the calendar. Turn on Every to repeat a time span all the way back: every 1 year shows 1 year ago, 2 years ago, and so on.</p>
+    ['flashback', 'Flashback', 'flash', `<p class="pintro">Shows notes from earlier on this day in the right sidebar, directly beneath the calendar. Turn on Every to repeat a time span all the way back: every 1 year shows 1 year ago, 2 years ago, and so on.</p>
   <div class="phead"><span>Time Spans</span><button type="button" class="ib" id="s_fbadd" title="Add Time Span" aria-label="Add time span">${ic('plus', 'currentColor', 15)}</button></div>
   <div id="s_fbspans"></div>
   <div class="phead"><span>General</span></div>
@@ -3331,7 +3472,7 @@ async function openSettings(pane) {
   <div class="tkeys" aria-label="Add to the title format">${TITLE_KEYS.map(([k, d]) => `<button type="button" class="tkey" data-tkey="${k}" title="${esc(d)}">${k.slice(1, -1)}</button>`).join('')}</div>
   <small class="tprev">Tap to add. headline is the first line of the note, count is the number of notes plus one. Looks like: <b class="prev" id="s_titleprev">${esc(autoTitle({ createdAt: Date.now() }, 'First line of the note') || 'Untitled')}</b></small></div>
   <div class="phead"><span>Sidebar</span></div>
-  ${line('Default Sidebar Tab', 'The sidebar tab Alcove opens on', opt('s_deftab', s.defaultTab || 'last', [['last', 'Last Used'], ['home', 'Home'], ['notebooks', 'Notebooks'], ['tags', 'Tags and Colors']]))}`],
+  ${line('Default Sidebar View', 'The sidebar view Alcove opens on', opt('s_deftab', s.defaultTab || 'last', [['last', 'Last Used'], ['home', 'Home'], ['notebooks', 'Notebooks'], ['tags', 'Tags and Colors']]))}`],
   ];
   const html = `<div class="setwrap"><nav class="setnav" role="tablist" aria-label="Settings sections">${panes.map(([id, label, icon]) => `<button type="button" role="tab" data-pane="${id}" aria-selected="${id === pane}" class="${id === pane ? 'on' : ''}">${ic(icon, 'currentColor', 14)}<span>${label}</span></button>`).join('')}</nav>
   <div class="set"><button type="button" class="setback" aria-label="Back to Settings">${ic('back', 'currentColor', 16)}<span>Settings</span></button>${panes.map(([id, label, , h]) => `<section data-pane="${id}"${id === pane ? '' : ' hidden'}><h4>${label}</h4>${h}</section>`).join('')}</div></div>`;
@@ -4326,7 +4467,7 @@ function commandList() {
   add('rename', 'Rename Note', 'Note', () => { $('#title').focus(); $('#title').select(); }, { icon: 'edit', when: !!n });
   add('dup', 'Duplicate Note', 'Note', () => duplicateNote(n), { icon: 'copy', when: !!n });
   add('pin', n?.pinned ? 'Unpin Note' : 'Pin Note to Top', 'Note', () => { n.pinned = !n.pinned; touch(n); renderAll(); }, { icon: 'pin', when: !!n });
-  add('fav', n?.favorite ? 'Remove from Favorites' : 'Add to Favorites', 'Note', () => { n.favorite = !n.favorite; touch(n); renderAll(); }, { icon: 'star', when: !!n });
+  add('fav', n?.favorite ? 'Unpin from Sidebar' : 'Pin to Sidebar', 'Note', () => { n.favorite = !n.favorite; touch(n); renderAll(); }, { icon: 'star', when: !!n });
   add('move', 'Move Note to Notebook…', 'Note', null, { icon: 'folder', when: !!n, sub: () => ({ ph: 'Pick a notebook', items: all('notebook').map(nb => ({ name: nbPathOf(nb), icon: 'folder', run: () => moveNotes([n.id], nb.id) })).sort((a, b) => a.name.localeCompare(b.name)) }) });
   add('tag', 'Add Tag…', 'Note', null, { icon: 'hash', when: !!n, sub: () => ({ ph: 'Pick a tag or type a new one', create: t => { const tg = tagByName(t); if (!n.tags.includes(tg.id)) { n.tags.push(tg.id); touch(n); } renderAll(); toast(`Tagged #${tg.title}`); }, createLabel: t => `Add new tag #${t.trim().replace(/^#/, '').replace(/\s+/g, '-').toLowerCase()}`, items: all('tag').filter(t => !n.tags.includes(t.id)).sort(byTitle).map(t => ({ name: '#' + t.title, icon: 'hash', run: () => { n.tags.push(t.id); touch(n); renderAll(); toast(`Tagged #${t.title}`); } })) }) });
   add('color', 'Set Note Color…', 'Note', null, { icon: 'palette', when: !!n, sub: () => ({ ph: 'Pick a color', items: [{ name: 'No Color', icon: 'x', run: () => { n.color = null; touch(n); renderAll(); } }, ...COLORS.map(c => ({ name: c.name, dot: c.hex, check: n.color === c.id, run: () => { n.color = c.id; touch(n); renderAll(); } }))] }) });
@@ -4488,21 +4629,17 @@ function closePalette(keepFocus) {
 
 // ---------- render + shell ----------
 function renderAll() { renderSide(); renderList(); renderEditor(); renderTB(); }
-$('#setbtn').innerHTML = ic('gear', 'currentColor', 16); $('#lockbtn').innerHTML = ic('lock', 'currentColor', 16);
-$('#t_note').innerHTML = ic('newnote', 'currentColor', 16);
-document.querySelector('[data-tab=home]').innerHTML = ic('home', 'currentColor', 17);
-document.querySelector('[data-tab=notebooks]').innerHTML = ic('book', 'currentColor', 17);
-document.querySelector('[data-tab=tags]').innerHTML = ic('hash', 'currentColor', 17);
-$('#calbtn').innerHTML = ic('sidebarR', 'currentColor', 16); $('#calclose').innerHTML = ic('sidebarR', 'currentColor', 15);
-document.querySelector('[data-rtab=cal]').innerHTML = ic('calcheck', 'currentColor', 17); document.querySelector('[data-rtab=flash]').innerHTML = ic('flash', 'currentColor', 17);
+$('#setbtn').innerHTML = ic('gear', 'currentColor', 16)+' Settings'; $('#lockbtn').innerHTML = ic('lock', 'currentColor', 16);
+$('#calbtn').innerHTML = ic('cal', 'currentColor', 16); $('#calclose').innerHTML = ic('sidebarR', 'currentColor', 15);
 $('#calbtn').onclick = () => setCal(!$('#app').classList.contains('calopen')); $('#calclose').onclick = () => setCal(false);
 $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
-$('#t_note').onclick = () => newNote();
 $('#menu').innerHTML = ic('menu', 'currentColor', 18); $('#back').innerHTML = ic('back', 'currentColor', 18); $('#searchico').innerHTML = ic('search', 'currentColor', 15);
-$('#setbtn').onclick = () => openSettings(); $('#lockbtn').onclick = () => lock();
+$('#sideTrash').innerHTML = ic('trash')+' Trash';
+$('#sideTrash').onclick = () => go({kind:'trash'});
+$('#setbtn').onclick = () => { $('#app').classList.remove('sideopen'); openSettings(); }; $('#lockbtn').onclick = () => lock();
 $('#palbtn').innerHTML = ic('cmd', 'currentColor', 15); $('#palbtn').onclick = () => openPalette();
 $('#menu').onclick = () => $('#app').classList.toggle('sideopen');
-$('#back').onclick = async () => { await commitBody(); $('#app').classList.remove('editing'); };
+$('#back').onclick = async () => { if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); };
 // What Option and a letter type on a US Mac keyboard. When Option and a letter type something else (an @ on a German
 // keyboard, ł on a Polish one), the person is typing, so in a text field the Option shortcuts stand aside.
 const US_OPTION = { KeyP: 'π', KeyO: 'ø', KeyN: 'Dead', KeyL: '¬', KeyD: '∂', KeyT: '†', KeyW: '∑', KeyC: 'ç', KeyF: 'ƒ' };
@@ -4692,7 +4829,7 @@ if (PHONE) {
     if (Date.now() - held < 700) { e.preventDefault(); e.stopPropagation(); return; }
     // A tap outside the sidebar or the calendar closes it.
     const app = $('#app');
-    if (app.classList.contains('sideopen') && !e.target.closest('#side, #menu')) { app.classList.remove('sideopen'); e.preventDefault(); e.stopPropagation(); return; }
+    if (app.classList.contains('sideopen') && !e.target.closest('#side, #menu, #scrim, .pop, #palscrim')) { app.classList.remove('sideopen'); e.preventDefault(); e.stopPropagation(); return; }
     if (app.classList.contains('calopen') && !e.target.closest('#rside, #calbtn, .pop, #scrim')) { setCal(false); e.preventDefault(); e.stopPropagation(); }
   }, true);
 }
@@ -4708,6 +4845,8 @@ function phoneBars() {
 function phoneList() {
   const k = view.kind, fab = $('#tools #newnote, #tools #newrem, #tools #openshared');
   $('#fabnew').hidden = !fab;
+  $('#fabnew').innerHTML = ic(k === 'daily' ? 'today' : k === 'reminders' ? 'plus' : 'newnote','currentColor',23);
+  $('#fabnew').setAttribute('aria-label', k === 'daily' ? 'Today' : k === 'reminders' ? 'New reminder' : 'New note');
   $('#q').placeholder = 'Search in ' + viewTitle();
   const icon = VIEWS[k]?.icon || (k === 'notebook' ? 'folder' : k === 'tag' ? 'hash' : null);
   $('#phico').innerHTML = k === 'color' ? `<span class="dot" style="background:${colorHex(view.id)};width:16px;height:16px"></span>` : icon ? ic(icon, 'currentColor', 22) : '';
@@ -4720,6 +4859,9 @@ if (PHONE) {
   $('#phpal').onclick = () => openPalette();
   const ph = document.createElement('div'); ph.className = 'phhead'; ph.innerHTML = '<span id="phico"></span>'; ph.append($('#listtitle'));
   const sub = document.createElement('div'); sub.className = 'psub'; sub.append($('#listsub'), $('#tools'));
+  const calendar = document.createElement('button'); calendar.className = 'ib'; calendar.id = 'phoneCalendar';
+  calendar.setAttribute('aria-label','Show calendar'); calendar.innerHTML = ic('cal');
+  calendar.onclick = () => setCal(true); sub.insertBefore(calendar,$('#tools'));
   top.after(ph); ph.after(sub);
   $('#list').insertAdjacentHTML('beforeend', `<div id="fabs"><button class="fab" id="fabnew" aria-label="New note">${ic('plus', 'currentColor', 28)}</button></div>`);
   $('#fabnew').onclick = () => $('#tools #newnote, #tools #newrem, #tools #openshared')?.click();
@@ -4749,7 +4891,7 @@ if (PHONE) {
     b.addEventListener('mousedown', e => e.preventDefault());
     b.onclick = () => { document.execCommand(c); phoneBars(); };
   }
-  $('#phedpal').onclick = async () => { await commitBody(); openPalette(); };
+  $('#phedpal').innerHTML = ic('cal'); $('#phedpal').setAttribute('aria-label','Show calendar'); $('#phedpal').onclick = () => setCal(true);
   let barT = null; const later = () => { clearTimeout(barT); barT = setTimeout(phoneBars, 120); };
   $('#body').addEventListener('input', later); $('#title').addEventListener('input', later);
   document.addEventListener('selectionchange', later);
