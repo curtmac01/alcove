@@ -28,6 +28,13 @@ jobs:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate interface and signed feed
+        run: node tools/check.mjs
 
       - name: Use the newest Xcode
         run: |
