@@ -14,7 +14,7 @@
 --active:light-dark(rgba(0,0,0,.075),rgba(255,255,255,.095));
 --ink:light-dark(#1d1d1f,#ececee);
 --ink2:light-dark(#6b6b70,#a0a0a6);
---ink3:light-dark(#98989f,#6e6f78);
+--ink3:light-dark(#696970,#9899a4);
 --line:light-dark(rgba(0,0,0,.075),rgba(255,255,255,.075));
 --fill:light-dark(#f0f0f5,#2b2c34);
 --blue:light-dark(#4c56d0,#9daaff);
@@ -229,7 +229,7 @@ body.dnd-nb .dropspace.drop{border-color:var(--blue);background:var(--sel);box-s
 .row:hover{background:var(--hover)}
 .row.on{background:var(--sel)}
 .row .t{display:flex;align-items:center;gap:6px;font-size:13.5px;font-weight:600}
-.row .t span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .t span:not(.dot){flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row .p{color:var(--ink2);font-size:12.5px;margin-top:2px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.4}
 .row .m{display:flex;flex-wrap:wrap;gap:8px;align-items:center;color:var(--ink3);font-size:11.5px;margin-top:4px}
 .row.compact{padding:6px 10px}
@@ -715,6 +715,91 @@ html.phone .pal{max-height:100%}
 .reorder .acts button:first-child{margin-right:auto}
 html.phone .reorder .acts button{min-height:44px}
 html.phone .dlg.reorder{padding:14px;width:min(100%,580px)}
+/* Desktop notebook and note list */
+html:not(.phone) #t_note{display:none}
+html:not(.phone) .spacehead:not(:hover):not(:focus-within) [data-act="collapse"]{opacity:0}
+html:not(.phone) #side .nav.on{background:color-mix(in srgb,var(--sel) 86%,transparent)}
+html:not(.phone) #listhead{padding:10px 12px}
+html:not(.phone) .lhrow{gap:7px;margin-bottom:10px;padding-left:1px}
+html:not(.phone) #listtitle{flex:0 1 auto;min-width:0}
+html:not(.phone) #listsub{margin:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:42%;flex-shrink:0;color:var(--ink2)}
+html:not(.phone) #tools{margin-left:auto;flex:none}
+html:not(.phone) #tools .ib{color:var(--ink2)}
+html:not(.phone) #tools .ib:hover{color:var(--ink)}
+html:not(.phone) #listhead .search{height:32px;border-radius:8px}
+html:not(.phone) #q{min-width:0}
+.firstNote{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:75%;padding:26px 6px;gap:8px;color:var(--ink2)}
+.firstNote strong{font-size:14px;font-weight:600}
+#createFirst{color:var(--blue);padding:4px 6px;font-size:13px}
+#createFirst:hover{text-decoration:underline}
+#createFirst kbd{font:inherit;color:var(--ink2);margin-left:5px}
+/* Library and pinned navigation */
+
+#sidetop{padding:16px 16px 12px}
+#sidescroll .nav,#sideTrash{min-height:32px;gap:9px}
+#sidescroll .browse{padding-left:6px}
+#sidescroll .nav.on .ico{color:var(--blue)}
+#sidescroll .spacehead{margin-top:8px}
+#sideTrash{margin:4px 8px;width:calc(100% - 16px);padding-left:8px;flex:none}
+#sidefoot{border-top:1px solid var(--line);padding-top:7px;flex:none;gap:4px}
+#sidefoot #setbtn{order:-1;display:flex;align-items:center;gap:7px;padding:0 5px;width:auto}
+#footnote{font-size:0!important;gap:0!important;justify-content:center}
+.nbSearch{margin:6px 3px}
+.nbSearch input{min-width:0}
+#periodBar{display:flex;gap:3px;align-items:center;margin-bottom:12px;color:var(--ink2);flex-wrap:wrap}
+#periodBar:empty{display:none}
+#periodBar button{display:flex;align-items:center;justify-content:center;padding:5px 6px;min-height:30px;min-width:28px;border-radius:6px;max-width:100%;overflow-wrap:anywhere}
+#periodBar button:hover{background:var(--hover);color:var(--ink)}
+#periodBar button:last-child:not([aria-label]){margin-left:auto}
+#rbody{display:flex;flex-direction:column;min-height:0;width:100%}
+#rbody #cal{flex:none;padding-top:12px}
+#cal button.wk{text-decoration:underline;text-underline-offset:3px}
+#cal .cper{color:var(--blue)}
+#flash{padding:0 10px;display:flex;flex-direction:column;min-height:100px;overflow:hidden}
+.flashToggle,.memory{display:flex;align-items:center;width:100%;font-size:13px;gap:9px;padding:10px 8px;text-align:left;border-radius:7px}
+.flashToggle{font-weight:600;background:var(--fill);flex:none}
+.flashToggle span{margin-left:auto;color:var(--ink2)}
+.flashToggle[aria-expanded=true] svg:last-child{transform:rotate(90deg)}
+.memories{overflow-y:auto;min-height:0;padding:5px 0 12px}
+.memory{display:grid;grid-template-columns:minmax(42px,auto) minmax(0,1fr);border-bottom:1px solid var(--line);border-radius:0}
+.memory span{color:var(--ink2);font-size:12px}
+.memory b{font-weight:500;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.memory small{display:none;grid-column:1/-1;color:var(--ink2);font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.memory:is(.on,:focus-visible){background:var(--sel);border-radius:6px}
+.memory:is(.on,:focus-visible) small{display:block}
+@media(hover:hover){
+.memory:hover{background:var(--hover);border-radius:6px}
+.memory:hover small{display:block}
+}
+@media(min-width:1001px) and (max-width:1279px){
+#app,#app.calopen{grid-template-columns:218px 264px minmax(0,1fr) 0}
+#rside{position:fixed;right:0;top:0;bottom:0;width:284px;z-index:39;box-shadow:var(--shadow);transform:translateX(100%)}
+#app.calopen #rside{transform:none}
+}
+@media(min-width:1280px) and (max-width:1499px){
+#app.calopen{grid-template-columns:220px 266px minmax(0,1fr) 272px}
+}
+@media(min-width:681px) and (max-width:1499px){
+#edwrap{padding-left:24px;padding-right:24px}
+#edicons{overflow-x:auto;flex-shrink:1}
+#edicons .ib{flex:none}
+}
+html.phone #sidescroll .nav,html.phone #sideTrash,html.phone #sidescroll .spacehead .ib,html.phone #sidefoot .ib,html.phone #periodBar button,html.phone .memory,html.phone .flashToggle{min-height:44px}
+html.phone #sidescroll .spacehead{height:44px}
+html.phone #sidescroll .spacehead .ib,html.phone #sidefoot .ib{min-width:44px}
+html.phone #fabnew{background:var(--fill);color:var(--ink);border:1px solid var(--line)}
+html.phone #periodBar{font-size:13px;gap:0}
+html.phone #periodBar button{padding:3px 5px}
+html.phone #phoneCalendar{width:44px;height:44px}
+@media(max-height:550px){#flash{flex:none;overflow:visible}#rbody{overflow-y:auto}}
+
+#rside #cal button.wk{color:var(--ink2)}
+#rside #cal button.wk.on{color:var(--blue)}
+#rside #cal .calhead .cper{color:var(--blue)}
+html.phone #rbody .memories{padding-bottom:18px}
+#sidescroll .nav[data-pin] .more{flex:none}
+#sidescroll .nav[data-pin]:focus-visible .more{opacity:1}
+@media(min-width:1001px) and (max-width:1279px){#app:not(.calopen) #rside{visibility:hidden}}
 </style>
 </head>
 <body>
@@ -734,15 +819,9 @@ html.phone .dlg.reorder{padding:14px;width:min(100%,580px)}
   <aside id="side">
     <div id="sidetop">
       <span class="brand"><img class="logo" id="logo" src="alcove.jpg" alt="">Alcove</span>
-      <button class="ib" id="t_note" title="New Note (⌥N)" aria-label="New note"></button>
-    </div>
-    <div id="tabs" role="tablist" aria-label="Spaces">
-      <button role="tab" data-tab="home" title="Home" aria-label="Home"></button>
-      <button role="tab" data-tab="notebooks" title="Notebooks" aria-label="Notebooks"></button>
-      <button role="tab" data-tab="tags" title="Tags and Colors" aria-label="Tags and colors"></button>
     </div>
     <nav id="sidescroll" aria-label="Library"></nav>
-    <div id="sidefoot">
+    <button class="nav" id="sideTrash"></button><div id="sidefoot">
       <span class="grow" id="footnote"></span>
       <button class="ib" id="palbtn" title="Command Palette (⌘K)" aria-label="Open the command palette"></button>
       <button class="ib" id="setbtn" title="Settings" aria-label="Settings"></button>
@@ -751,8 +830,7 @@ html.phone .dlg.reorder{padding:14px;width:min(100%,580px)}
   </aside>
   <section id="list">
     <div id="listhead">
-      <div class="lhrow"><button class="ib" id="menu" aria-label="Show sidebar"></button><h1 id="listtitle"></h1><span id="tools" style="display:flex;gap:1px;align-items:center"></span></div>
-      <div id="listsub"></div>
+      <div class="lhrow"><button class="ib" id="menu" aria-label="Show sidebar"></button><h1 id="listtitle"></h1><div id="listsub"></div><span id="tools" style="display:flex;gap:1px;align-items:center"></span></div>
       <label class="search"><span id="searchico" style="display:grid"></span><input id="q" type="search" placeholder="Search" aria-label="Search notes"></label>
     </div>
     <div id="listbody"></div>
@@ -767,7 +845,7 @@ html.phone .dlg.reorder{padding:14px;width:min(100%,580px)}
     <div id="edempty"><div><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/></svg><b>No note selected</b><span class="kbd">⌥ N</span> new note &nbsp;·&nbsp; <span class="kbd">⌥ D</span> today's note</div></div>
     <div id="edmain" class="hidden" style="display:flex;flex-direction:column;flex:1;overflow:hidden">
       <div id="edscroll"><div id="edwrap">
-        <input id="title" placeholder="Title" aria-label="Note title" autocomplete="off">
+        <div id="periodBar"></div><input id="title" placeholder="Title" aria-label="Note title" autocomplete="off">
         <div id="meta"></div>
         <div id="lockednote" class="hidden"></div>
         <div id="edcontent">
@@ -779,8 +857,8 @@ html.phone .dlg.reorder{padding:14px;width:min(100%,580px)}
     </div>
   </section>
   <aside id="rside" aria-label="Calendar">
-    <div id="rhead"><span role="tablist" class="rtabs" aria-label="Right sidebar"><button class="rt on" data-rtab="cal" role="tab" aria-selected="true" title="Calendar: click a day, a week number, the month or the year to open its note" aria-label="Calendar"></button><button class="rt" data-rtab="flash" role="tab" aria-selected="false" title="Flashback: notes from earlier on this day" aria-label="Flashback"></button></span><span class="lbl"></span><button class="ib" id="calclose" title="Hide Sidebar" aria-label="Hide right sidebar"></button></div>
-    <div id="rbody"><div id="cal"></div><div id="flash" hidden></div></div>
+    <div id="rhead"><span class="lbl">Calendar</span><button class="ib" id="calclose" title="Hide Sidebar" aria-label="Hide right sidebar"></button></div>
+    <div id="rbody"><div id="cal"></div><div id="flash"></div></div>
   </aside>
 </div>
 <div id="toasts"></div>
