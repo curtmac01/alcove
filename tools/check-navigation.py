@@ -155,7 +155,8 @@ def run():
     c('[data-pin]:has-text("Persist me") [data-more]')
     c('.pop :text("Unpin from Sidebar")')
     expect(not t.locator('[data-pin]:has-text("Persist me")').count(), "unpin note")
-    c("#sideTrash")
+    expect(t.is_visible('.nav[data-kind=reminders] + .nav[data-kind=trash]'), "Trash follows Reminders")
+    c(".nav[data-kind=trash]")
     expect(t.inner_text("#listtitle") == "Trash", "trash")
     c("#setbtn")
     c(".setnav [data-pane=flashback]")
@@ -185,6 +186,7 @@ def run():
         expect(width >= 380, "editor at " + str(w) + " = " + str(width))
     page(390, 844, True)
     seed()
+    expect(t.is_visible("#phcrumb") and "Daily" in t.inner_text("#phcrumb"), "daily notebook path")
     expect(not t.is_visible("#phedpal") and not t.is_visible("#periodBar"), "quiet phone draft")
     touch = t.context.new_cdp_session(t)
     for event, x in [("touchStart", 386), ("touchMove", 285), ("touchEnd", None)]:
