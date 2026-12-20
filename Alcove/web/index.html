@@ -520,7 +520,7 @@ html.phone #app.sideopen::after{content:"";position:fixed;inset:0;background:rgb
 html.phone #sidetop{padding:10px 10px 8px 16px}
 html.phone #sidetop .brand{font-size:17px}
 html.phone #tabs{padding:2px 12px 10px;gap:6px}
-html.phone #tabs button{width:48px;height:36px}
+html.phone #tabs button{width:48px;height:44px}
 html.phone #sidescroll{padding:4px 10px 16px}
 html.phone .nav{height:42px;font-size:15.5px;gap:8px;border-radius:10px}
 html.phone .nav .cnt{font-size:13px}
@@ -738,11 +738,16 @@ html:not(.phone) #q{min-width:0}
 /* Library and pinned navigation */
 
 #sidetop{padding:16px 16px 12px}
-#sidescroll .nav,#sideTrash{min-height:32px;gap:9px}
-#sidescroll .browse{padding-left:6px}
+#sidescroll .nav{min-height:32px;gap:9px}
+#tabs{flex:none}
+html.phone #tabs button{height:44px}
+#sidescroll .nav[data-kind=reminders]{margin-top:12px}
+#sidescroll .nav[data-kind=reminders] .cnt{color:var(--blue)}
+#sidescroll .quickPins{margin:6px 2px 0;padding:0;gap:4px}
+.quickPins::before{content:"";height:1px;background:var(--line);flex:1}
+#sidescroll .quickPins button{color:var(--ink3)}
 #sidescroll .nav.on .ico{color:var(--blue)}
 #sidescroll .spacehead{margin-top:8px}
-#sideTrash{margin:4px 8px;width:calc(100% - 16px);padding-left:8px;flex:none}
 #sidefoot{border-top:1px solid var(--line);padding-top:7px;flex:none;gap:4px}
 #sidefoot #setbtn{order:-1;display:flex;align-items:center;gap:7px;padding:0 5px;width:auto}
 #footnote{font-size:0!important;gap:0!important;justify-content:center}
@@ -786,7 +791,7 @@ html:not(.phone) #q{min-width:0}
 #edicons{overflow-x:auto;flex-shrink:1}
 #edicons .ib{flex:none}
 }
-html.phone #sidescroll .nav,html.phone #sideTrash,html.phone #sidescroll .spacehead .ib,html.phone #sidefoot .ib,html.phone #periodBar button,html.phone .memory,html.phone .flashToggle{min-height:44px}
+html.phone #sidescroll .nav,html.phone #sidescroll .spacehead .ib,html.phone #sidefoot .ib,html.phone #periodBar button,html.phone .memory,html.phone .flashToggle{min-height:44px}
 html.phone #sidescroll .spacehead{height:44px}
 html.phone #sidescroll .spacehead .ib,html.phone #sidefoot .ib{min-width:44px}
 html.phone #fabnew{background:var(--fill);color:var(--ink);border:1px solid var(--line)}
@@ -803,7 +808,6 @@ html.phone #rbody .memories{padding-bottom:18px}
 #sidescroll .nav[data-pin]:focus-visible .more{opacity:1}
 @media(min-width:1001px) and (max-width:1279px){#app:not(.calopen) #rside{visibility:hidden}}
 /* Keep the writing surface quiet on phones. */
-html.phone #periodBar.dated + #phcrumb,
 html.phone #meta:not(.adding):has(#tagin:only-child),
 html.phone #edfoot span:not(#savestate):not(.ok),
 html.phone #edmain:has(#body:focus) #edfoot:not(:has(.unsaved)),
@@ -829,8 +833,9 @@ html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-
     <div id="sidetop">
       <span class="brand"><img class="logo" id="logo" src="alcove.jpg" alt="">Alcove</span>
     </div>
+    <nav id="tabs" aria-label="Sidebar sections"></nav>
     <nav id="sidescroll" aria-label="Library"></nav>
-    <button class="nav" id="sideTrash"></button><div id="sidefoot">
+    <div id="sidefoot">
       <span class="grow" id="footnote"></span>
       <button class="ib" id="palbtn" title="Command Palette (⌘K)" aria-label="Open the command palette"></button>
       <button class="ib" id="setbtn" title="Settings" aria-label="Settings"></button>
