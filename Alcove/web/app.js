@@ -583,7 +583,7 @@ function enterApp() {
   for (const n of notes()) if (!n.deletedAt && !n.locked && n.title === 'Welcome to Folio' && ((n.html || '').includes(OLD_WELCOME_MARK) || n.html === PREV_WELCOME || n.html === WELCOME_HTML.replaceAll("Alcove", "Folio"))) { n.title = "Welcome to Alcove"; n.html = WELCOME_HTML; n.text = new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent; save(n); }
   for (const l of all('leaflet')) if (l.v !== 2) removeItem(l.id);
   for (const n of notes()) if (n.locked && n.autoTitle) { const t = n.title; lockedTitle(n); if (n.title !== t) save(n); }
-  ensureJournal(); ensureDailyNotebook(); ensureTemplates(); tidyStarter(); applyTheme(settings().theme, settings().mode);
+  ensureJournal(); ensureDailyNotebook(); ensureTemplates(); tidyStarter(); applyTheme(settings().theme, settings().mode); applyType();
   if (settings().calOpen === undefined) settings().calOpen = innerWidth > 1000;
   setCal(!PHONE && innerWidth >= 1280 && settings().calOpen);
   view = homeView(); sel = null; tabs = []; act = -1; q = ''; $('#q').value = '';
@@ -1670,6 +1670,19 @@ function applyTheme(t = 'folio', m = 'system') {
   try { localStorage.setItem('folio.look', JSON.stringify({ t, m })); } catch { /* storage may be blocked */ }
 }
 try { const l = JSON.parse(localStorage.getItem('folio.look') || 'null'); if (l) applyTheme(l.t, l.m); } catch { /* storage may be blocked */ }
+// Settings > Appearance > Notes: the font, size, line spacing and width of the text you write. The app's own text stays as it is.
+const NOTE_FONTS = { system: ['System', ''], serif: ['Serif', 'ui-serif,"New York",Georgia,serif'], rounded: ['Rounded', 'ui-rounded,"SF Pro Rounded",var(--font)'], mono: ['Monospaced', 'ui-monospace,SFMono-Regular,Menlo,monospace'] };
+const NOTE_SIZES = { small: ['Small', 0.9], default: ['Default', 1], large: ['Large', 1.12], xlarge: ['Extra Large', 1.25] };
+const NOTE_LEADING = { compact: ['Compact', 1.45], default: ['Default', 1.6], relaxed: ['Relaxed', 1.8] };
+const NOTE_WIDTHS = { narrow: ['Narrow', 600], default: ['Default', 720], wide: ['Wide', 900] };
+function applyType(s = settings()) {
+  const r = document.documentElement.style;
+  const set = (k, v) => v === undefined || v === '' ? r.removeProperty(k) : r.setProperty(k, String(v));
+  set('--nfont', NOTE_FONTS[s?.noteFont]?.[1]);
+  set('--ns', NOTE_SIZES[s?.noteSize]?.[1]);
+  set('--nlh', NOTE_LEADING[s?.noteLeading]?.[1]);
+  set('--nw', NOTE_WIDTHS[s?.noteWidth] ? NOTE_WIDTHS[s.noteWidth][1] + 'px' : undefined);
+}
 
 
 // ---------- tabs ----------
@@ -3489,7 +3502,12 @@ async function openSettings(pane) {
   ${line('Mode', `Match your ${DEV}, or keep it light or dark`, opt('s_mode', mode, [['system', 'Match System'], ['light', 'Light'], ['dark', 'Dark']]))}
   ${line('Show Note Counts', 'Numbers beside each item in the sidebar', sw('s_counts', s.sideCounts !== false, 'Show note counts in the sidebar'))}
   <div class="line col"><div>Theme<small>Colors for the whole app</small></div>
-  <div class="themes" role="radiogroup" aria-label="Theme">${THEMES.map(([id, name]) => `<button type="button" class="thm${id === look ? ' on' : ''}" data-tp="${id}" role="radio" aria-checked="${id === look}"><span class="tprev"><i class="ts"></i><i class="tl"><b></b><b></b><b></b></i><i class="te"><b></b><b></b></i></span><span class="tn">${name}</span></button>`).join('')}</div></div>`],
+  <div class="themes" role="radiogroup" aria-label="Theme">${THEMES.map(([id, name]) => `<button type="button" class="thm${id === look ? ' on' : ''}" data-tp="${id}" role="radio" aria-checked="${id === look}"><span class="tprev"><i class="ts"></i><i class="tl"><b></b><b></b><b></b></i><i class="te"><b></b><b></b></i></span><span class="tn">${name}</span></button>`).join('')}</div></div>
+  <div class="phead"><span>Notes</span></div>
+  ${line('Font', 'The typeface for your notes', opt('s_nfont', s.noteFont || 'system', Object.entries(NOTE_FONTS).map(([v, [l]]) => [v, l])))}
+  ${line('Text Size', 'Headings grow and shrink with it', opt('s_nsize', s.noteSize || 'default', Object.entries(NOTE_SIZES).map(([v, [l]]) => [v, l])))}
+  ${line('Line Spacing', 'Room between lines of text', opt('s_nlead', s.noteLeading || 'default', Object.entries(NOTE_LEADING).map(([v, [l]]) => [v, l])))}
+  ${PHONE ? '' : line('Line Width', 'How wide a note can get on a big window', opt('s_nwidth', s.noteWidth || 'default', Object.entries(NOTE_WIDTHS).map(([v, [l]]) => [v, l])))}`],
     ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose which buttons show above your notes.</p>
   <div class="phead"><span>Buttons</span><button type="button" class="btn" id="s_tbreset">Reset</button></div><div class="pbody" id="s_tblist"></div>
   <p class="pintro">Drag a button to move it, or use its arrows.</p>`],
@@ -3582,6 +3600,9 @@ async function openSettings(pane) {
     };
     $f('#s_startonce').onchange = e => { s.startOnce = e.target.checked; save(s); };
     $f('#s_counts').onchange = e => { s.sideCounts = e.target.checked; save(s); renderSide(); };
+    for (const [id, key] of [['#s_nfont', 'noteFont'], ['#s_nsize', 'noteSize'], ['#s_nlead', 'noteLeading'], ['#s_nwidth', 'noteWidth']]) {
+      const el = $f(id); if (el) el.onchange = e => { s[key] = e.target.value === 'default' || e.target.value === 'system' ? undefined : e.target.value; save(s); applyType(s); };
+    }
     $f('#s_deftab').onchange = e => { s.defaultTab = e.target.value; save(s); };
     $f('#s_titlefmt').oninput = e => { s.titleFormat = e.target.value; save(s); $f('#s_titleprev').textContent = autoTitle({ createdAt: Date.now() }, 'First line of the note') || 'Untitled'; const n = sel && items.get(sel); if (n && !n.title) $('#title').placeholder = autoTitle(n, '') || 'Title'; };
     $f('.tkeys').onclick = e => { const k = e.target.closest('[data-tkey]'); if (!k) return; const t = $f('#s_titlefmt'); t.value = `${t.value}${t.value && !/\s$/.test(t.value) ? ' ' : ''}${k.dataset.tkey}`; t.dispatchEvent(new Event('input')); };
@@ -3751,7 +3772,7 @@ async function openSettings(pane) {
       f.close();
       const v = await dialog({ title: 'Erase Everything?', text: 'All notes, notebooks, tags and reminders in this browser will be deleted. Encrypted backups you exported are not affected.', fields: [{ id: 'sure', label: 'I understand this cannot be undone', type: 'checkbox' }], ok: 'Erase Everything', danger: true });
       if (!v?.sure) return;
-      clearInterval(ticker); lockVault(true); cipher.wipe(); cipher = null; items.clear(); dirty.clear(); sel = null; await store.wipe(); await bioOff(); await devForget(); keyring = null; applyTheme(); $('#banner')?.remove(); showLock('setup');
+      clearInterval(ticker); lockVault(true); cipher.wipe(); cipher = null; items.clear(); dirty.clear(); sel = null; await store.wipe(); await bioOff(); await devForget(); keyring = null; applyTheme(); applyType({}); $('#banner')?.remove(); showLock('setup');
     };
   } }).then(() => { setPlace = null; store.setMeta('resumeSettings', null).catch(() => {}); });
 }
