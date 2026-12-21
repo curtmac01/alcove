@@ -4917,7 +4917,6 @@ function phoneList() {
   const k = view.kind, fab = $('#tools #newnote, #tools #newrem, #tools #openshared');
   $('#phoneCalendar').classList.toggle('hidden', k === 'notebook');
   $('#fabnew').hidden = !fab;
-  $('#fabnew').innerHTML = ic(k === 'daily' ? 'today' : k === 'reminders' ? 'plus' : 'newnote','currentColor',23);
   $('#fabnew').setAttribute('aria-label', k === 'daily' ? 'Today' : k === 'reminders' ? 'New reminder' : 'New note');
   $('#q').placeholder = 'Search in ' + viewTitle();
   const icon = VIEWS[k]?.icon || (k === 'notebook' ? 'folder' : k === 'tag' ? 'hash' : null);
