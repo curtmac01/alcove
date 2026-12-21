@@ -94,7 +94,7 @@ def stage(out):
         })
         entitlement.write_bytes(plistlib.dumps(ent))
         engine = folder / "SyncEngine.swift"
-        engine.write_text(engine.read_text() + "\n" + (ROOT / "tools/CloudLibrary.swift").read_text())
+        engine.write_text(engine.read_text() + "\n" + (ROOT / "Alcove/CloudLibrary.swift").read_text())
 
 
 if __name__ == "__main__":
