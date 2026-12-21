@@ -819,9 +819,11 @@ function toggleShortcut(kind, id) {
 const dropShortcut = id => { const s = uiState(); if (hasShortcut(id)) { s.shortcuts = s.shortcuts.filter(x => x.id !== id); save(s); } };
 // Deep notebooks step in less after the sixth level, so their names still fit in the sidebar.
 const pad = d => 6 + Math.min(d, 6) * 14 + Math.max(0, d - 6) * 5;
+// Today is lit only while today's note is open from Today, not when it also shows in Notes or elsewhere.
+const todayOn = () => items.get(sel)?.daily === dayKey(new Date()) && (view.kind === 'daily' || (view.kind === 'notebook' && view.id === dailyNb()));
 function navRow({ kind, id, icon, label, count, depth = 0, chev, more, file, sc, drag, badge }) {
   const on = file ? sel === id : view.kind === kind && (id == null || view.id === id || (sc && id === 'view:'+kind));
-  const active = kind === 'daily' && !sc ? items.get(sel)?.daily === dayKey(new Date()) : on;
+  const active = kind === 'daily' && !sc ? todayOn() : on;
   const ch = chev === undefined ? '' : `<span class="chev${chev === 'open' ? ' open' : chev ? '' : ' none'}" data-chev>${ic('chev', 'currentColor', 12)}</span>`;
   return `<button class="nav${file ? ' file' : ''}${active ? ' on' : ''}" data-kind="${kind}" ${id ? `data-id="${esc(id)}"` : ''}${sc ? ' data-sc' : ''} style="padding-left:${pad(depth)}px"${drag && !PHONE ? ' draggable="true"' : ''}>${ch}${icon ? `<span class="ico">${icon}</span>` : ''}<span class="lbl">${esc(label)}</span>${badge ? `<span class="badge" title="${esc(badge[1])}">${badge[0]}</span>` : ''}${count !== undefined && count !== '' ? `<span class="cnt">${count}</span>` : ''}${more ? `<span class="more" data-more role="button" aria-label="Options for ${esc(label)}">${ic('more', 'currentColor', 14)}</span>` : ''}</button>`;
 }
@@ -935,10 +937,21 @@ $('#sidescroll').addEventListener('click', e => {
       ...['daily','favorites','reminders'].map(k => ({label:VIEWS[k].label,check:uiState().pinViews?.includes(k),act:()=>toggleView(k)})),
       '-', {label:'Browse Notebooks…',act:()=>sidePage('notebooks')}, {label:'Browse Tags…',act:()=>sidePage('tags')}
     ]);
-    if (a.dataset.act === 'addsc') return openPalette('all', { name: 'Add Shortcut', ph: 'Pick a notebook or tag', items: [
-      ...all('notebook').filter(nb => !hasShortcut(nb.id)).map(nb => ({ name: nbPathOf(nb), icon: 'book', run: () => toggleShortcut('notebook', nb.id) })),
-      ...all('tag').filter(t => !hasShortcut(t.id)).map(t => ({ name: '#' + t.title, icon: 'hash', run: () => toggleShortcut('tag', t.id) }))
-    ].sort((x, y) => x.name.localeCompare(y.name)) });
+    if (a.dataset.act === 'addsc') {
+      // A note becomes a shortcut the same way as before: it's marked as a favorite. Recent notes show first; typing searches them all.
+      const pinNote = n => () => { n.favorite = true; touch(n); renderAll(); toast('Added to Shortcuts'); };
+      const noteRow = n => ({ name: n.title || 'Untitled', hint: nbOf(n), icon: n.locked ? 'lock' : 'notes', head: 'Notes', run: pinNote(n) });
+      const byName = (x, y) => x.name.localeCompare(y.name);
+      return openPalette('all', { name: 'Add Shortcut', ph: 'Pick a notebook, tag or note', items: [
+        ...all('notebook').filter(nb => !hasShortcut(nb.id)).map(nb => ({ name: nbPathOf(nb), icon: 'book', head: 'Notebooks', run: () => toggleShortcut('notebook', nb.id) })).sort(byName),
+        ...all('tag').filter(t => !hasShortcut(t.id)).map(t => ({ name: '#' + t.title, icon: 'hash', head: 'Tags', run: () => toggleShortcut('tag', t.id) })).sort(byName)
+      ], more: qq => {
+        const l = alive().filter(n => !n.favorite && !isTpl(n));
+        if (!qq) return l.sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 8).map(noteRow);
+        const k = qq.toLowerCase();
+        return l.map(n => ({ n, sc: Math.max(fuzzy(qq, n.title || 'Untitled'), !n.locked && (n.text || '').toLowerCase().includes(k) ? 60 : -1) })).filter(x => x.sc > 0).sort((x, y) => y.sc - x.sc).slice(0, 30).map(x => noteRow(x.n));
+      } });
+    }
     if (a.dataset.act === 'newnb') return newNotebook();
     if (a.dataset.act === 'newtag') return newTag();
     if (a.dataset.act === 'collapse') { const s = uiState(); s.expanded = []; save(s); return renderSide(); }
@@ -2058,7 +2071,7 @@ function markSide() {
   for (const b of document.querySelectorAll('#sidescroll .nav')) {
     const { kind, id } = b.dataset;
     if (kind === 'file') b.classList.toggle('on', id === sel);
-    else if (kind === 'daily' && !('sc' in b.dataset)) b.classList.toggle('on', items.get(sel)?.daily === dayKey(new Date()));
+    else if (kind === 'daily' && !('sc' in b.dataset)) b.classList.toggle('on', todayOn());
   }
   if ($('#app').classList.contains('calopen')) renderCal();
 }
@@ -4643,7 +4656,7 @@ function openPalette(mode = 'all', sub = null) {
   closePop(); closeLinkPick(); closePalette();
   const range = getSelection().rangeCount && body.contains(getSelection().anchorNode) ? getSelection().getRangeAt(0).cloneRange() : null;
   const el = document.createElement('div'); el.id = 'palscrim';
-  el.innerHTML = `<div class="pal" role="dialog" aria-modal="true" aria-label="Command palette"><div class="palin">${ic('search', 'currentColor', 15)}<span class="palcrumb" hidden></span><input aria-label="Type a command or note" autocomplete="off" spellcheck="false"></div><div class="pallist" role="listbox"></div><div class="palfoot"><span><kbd>↑↓</kbd> to move</span><span><kbd>↵</kbd> to run</span><span><kbd>esc</kbd> to close</span>${mode === 'notes' ? '' : '<span>Notes, notebooks and tags show up when you type</span>'}</div></div>`;
+  el.innerHTML = `<div class="pal" role="dialog" aria-modal="true" aria-label="Command palette"><div class="palin">${ic('search', 'currentColor', 15)}<span class="palcrumb" hidden></span><input aria-label="Type a command or note" autocomplete="off" spellcheck="false"><button type="button" class="palx">Cancel</button></div><div class="pallist" role="listbox"></div><div class="palfoot"><span><kbd>↑↓</kbd> to move</span><span><kbd>↵</kbd> to run</span><span><kbd>esc</kbd> to close</span>${mode === 'notes' ? '' : '<span>Notes, notebooks and tags show up when you type</span>'}</div></div>`;
   document.body.append(el);
   const unfit = PHONE ? fitVisible(el) : null;
   const inp = el.querySelector('input'), list = el.querySelector('.pallist'), crumb = el.querySelector('.palcrumb');
@@ -4662,6 +4675,7 @@ function openPalette(mode = 'all', sub = null) {
     if (top) {
       rows = top.items.map(x => ({ ...x, kind: 'sub', score: qq ? fuzzy(qq, x.name) : 1 })).filter(r => r.score > 0);
       if (qq) rows.sort((a, b) => b.score - a.score);
+      if (top.more) rows.push(...top.more(qq).map(x => ({ ...x, kind: 'sub' })));
       if (top.create && qq) rows.push({ kind: 'create-sub', name: top.createLabel(qq), icon: 'plus', q: qq });
     } else if (mode === 'notes') {
       rows = noteRows(qq).sort((a, b) => b.score - a.score).slice(0, 40);
@@ -4710,7 +4724,9 @@ function openPalette(mode = 'all', sub = null) {
   list.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) choose(rows[+b.dataset.i]); });
   list.addEventListener('mousemove', e => { const b = e.target.closest('[data-i]'); if (b && +b.dataset.i !== idx) { idx = +b.dataset.i; list.querySelectorAll('[data-i]').forEach(x => { const on = +x.dataset.i === idx; x.classList.toggle('on', on); x.setAttribute('aria-selected', on); }); } });
   el.addEventListener('pointerdown', e => { if (e.target === el) closePalette(); });
-  draw(); inp.focus();
+  el.querySelector('.palx').addEventListener('click', () => closePalette());
+  // On iPhone a picker opens without the keyboard, so the list fits and the space below can be tapped to close it.
+  draw(); if (!(PHONE && sub)) inp.focus();
 }
 // keepFocus is true when a command runs next; otherwise the caret goes back where it was in the note.
 // On iPhone the keyboard shrinks the visible part of the screen and can slide the page up under the status bar.
