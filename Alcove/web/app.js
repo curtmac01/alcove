@@ -55,6 +55,7 @@ const P = {
   today: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M11 14h2v2h-2z',
   collapse: 'M7 4l5 5 5-5M7 20l5-5 5 5',
   chev: 'M9 6l6 6-6 6',
+  kbdown: 'M4 5h16v9H4zM8 8h.01M12 8h.01M16 8h.01M8 11h8M9 18l3 3 3-3',
   chevL: 'M15 6l-6 6 6 6',
   home: 'M4 10.5L12 4l8 6.5V20h-5.5v-6h-5v6H4z',
   share: 'M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7',
@@ -2243,11 +2244,13 @@ function renderTB() {
   }
   while (out.at(-1) === '|') out.pop();
   $('#tb').innerHTML = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
+  // iPhone: the keyboard's own checkmark bar is gone (it covered this bar), so this bar ends with Hide Keyboard.
+  if (PHONE) $('#tb').insertAdjacentHTML('beforeend', `<button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('kbdown', 'currentColor', 20)}</button>`);
 }
 renderTB();
 document.execCommand('defaultParagraphSeparator', false, 'p');
 $('#tb').addEventListener('mousedown', e => e.preventDefault());
-$('#tb').addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd); });
+$('#tb').addEventListener('click', e => { if (e.target.closest('[data-kb]')) return $('#body').blur(); const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd); });
 
 function curBlock() {
   const s = getSelection(); if (!s.rangeCount) return null;
