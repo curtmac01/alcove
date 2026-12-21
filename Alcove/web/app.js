@@ -24,6 +24,7 @@ const P = {
   gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
   plus: 'M12 5v14M5 12h14',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
+  tag: 'M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9zM8 8h.01',
   bell: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20.5a2 2 0 0 0 4 0',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   vmore: 'M12 5h.01M12 12h.01M12 19h.01',
@@ -813,7 +814,7 @@ const hasShortcut = id => uiState().shortcuts.some(x => x.id === id);
 function toggleShortcut(kind, id) {
   const s = uiState(); const on = hasShortcut(id);
   s.shortcuts = on ? s.shortcuts.filter(x => x.id !== id) : [...s.shortcuts, { kind, id }];
-  save(s); renderSide(); toast(on ? 'Shortcut removed from Home' : 'Shortcut added to Home');
+  save(s); renderSide(); toast(on ? 'Removed from Shortcuts' : 'Added to Shortcuts');
 }
 const dropShortcut = id => { const s = uiState(); if (hasShortcut(id)) { s.shortcuts = s.shortcuts.filter(x => x.id !== id); save(s); } };
 // Deep notebooks step in less after the sixth level, so their names still fit in the sidebar.
@@ -851,7 +852,7 @@ function pinMenu(b) {
   menu(b, [
     ...(i ? [{ label:'Move Up', act:() => movePin(o.id,i-1) }] : []),
     ...(i+1 < rows.length ? [{ label:'Move Down', act:() => movePin(o.id,i+1) }] : []),
-    { label:'Unpin from Sidebar', act:() => {
+    { label:'Remove Shortcut', act:() => {
       if (o.type === 'view') return toggleView(o.kind);
       if (o.type !== 'note') return toggleShortcut(o.type,o.id);
       o.favorite = false; touch(o); renderAll();
@@ -887,18 +888,17 @@ function renderSide() {
     const eod = new Date(); eod.setHours(23, 59, 59, 999);
     const due = all('reminder').filter(r => !r.done && r.at <= eod.getTime()).length;
     const row = (k, extra = {}) => navRow({ kind: k, icon: ic(VIEWS[k].icon, 'currentColor', 15), label: VIEWS[k].label, count: cnt(counts[k]), ...extra });
-    const tn = templatesNb();
     // Today opens today's daily note inside the notebook Settings names for daily notes.
-    h += row('notes') + row('daily', { label: 'Today', icon: ic('today', 'currentColor', 15), count: '' }) + row('favorites');
-    if (tn) h += navRow({ kind: 'notebook', id: tn, icon: ic('tpl', 'currentColor', 15), label: 'Templates', count: cnt(nbCount(tn)) });
-    h += '<div class="gap"></div>' + row('reminders', { count: due ? `<b class="due" title="${due} due today or earlier">${due}</b>` : '' }) + row('trash');
-    const scs = s.shortcuts.map(x => ({ ...x, o: items.get(x.id) })).filter(x => x.o);
-    if (scs.length) {
-      h += '<div class="divider"></div>';
-      h += scs.map(x => x.kind === 'tag'
-        ? navRow({ kind: 'tag', id: x.id, icon: ic('hash', 'currentColor', 14), label: x.o.title, count: cnt(tagCount(x.id)), sc: true })
-        : navRow({ kind: 'notebook', id: x.id, icon: ic('book', 'currentColor', 15), label: x.o.title, count: cnt(nbCount(x.id)), sc: true })).join('');
-    }
+    h += row('notes') + row('daily', { label: 'Today', icon: ic('today', 'currentColor', 15), count: '' })
+      + row('reminders', { count: due ? `<b class="due" title="${due} due today or earlier">${due}</b>` : '' }) + row('trash');
+    // Shortcuts: notebooks, tags and favorite notes, in the order you drag them to.
+    h += '<div class="divider"></div>' + head('Shortcuts', hb('addsc', 'plus', 'Add Shortcut'));
+    h += pins().map(o => {
+      const file = o.type === 'note', kind = file ? 'file' : o.kind || o.type;
+      const icon = file ? (o.locked ? 'lock' : 'notes') : o.type === 'view' ? VIEWS[o.kind].icon : kind === 'tag' ? 'hash' : 'book';
+      return navRow({ kind, id: o.id, file, sc: true, drag: true, icon: ic(icon, 'currentColor', 15), label: file && o.locked ? 'Locked note' : o.title || 'Untitled',
+        count: kind === 'notebook' ? cnt(nbCount(o.id)) : kind === 'tag' ? cnt(tagCount(o.id)) : undefined });
+    }).join('') || '<div class="muted">Add a notebook, tag or note with +</div>';
   } else if (tab === 'notebooks') {
     const nbs = all('notebook');
     h += `<div class="spacehead droproot" data-drop-root title="Drop a notebook here to move it to the top level"><span class="lbl">Notebooks</span>${hb('collapse', 'collapse', 'Collapse All') + hb('newnb', 'newfolder', 'New Notebook')}</div>`;
@@ -924,6 +924,7 @@ function renderSide() {
     h += used.map(c => navRow({ kind: 'color', id: c.id, icon: `<span class="dot" style="background:${c.hex}"></span>`, label: c.name, count: cnt(colC.get(c.id)) })).join('') || `<div class="muted">Give a note a color and it shows here.</div>`;
   }
   $('#sidescroll').innerHTML = h;
+  $('#sidescroll').querySelectorAll('[data-sc]').forEach(b => b.dataset.pin = b.dataset.id);
   renderCal();
 }
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b || !cipher) return; uiState().sideTab = b.dataset.tab; save(settings()); renderSide(); });
@@ -934,6 +935,10 @@ $('#sidescroll').addEventListener('click', e => {
       ...['daily','favorites','reminders'].map(k => ({label:VIEWS[k].label,check:uiState().pinViews?.includes(k),act:()=>toggleView(k)})),
       '-', {label:'Browse Notebooks…',act:()=>sidePage('notebooks')}, {label:'Browse Tags…',act:()=>sidePage('tags')}
     ]);
+    if (a.dataset.act === 'addsc') return openPalette('all', { name: 'Add Shortcut', ph: 'Pick a notebook or tag', items: [
+      ...all('notebook').filter(nb => !hasShortcut(nb.id)).map(nb => ({ name: nbPathOf(nb), icon: 'book', run: () => toggleShortcut('notebook', nb.id) })),
+      ...all('tag').filter(t => !hasShortcut(t.id)).map(t => ({ name: '#' + t.title, icon: 'hash', run: () => toggleShortcut('tag', t.id) }))
+    ].sort((x, y) => x.name.localeCompare(y.name)) });
     if (a.dataset.act === 'newnb') return newNotebook();
     if (a.dataset.act === 'newtag') return newTag();
     if (a.dataset.act === 'collapse') { const s = uiState(); s.expanded = []; save(s); return renderSide(); }
@@ -1004,7 +1009,7 @@ $('#side').addEventListener('drop', async e => {
   if (t.kind === 'notebook') return moveNotes(d.ids, t.id, e.altKey);
   if (t.kind === 'tag') return tagNotes(d.ids, t.id);
   const n = items.get(d.ids[0]); if (!n) return;
-  if (t.kind === 'favorites') { if (!n.favorite) { n.favorite = true; touch(n); renderAll(); toast('Added to Favorites'); } return; }
+  if (t.kind === 'favorites') { if (!n.favorite) { n.favorite = true; touch(n); renderAll(); toast('Added to Shortcuts'); } return; }
   if (t.kind === 'trash') { if (sel !== n.id) await select(n.id); trashNote(n); }
 });
 
@@ -1750,7 +1755,7 @@ function notebookMenu(anchor, id) {
     '-',
     { label: 'Set as Default', check: st.defaultNb === id, act: () => { st.defaultNb = st.defaultNb === id ? '' : id; save(st); renderSide(); toast(st.defaultNb ? `New notes go to ${nb.title}` : 'No default notebook'); } },
     { label: 'Set as Homepage', check: st.homepage === id, act: () => { st.homepage = st.homepage === id ? '' : id; save(st); renderSide(); toast(st.homepage ? `Alcove opens on ${nb.title}` : 'Alcove opens on Notes'); } },
-    { label: hasShortcut(id) ? 'Remove Shortcut' : 'Add Shortcut to Home', act: () => toggleShortcut('notebook', id) },
+    { label: hasShortcut(id) ? 'Remove from Shortcuts' : 'Add to Shortcuts', act: () => toggleShortcut('notebook', id) },
     '-',
     { label: 'Move To…', act: () => moveNotebookDialog(id) },
     ...(nb.parentId ? [{ label: 'Move to Top Level', act: () => moveNotebook(id, null) }] : []),
@@ -1810,7 +1815,7 @@ function tagNotes(ids, tagId) {
 function tagMenu(anchor, id) {
   const t = items.get(id);
   menu(anchor, [
-    { label: hasShortcut(id) ? 'Remove Shortcut' : 'Add Shortcut to Home', act: () => toggleShortcut('tag', id) },
+    { label: hasShortcut(id) ? 'Remove from Shortcuts' : 'Add to Shortcuts', act: () => toggleShortcut('tag', id) },
     { label: 'Rename', act: async () => { const v = await dialog({ title: 'Rename Tag', fields: [{ id: 't', label: 'Name', value: t.title }], ok: 'Rename' }); if (v?.t.trim()) { t.title = v.t.trim().replace(/^#/, '').replace(/\s+/g, '-').toLowerCase(); save(t); renderAll(); } } },
     { label: 'Delete Tag', danger: true, act: async () => { const v = await dialog({ title: `Delete #${t.title}?`, text: 'The tag is removed from every note. The notes stay.', ok: 'Delete', danger: true }); if (!v) return; for (const n of notes().filter(n => n.tags.includes(id))) { n.tags = n.tags.filter(x => x !== id); save(n); } dropShortcut(id); removeItem(id); if (view.id === id) view = { kind: 'notes' }; renderAll(); } }
   ]);
@@ -2692,7 +2697,7 @@ function renderEditorIcons() {
   const ib = (id, icon, label, on) => `<button class="ib${on ? ' on' : ''}" data-act="${id}" title="${label}" aria-label="${label}" aria-pressed="${!!on}">${icon}</button>`;
   $('#edicons').innerHTML = n.deletedAt
     ? `<button class="pill" data-act="restore">${ic('restore', 'currentColor', 13)}Restore</button><button class="pill" data-act="purge" style="color:var(--red)">Delete Forever</button>`
-    : ib('notebook', ic('folder'), 'Notebooks') + ib('color', n.color ? `<span class="dot" style="background:${colorHex(n.color)};width:13px;height:13px"></span>` : ic('palette'), 'Color') + ib('remind', ic('bell'), 'Remind Me') + ib('fav', ic('star', n.favorite ? 'var(--yellow)' : 'currentColor', 16, n.favorite), n.favorite ? 'Remove from Favorites' : 'Add to Favorites', n.favorite) + ib('lock', ic(n.locked ? (vaultC ? 'unlock' : 'lock') : 'lock', n.locked ? 'var(--blue)' : 'currentColor'), n.locked ? 'Locked Note Options' : 'Lock in Vault', n.locked) + ib('tpl', ic('tpl'), 'Insert Template') + ib('share', ic('share'), 'Send a Copy') + ib('more', ic('more'), 'More');
+    : ib('notebook', ic('folder'), 'Notebooks') + ib('color', n.color ? `<span class="dot" style="background:${colorHex(n.color)};width:13px;height:13px"></span>` : ic('palette'), 'Color') + ib('remind', ic('bell'), 'Remind Me') + ib('fav', ic('star', n.favorite ? 'var(--yellow)' : 'currentColor', 16, n.favorite), n.favorite ? 'Remove from Shortcuts' : 'Add to Shortcuts', n.favorite) + ib('lock', ic(n.locked ? (vaultC ? 'unlock' : 'lock') : 'lock', n.locked ? 'var(--blue)' : 'currentColor'), n.locked ? 'Locked Note Options' : 'Lock in Vault', n.locked) + ib('tpl', ic('tpl'), 'Insert Template') + ib('share', ic('share'), 'Send a Copy') + ib('more', ic('more'), 'More');
 }
 function renderMeta() {
   const n = items.get(sel); if (!n) return;
@@ -2797,7 +2802,7 @@ async function noteMenu(anchor, prev, extra = []) {
   menu(anchor, [...extra,
     ...(prev && prev !== n.id && items.has(prev) ? [{ label: 'Open in New Tab', act: () => { const i = tabs.indexOf(n.id); if (i >= 0 && !tabs.includes(prev)) tabs[i] = prev; tabs = tabs.filter(x => x !== n.id); tabs.push(n.id); act = tabs.length - 1; renderEditor(); renderList(); } }, '-'] : []),
     { label: n.pinned ? 'Unpin' : 'Pin to Top', act: () => { n.pinned = !n.pinned; touch(n); renderAll(); } },
-    { label: n.favorite ? 'Remove from Favorites' : 'Add to Favorites', act: () => { n.favorite = !n.favorite; touch(n); renderAll(); } },
+    { label: n.favorite ? 'Remove from Shortcuts' : 'Add to Shortcuts', act: () => { n.favorite = !n.favorite; touch(n); renderAll(); } },
     { label: 'Duplicate', act: () => duplicateNote(n) },
     '-',
     ...(n.locked ? [] : [{ label: 'Version History…', icon: ic('history', 'currentColor', 14), act: () => showHistory(n) }]),
@@ -4560,7 +4565,7 @@ function commandList() {
   add('rename', 'Rename Note', 'Note', () => { $('#title').focus(); $('#title').select(); }, { icon: 'edit', when: !!n });
   add('dup', 'Duplicate Note', 'Note', () => duplicateNote(n), { icon: 'copy', when: !!n });
   add('pin', n?.pinned ? 'Unpin Note' : 'Pin Note to Top', 'Note', () => { n.pinned = !n.pinned; touch(n); renderAll(); }, { icon: 'pin', when: !!n });
-  add('fav', n?.favorite ? 'Remove from Favorites' : 'Add to Favorites', 'Note', () => { n.favorite = !n.favorite; touch(n); renderAll(); }, { icon: 'star', when: !!n });
+  add('fav', n?.favorite ? 'Remove from Shortcuts' : 'Add to Shortcuts', 'Note', () => { n.favorite = !n.favorite; touch(n); renderAll(); }, { icon: 'star', when: !!n });
   add('move', 'Move Note to Notebook…', 'Note', null, { icon: 'folder', when: !!n, sub: () => ({ ph: 'Pick a notebook', items: all('notebook').map(nb => ({ name: nbPathOf(nb), icon: 'folder', run: () => moveNotes([n.id], nb.id) })).sort((a, b) => a.name.localeCompare(b.name)) }) });
   add('tag', 'Add Tag…', 'Note', null, { icon: 'hash', when: !!n, sub: () => ({ ph: 'Pick a tag or type a new one', create: t => { const tg = tagByName(t); if (!n.tags.includes(tg.id)) { n.tags.push(tg.id); touch(n); } renderAll(); toast(`Tagged #${tg.title}`); }, createLabel: t => `Add new tag #${t.trim().replace(/^#/, '').replace(/\s+/g, '-').toLowerCase()}`, items: all('tag').filter(t => !n.tags.includes(t.id)).sort(byTitle).map(t => ({ name: '#' + t.title, icon: 'hash', run: () => { n.tags.push(t.id); touch(n); renderAll(); toast(`Tagged #${t.title}`); } })) }) });
   add('color', 'Set Note Color…', 'Note', null, { icon: 'palette', when: !!n, sub: () => ({ ph: 'Pick a color', items: [{ name: 'No Color', icon: 'x', run: () => { n.color = null; touch(n); renderAll(); } }, ...COLORS.map(c => ({ name: c.name, dot: c.hex, check: n.color === c.id, run: () => { n.color = c.id; touch(n); renderAll(); } }))] }) });
@@ -4632,7 +4637,7 @@ function commandList() {
   add('keys', 'Show Keyboard Shortcuts', 'Help', shortcutsHelp, { icon: 'cmd' });
   return C2.filter(c => c.when);
 }
-function openPalette(mode = 'all') {
+function openPalette(mode = 'all', sub = null) {
   if (!cipher) return;
   closePop(); closeLinkPick(); closePalette();
   const range = getSelection().rangeCount && body.contains(getSelection().anchorNode) ? getSelection().getRangeAt(0).cloneRange() : null;
@@ -4641,7 +4646,7 @@ function openPalette(mode = 'all') {
   document.body.append(el);
   const unfit = PHONE ? fitVisible(el) : null;
   const inp = el.querySelector('input'), list = el.querySelector('.pallist'), crumb = el.querySelector('.palcrumb');
-  const stack = []; let rows = [], idx = 0;
+  const stack = sub ? [sub] : []; let rows = [], idx = 0;
   const cmds = commandList(), recent = (settings().recentCmds || []).map(id => cmds.find(c => c.id === id)).filter(Boolean);
   pal = { el, range, unfit };
   const noteRows = qq => {
@@ -4725,7 +4730,9 @@ function renderAll() { renderSide(); renderList(); renderEditor(); renderTB(); }
 $('#setbtn').innerHTML = ic('gear', 'currentColor', 16);
 document.querySelector('[data-tab=home]').innerHTML = ic('home', 'currentColor', 17);
 document.querySelector('[data-tab=notebooks]').innerHTML = ic('book', 'currentColor', 17);
-document.querySelector('[data-tab=tags]').innerHTML = ic('hash', 'currentColor', 17);
+document.querySelector('[data-tab=tags]').innerHTML = ic('tag', 'currentColor', 17);
+$('#sidesearch').innerHTML = ic('search', 'currentColor', 17);
+$('#sidesearch').onclick = () => { const app = $('#app'); app.classList.remove('sideopen'); if (PHONE) app.classList.remove('editing'); $('#q').focus(); };
 $('#calbtn').innerHTML = ic('cal', 'currentColor', 16); $('#calclose').innerHTML = ic('sidebarR', 'currentColor', 15);
 $('#calbtn').onclick = () => setCal(!$('#app').classList.contains('calopen')); $('#calclose').onclick = () => setCal(false);
 $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;

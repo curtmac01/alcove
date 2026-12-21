@@ -89,10 +89,10 @@ html.phone .pweye{top:10px}
 #sidetop{display:flex;align-items:center;gap:8px;padding:12px 10px 8px 14px}
 #sidetop .brand{flex:1;display:flex;align-items:center;gap:10px;font-size:18px;font-weight:600;letter-spacing:-.01em}
 #sidetop .logo{width:28px;height:28px;border-radius:7px;background:#030830;display:block;box-shadow:0 0 0 .5px light-dark(rgba(0,0,0,.12),rgba(255,255,255,.14))}
-#tabs{display:flex;gap:4px;padding:2px 10px 8px;border-bottom:1px solid var(--line)}
-#tabs button{width:34px;height:30px;border-radius:6px;display:grid;place-items:center;color:var(--ink2)}
+#tabs{display:flex;flex:none;gap:4px;padding:8px 10px;border-top:1px solid var(--line)}
+#tabs button{flex:1;height:34px;border-radius:10px;display:grid;place-items:center;color:var(--ink2)}
 #tabs button:hover{background:var(--hover);color:var(--ink)}
-#tabs button.on{background:var(--active);color:var(--blue)}
+#tabs button.on{background:var(--sel);color:var(--blue)}
 .divider{border-top:1px solid var(--line);margin:8px 2px}
 .spacehead{display:flex;align-items:center;gap:2px;height:30px;padding:0 2px 0 6px;margin-top:4px;font-size:11.5px;font-weight:600;color:var(--ink2)}
 .spacehead .lbl{flex:1}
@@ -522,8 +522,8 @@ html.phone #side{width:min(84vw,320px);padding:env(safe-area-inset-top) 0 env(sa
 html.phone #app.sideopen::after{content:"";position:fixed;inset:0;background:rgba(0,0,0,.28);z-index:39}
 html.phone #sidetop{padding:10px 10px 8px 16px}
 html.phone #sidetop .brand{font-size:22px;gap:12px}html.phone #sidetop .logo{width:34px;height:34px;border-radius:8px}
-html.phone #tabs{padding:2px 12px 10px;gap:6px}
-html.phone #tabs button{width:48px;height:36px}
+html.phone #tabs{padding:8px 12px 4px;gap:6px}
+html.phone #tabs button{flex:1;width:auto;height:44px;border-radius:12px}
 html.phone #sidescroll{padding:4px 10px 16px}
 html.phone .nav{height:42px;font-size:15px;gap:8px;border-radius:10px}
 /* Notebooks sit closer together than the Home rows, and notebooks inside them closer still. */
@@ -814,13 +814,14 @@ html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-
   <aside id="side">
     <div id="sidetop">
       <span class="brand"><img class="logo" id="logo" src="alcove.jpg" alt="">Alcove</span>
+      <button class="ib" id="sidesearch" title="Search" aria-label="Search notes"></button>
     </div>
+    <nav id="sidescroll" aria-label="Library"></nav>
     <div id="tabs" role="tablist" aria-label="Spaces">
       <button role="tab" data-tab="home" title="Home" aria-label="Home"></button>
       <button role="tab" data-tab="notebooks" title="Notebooks" aria-label="Notebooks"></button>
       <button role="tab" data-tab="tags" title="Tags and Colors" aria-label="Tags and colors"></button>
     </div>
-    <nav id="sidescroll" aria-label="Library"></nav>
     <div id="sidefoot">
       <span class="grow" id="footnote"></span>
       <button class="ib" id="setbtn" title="Settings" aria-label="Settings"></button>
