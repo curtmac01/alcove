@@ -5089,6 +5089,27 @@ if (PHONE) {
   body.addEventListener('click', scheduleReveal);
   window.visualViewport?.addEventListener('resize', scheduleReveal);
   new ResizeObserver(scheduleReveal).observe(scroller);
+  // Ways to lower the keyboard besides Hide Keyboard, like Notes: drag the note down until your finger reaches the
+  // formatting bar, or swipe down on the formatting bar. A drag that's selecting text or scrolling sideways doesn't count.
+  const typing = () => document.activeElement === body && getSelection()?.isCollapsed !== false;
+  let drag = null;
+  const startDrag = e => { drag = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; };
+  const endDrag = () => { drag = null; };
+  scroller.addEventListener('touchstart', startDrag, { passive: true });
+  scroller.addEventListener('touchmove', e => {
+    if (!drag || !typing() || e.touches.length !== 1) return;
+    const t = e.touches[0], dy = t.clientY - drag.y;
+    if (dy > 60 && dy > Math.abs(t.clientX - drag.x) && t.clientY > $('#tb').getBoundingClientRect().top - 8) { endDrag(); body.blur(); }
+  }, { passive: true });
+  scroller.addEventListener('touchend', endDrag, { passive: true });
+  scroller.addEventListener('touchcancel', endDrag, { passive: true });
+  $('#tb').addEventListener('touchstart', startDrag, { passive: true });
+  $('#tb').addEventListener('touchmove', e => {
+    if (!drag || document.activeElement !== body || e.touches.length !== 1) return;
+    const t = e.touches[0], dy = t.clientY - drag.y;
+    if (dy > 24 && dy > Math.abs(t.clientX - drag.x) * 1.5) { endDrag(); body.blur(); }
+  }, { passive: true });
+  $('#tb').addEventListener('touchend', endDrag, { passive: true });
   // the top bar has no room for the notebook's path, so it sits above the title
   $('#title').insertAdjacentHTML('beforebegin', '<div id="phcrumb"></div>');
   $('#phcrumb').addEventListener('click', crumbClick);
