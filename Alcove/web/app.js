@@ -1409,29 +1409,7 @@ function renderPeriodBar(n) {
     const back = document.createElement('button'); back.textContent = '‹ Return'; back.onclick = returnToOrigin;
     bar.append(back);
   }
-  if (PHONE) return; // Date navigation lives in the right sidebar.
-  const p = n.period;
-  if (!n.daily && !PERIODS[p]) return;
-  const d = n.daily ? keyDate(n.daily) : periodDate(p,n.pkey);
-  const label = n.daily ? d.toLocaleDateString(calLocale(),{month:'short',day:'numeric',year:'numeric'}) : periodTitle(p,n.pkey);
-  const step = dir => {
-    const next = shiftBack(d, -dir * (p === 'quarter' ? 3 : 1), p === 'quarter' ? 'month' : p || 'day');
-    return n.daily ? openDaily(dayKey(next),'step') : openPeriodic(p,periodKey(p,next),'step');
-  };
-  for (const dir of [-1,0,1]) {
-    const b = document.createElement('button');
-    if (dir) {
-      b.setAttribute('aria-label',(dir < 0 ? 'Previous ' : 'Next ')+(p || 'day'));
-      b.innerHTML = ic(dir < 0 ? 'chevL':'chev'); b.onclick = () => step(dir);
-    } else {
-      b.textContent = label; b.title = 'Show calendar';
-      b.onclick = () => { calMonth = new Date(d.getFullYear(),d.getMonth(),1); renderCal(); setCal(true); };
-    }
-    bar.append(b);
-  }
-  if (n.daily !== dayKey(new Date())) {
-    const b = document.createElement('button'); b.textContent = 'Today'; b.onclick = () => openDaily(dayKey(new Date())); bar.append(b);
-  }
+  // Date navigation lives in the calendar on both Mac and iPhone; this bar only shows Return after jumping from a link.
 }
 
 const PERIODS = {
