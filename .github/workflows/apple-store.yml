@@ -1,0 +1,28 @@
+name: Apple store builds
+on:
+  pull_request:
+    paths:
+      - 'Alcove/**'
+      - 'AlcovePhone/**'
+      - '*.xcodeproj/**'
+      - 'tools/store-stage.py'
+      - 'tools/testflight.sh'
+      - '.github/workflows/apple-store.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ios, macos]
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
+      - name: Archive without signing or uploading
+        run: bash tools/testflight.sh ${{ matrix.platform }} check
