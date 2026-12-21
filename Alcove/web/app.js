@@ -2222,7 +2222,7 @@ function renderTB() {
   }
   while (out.at(-1) === '|') out.pop();
   $('#tb').innerHTML = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
-  // iPhone: the keyboard's own checkmark bar is gone (it covered this bar), so this bar ends with Hide Keyboard.
+  // iPhone: this bar ends with Hide Keyboard, so the keyboard can be lowered without reaching for the system's bar.
   if (PHONE) $('#tb').insertAdjacentHTML('beforeend', `<button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('kbdown', 'currentColor', 20)}</button>`);
 }
 renderTB();

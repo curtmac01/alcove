@@ -53,7 +53,6 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
         webView.isOpaque = false
-        removeFormAccessoryBar(from: webView)
         webView.backgroundColor = .systemBackground
         sync.onRemoteChange = { [weak self] ids, keyringChanged, conflicts in
             guard let self = self else { return }
@@ -552,22 +551,4 @@ final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
         default: return "application/octet-stream"
         }
     }
-}
-
-/// With the keyboard up, a web view adds iPhone's form bar (up and down arrows and a checkmark) above it. On recent
-/// iPhones that bar floats over the bottom of the page, on top of Alcove's formatting bar, and its arrows have nothing
-/// to move between here. Alcove's formatting bar has its own Hide Keyboard button, so the web view's text view is given
-/// a subclass that has no form bar.
-private func removeFormAccessoryBar(from webView: WKWebView) {
-    guard let content = webView.scrollView.subviews.first(where: { NSStringFromClass(type(of: $0)).hasPrefix("WKContent") }) else { return }
-    let base: AnyClass = type(of: content)
-    let name = NSStringFromClass(base) + "_AlcoveNoFormBar"
-    var subclass: AnyClass? = NSClassFromString(name)
-    if subclass == nil, let made = objc_allocateClassPair(base, name, 0) {
-        let none: @convention(block) (AnyObject) -> AnyObject? = { _ in nil }
-        class_addMethod(made, #selector(getter: UIResponder.inputAccessoryView), imp_implementationWithBlock(none), "@@:")
-        objc_registerClassPair(made)
-        subclass = made
-    }
-    if let subclass = subclass { object_setClass(content, subclass) }
 }
