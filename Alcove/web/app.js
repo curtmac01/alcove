@@ -937,21 +937,7 @@ $('#sidescroll').addEventListener('click', e => {
       ...['daily','favorites','reminders'].map(k => ({label:VIEWS[k].label,check:uiState().pinViews?.includes(k),act:()=>toggleView(k)})),
       '-', {label:'Browse Notebooks…',act:()=>sidePage('notebooks')}, {label:'Browse Tags…',act:()=>sidePage('tags')}
     ]);
-    if (a.dataset.act === 'addsc') {
-      // A note becomes a shortcut the same way as before: it's marked as a favorite. Recent notes show first; typing searches them all.
-      const pinNote = n => () => { n.favorite = true; touch(n); renderAll(); toast('Added to Shortcuts'); };
-      const noteRow = n => ({ name: n.title || 'Untitled', hint: nbOf(n), icon: n.locked ? 'lock' : 'notes', head: 'Notes', run: pinNote(n) });
-      const byName = (x, y) => x.name.localeCompare(y.name);
-      return openPalette('all', { name: 'Add Shortcut', ph: 'Pick a notebook, tag or note', items: [
-        ...all('notebook').filter(nb => !hasShortcut(nb.id)).map(nb => ({ name: nbPathOf(nb), icon: 'book', head: 'Notebooks', run: () => toggleShortcut('notebook', nb.id) })).sort(byName),
-        ...all('tag').filter(t => !hasShortcut(t.id)).map(t => ({ name: '#' + t.title, icon: 'hash', head: 'Tags', run: () => toggleShortcut('tag', t.id) })).sort(byName)
-      ], more: qq => {
-        const l = alive().filter(n => !n.favorite && !isTpl(n));
-        if (!qq) return l.sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 8).map(noteRow);
-        const k = qq.toLowerCase();
-        return l.map(n => ({ n, sc: Math.max(fuzzy(qq, n.title || 'Untitled'), !n.locked && (n.text || '').toLowerCase().includes(k) ? 60 : -1) })).filter(x => x.sc > 0).sort((x, y) => y.sc - x.sc).slice(0, 30).map(x => noteRow(x.n));
-      } });
-    }
+    if (a.dataset.act === 'addsc') return openShortcutPicker();
     if (a.dataset.act === 'newnb') return newNotebook();
     if (a.dataset.act === 'newtag') return newTag();
     if (a.dataset.act === 'collapse') { const s = uiState(); s.expanded = []; save(s); return renderSide(); }
@@ -4651,6 +4637,33 @@ function commandList() {
   add('keys', 'Show Keyboard Shortcuts', 'Help', shortcutsHelp, { icon: 'cmd' });
   return C2.filter(c => c.when);
 }
+// Add Shortcut: search first, so it stays quick with hundreds of notebooks and tags. With nothing typed it
+// shows the few you use most in each group, and "Show all" opens all notebooks or all tags, nested notebooks
+// by path. Notes are only ever searched, since there can be thousands.
+function openShortcutPicker() {
+  const nbStat = new Map(), tagStat = new Map(), bump = (m, id, t) => { const o = m.get(id) || { n: 0, t: 0 }; o.n++; if (t > o.t) o.t = t; m.set(id, o); };
+  const live = alive().filter(n => !isTpl(n));
+  for (const n of live) { for (const id of n.notebooks) bump(nbStat, id, n.updatedAt); for (const id of n.tags) bump(tagStat, id, n.updatedAt); }
+  const count = c => c ? (c + (c === 1 ? ' note' : ' notes')) : '';
+  const nbs = all('notebook').filter(nb => !hasShortcut(nb.id)).map(nb => ({ name: nbPathOf(nb), key: nb.title, icon: 'book', hint: count(nbStat.get(nb.id)?.n), t: nbStat.get(nb.id)?.t || 0, run: () => toggleShortcut('notebook', nb.id) }));
+  const tgs = all('tag').filter(t => !hasShortcut(t.id)).map(t => ({ name: '#' + t.title, key: t.title, icon: 'hash', hint: count(tagStat.get(t.id)?.n), n: tagStat.get(t.id)?.n || 0, run: () => toggleShortcut('tag', t.id) }));
+  const pinNote = n => () => { n.favorite = true; touch(n); renderAll(); toast('Added to Shortcuts'); };
+  const notes = live.filter(n => !n.favorite).map(n => ({ name: n.title || 'Untitled', key: n.title || 'Untitled', icon: n.locked ? 'lock' : 'notes', hint: nbOf(n), t: n.updatedAt, text: n.locked ? '' : n.text || '', run: pinNote(n) }));
+  const byName = (x, y) => x.name.localeCompare(y.name, undefined, { numeric: true, sensitivity: 'base' });
+  const SHOW = 5, FOUND = 8;
+  const whole = (label, list, ph) => ({ name: label, ph, items: [...list].sort(byName) });
+  const group = (head, list, top, label, all = true) => {
+    const rows = top.slice(0, SHOW).map(x => ({ ...x, head }));
+    if (all && list.length > rows.length) rows.push({ head, name: `Show all ${list.length} ${label.toLowerCase()}`, icon: 'chev', open: () => whole(label, list, `Search ${label.toLowerCase()}`) });
+    return rows;
+  };
+  const score = (qq, x) => Math.max(fuzzy(qq, x.key), fuzzy(qq, x.name) - 20, x.text && x.text.toLowerCase().includes(qq.toLowerCase()) ? 300 : -1);
+  const found = (qq, head, list) => list.map(x => ({ x, sc: score(qq, x) })).filter(r => r.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, FOUND).map(r => ({ ...r.x, head }));
+  openPalette('all', { name: 'Add Shortcut', ph: 'Search notebooks, tags and notes', items: [], more: qq => qq
+    ? [...found(qq, 'Notebooks', nbs), ...found(qq, 'Tags', tgs), ...found(qq, 'Notes', notes)]
+    : [...group('Notebooks', nbs, [...nbs].sort((a, b) => b.t - a.t), 'Notebooks'), ...group('Tags', tgs, [...tgs].sort((a, b) => b.n - a.n), 'Tags'), ...group('Recent Notes', notes, [...notes].sort((a, b) => b.t - a.t), 'Notes', false)],
+  empty: 'Nothing matches. Try part of a name.' });
+}
 function openPalette(mode = 'all', sub = null) {
   if (!cipher) return;
   closePop(); closeLinkPick(); closePalette();
@@ -4661,6 +4674,7 @@ function openPalette(mode = 'all', sub = null) {
   const unfit = PHONE ? fitVisible(el) : null;
   const inp = el.querySelector('input'), list = el.querySelector('.pallist'), crumb = el.querySelector('.palcrumb');
   const stack = sub ? [sub] : []; let rows = [], idx = 0;
+  const base = sub ? 1 : 0; // a picker opened on its own closes rather than falling back to the command list
   const cmds = commandList(), recent = (settings().recentCmds || []).map(id => cmds.find(c => c.id === id)).filter(Boolean);
   pal = { el, range, unfit };
   const noteRows = qq => {
@@ -4671,6 +4685,7 @@ function openPalette(mode = 'all', sub = null) {
   const draw = () => {
     const qq = inp.value.trim(), top = stack[stack.length - 1];
     crumb.hidden = !top; crumb.textContent = top ? top.name.replace(/…$/, '') : '';
+    el.querySelector('.palx').textContent = stack.length > Math.max(base, 1) ? 'Back' : 'Cancel';
     inp.placeholder = top ? top.ph : mode === 'notes' ? 'Find or create a note' : 'Type a command, note, notebook or tag';
     if (top) {
       rows = top.items.map(x => ({ ...x, kind: 'sub', score: qq ? fuzzy(qq, x.name) : 1 })).filter(r => r.score > 0);
@@ -4697,11 +4712,12 @@ function openPalette(mode = 'all', sub = null) {
       const right = r.keys ? `<kbd>${esc(r.keys)}</kbd>` : r.sub ? ic('chev', 'currentColor', 13) : r.hint ? `<small>${esc(r.hint)}</small>` : r.kind === 'cmd' ? `<small>${esc(r.group)}</small>` : '';
       const lead = r.dot ? `<span class="dot" style="background:${r.dot}"></span>` : ic(r.icon || 'chev', 'currentColor', 14);
       return `${head}<button type="button" role="option" data-i="${i}" class="${i === idx ? 'on' : ''}" aria-selected="${i === idx}">${lead}<span class="pn">${esc(r.name)}</span>${r.check ? ic('check', 'var(--blue)', 13) : ''}${right}</button>`;
-    }).join('') : `<div class="palempty">Nothing matches</div>`;
+    }).join('') : `<div class="palempty">${esc(top?.empty || 'Nothing matches')}</div>`;
     list.querySelector('.on')?.scrollIntoView?.({ block: 'nearest' });
   };
   const choose = async r => {
     if (!r) return;
+    if (r.open) { stack.push(r.open()); inp.value = ''; idx = 0; return draw(); }
     if (r.kind === 'cmd' && r.sub) { stack.push({ name: r.name, ...r.sub() }); inp.value = ''; idx = 0; remember(r.id); if (!stack[stack.length - 1].items.length && !stack[stack.length - 1].create) { stack.pop(); closePalette(); return toast(r.id === 'newtpl' || r.id === 'instpl' ? 'No templates yet. Add a note to the Templates notebook.' : 'Nothing to pick from yet.'); } return draw(); }
     closePalette(true);
     if (r.kind === 'cmd') { remember(r.id); return r.run?.(); }
@@ -4717,14 +4733,14 @@ function openPalette(mode = 'all', sub = null) {
   inp.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || (e.ctrlKey && (e.key === 'n' || e.key === 'p'))) { e.preventDefault(); const dn = e.key === 'ArrowDown' || e.key === 'n'; idx = (idx + (dn ? 1 : -1) + rows.length) % Math.max(1, rows.length); draw(); }
     else if (e.key === 'Enter') { e.preventDefault(); if (e.metaKey || e.ctrlKey) { const r = rows[idx]; if (r?.kind === 'note') { closePalette(true); return openInNewTab(r.id); } } choose(rows[idx]); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (stack.length) { stack.pop(); inp.value = ''; draw(); } else closePalette(); }
-    else if (e.key === 'Backspace' && !inp.value && stack.length) { e.preventDefault(); stack.pop(); draw(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (stack.length > base) { stack.pop(); inp.value = ''; draw(); } else closePalette(); }
+    else if (e.key === 'Backspace' && !inp.value && stack.length > base) { e.preventDefault(); stack.pop(); draw(); }
   });
   list.addEventListener('mousedown', e => e.preventDefault());
   list.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) choose(rows[+b.dataset.i]); });
   list.addEventListener('mousemove', e => { const b = e.target.closest('[data-i]'); if (b && +b.dataset.i !== idx) { idx = +b.dataset.i; list.querySelectorAll('[data-i]').forEach(x => { const on = +x.dataset.i === idx; x.classList.toggle('on', on); x.setAttribute('aria-selected', on); }); } });
   el.addEventListener('pointerdown', e => { if (e.target === el) closePalette(); });
-  el.querySelector('.palx').addEventListener('click', () => closePalette());
+  el.querySelector('.palx').addEventListener('click', () => { if (stack.length > Math.max(base, 1)) { stack.pop(); inp.value = ''; idx = 0; draw(); } else closePalette(); });
   // On iPhone a picker opens without the keyboard, so the list fits and the space below can be tapped to close it.
   draw(); if (!(PHONE && sub)) inp.focus();
 }
