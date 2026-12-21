@@ -4722,7 +4722,7 @@ function closePalette(keepFocus) {
 
 // ---------- render + shell ----------
 function renderAll() { renderSide(); renderList(); renderEditor(); renderTB(); }
-$('#setbtn').innerHTML = ic('gear', 'currentColor', 16); $('#lockbtn').innerHTML = ic('lock', 'currentColor', 16);
+$('#setbtn').innerHTML = ic('gear', 'currentColor', 16);
 document.querySelector('[data-tab=home]').innerHTML = ic('home', 'currentColor', 17);
 document.querySelector('[data-tab=notebooks]').innerHTML = ic('book', 'currentColor', 17);
 document.querySelector('[data-tab=tags]').innerHTML = ic('hash', 'currentColor', 17);
@@ -4730,7 +4730,7 @@ $('#calbtn').innerHTML = ic('cal', 'currentColor', 16); $('#calclose').innerHTML
 $('#calbtn').onclick = () => setCal(!$('#app').classList.contains('calopen')); $('#calclose').onclick = () => setCal(false);
 $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
 $('#menu').innerHTML = ic('menu', 'currentColor', 18); $('#back').innerHTML = ic('back', 'currentColor', 18); $('#searchico').innerHTML = ic('search', 'currentColor', 15);
-$('#setbtn').onclick = () => { $('#app').classList.remove('sideopen'); openSettings(); }; $('#lockbtn').onclick = () => lock();
+$('#setbtn').onclick = () => { $('#app').classList.remove('sideopen'); openSettings(); };
 $('#palbtn').innerHTML = ic('cmd', 'currentColor', 15); $('#palbtn').onclick = () => openPalette();
 $('#menu').onclick = () => $('#app').classList.toggle('sideopen');
 $('#back').onclick = async () => { if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); };

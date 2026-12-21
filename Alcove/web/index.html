@@ -87,8 +87,8 @@ html.phone .pweye{top:10px}
 #app.calopen{--rw:272px}
 #side{background:var(--side);display:flex;flex-direction:column;border-right:1px solid var(--line);overflow:hidden}
 #sidetop{display:flex;align-items:center;gap:8px;padding:12px 10px 8px 14px}
-#sidetop .brand{flex:1;display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;letter-spacing:-.01em}
-#sidetop .logo{width:22px;height:22px;border-radius:6px;background:#030830;display:block;box-shadow:0 0 0 .5px light-dark(rgba(0,0,0,.12),rgba(255,255,255,.14))}
+#sidetop .brand{flex:1;display:flex;align-items:center;gap:10px;font-size:18px;font-weight:600;letter-spacing:-.01em}
+#sidetop .logo{width:28px;height:28px;border-radius:7px;background:#030830;display:block;box-shadow:0 0 0 .5px light-dark(rgba(0,0,0,.12),rgba(255,255,255,.14))}
 #tabs{display:flex;gap:4px;padding:2px 10px 8px;border-bottom:1px solid var(--line)}
 #tabs button{width:34px;height:30px;border-radius:6px;display:grid;place-items:center;color:var(--ink2)}
 #tabs button:hover{background:var(--hover);color:var(--ink)}
@@ -521,11 +521,14 @@ html.phone .ib{width:38px;height:38px;border-radius:10px}
 html.phone #side{width:min(84vw,320px);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left)}
 html.phone #app.sideopen::after{content:"";position:fixed;inset:0;background:rgba(0,0,0,.28);z-index:39}
 html.phone #sidetop{padding:10px 10px 8px 16px}
-html.phone #sidetop .brand{font-size:17px}
+html.phone #sidetop .brand{font-size:22px;gap:12px}html.phone #sidetop .logo{width:34px;height:34px;border-radius:8px}
 html.phone #tabs{padding:2px 12px 10px;gap:6px}
 html.phone #tabs button{width:48px;height:36px}
 html.phone #sidescroll{padding:4px 10px 16px}
 html.phone .nav{height:42px;font-size:15px;gap:8px;border-radius:10px}
+/* Notebooks sit closer together than the Home rows, and notebooks inside them closer still. */
+html.phone #sidescroll .nav[data-kind=notebook]:has(.more){height:36px}
+html.phone #sidescroll .kids .nav{height:32px}
 html.phone .nav .cnt{font-size:13.5px}
 html.phone .nav .more,html.phone .sec .add{opacity:1}
 html.phone .nav .more{width:30px;height:30px}
@@ -822,7 +825,6 @@ html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-
       <span class="grow" id="footnote"></span>
       <button class="ib" id="palbtn" title="Command Palette (⌘K)" aria-label="Open the command palette"></button>
       <button class="ib" id="setbtn" title="Settings" aria-label="Settings"></button>
-      <button class="ib" id="lockbtn" title="Lock (⌥L)" aria-label="Lock"></button>
     </div>
   </aside>
   <section id="list">
