@@ -55,6 +55,7 @@ const P = {
   today: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M11 14h2v2h-2z',
   collapse: 'M7 4l5 5 5-5M7 20l5-5 5 5',
   chev: 'M9 6l6 6-6 6',
+  kbdown: 'M4 5h16v9H4zM8 8h.01M12 8h.01M16 8h.01M8 11h8M9 18l3 3 3-3',
   chevL: 'M15 6l-6 6 6 6',
   home: 'M4 10.5L12 4l8 6.5V20h-5.5v-6h-5v6H4z',
   share: 'M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7',
@@ -819,9 +820,11 @@ function toggleShortcut(kind, id) {
 const dropShortcut = id => { const s = uiState(); if (hasShortcut(id)) { s.shortcuts = s.shortcuts.filter(x => x.id !== id); save(s); } };
 // Deep notebooks step in less after the sixth level, so their names still fit in the sidebar.
 const pad = d => 6 + Math.min(d, 6) * 14 + Math.max(0, d - 6) * 5;
+// Today is lit only while today's note is open from Today, not when it also shows in Notes or elsewhere.
+const todayOn = () => items.get(sel)?.daily === dayKey(new Date()) && (view.kind === 'daily' || (view.kind === 'notebook' && view.id === dailyNb()));
 function navRow({ kind, id, icon, label, count, depth = 0, chev, more, file, sc, drag, badge }) {
   const on = file ? sel === id : view.kind === kind && (id == null || view.id === id || (sc && id === 'view:'+kind));
-  const active = kind === 'daily' && !sc ? items.get(sel)?.daily === dayKey(new Date()) : on;
+  const active = kind === 'daily' && !sc ? todayOn() : on;
   const ch = chev === undefined ? '' : `<span class="chev${chev === 'open' ? ' open' : chev ? '' : ' none'}" data-chev>${ic('chev', 'currentColor', 12)}</span>`;
   return `<button class="nav${file ? ' file' : ''}${active ? ' on' : ''}" data-kind="${kind}" ${id ? `data-id="${esc(id)}"` : ''}${sc ? ' data-sc' : ''} style="padding-left:${pad(depth)}px"${drag && !PHONE ? ' draggable="true"' : ''}>${ch}${icon ? `<span class="ico">${icon}</span>` : ''}<span class="lbl">${esc(label)}</span>${badge ? `<span class="badge" title="${esc(badge[1])}">${badge[0]}</span>` : ''}${count !== undefined && count !== '' ? `<span class="cnt">${count}</span>` : ''}${more ? `<span class="more" data-more role="button" aria-label="Options for ${esc(label)}">${ic('more', 'currentColor', 14)}</span>` : ''}</button>`;
 }
@@ -935,10 +938,7 @@ $('#sidescroll').addEventListener('click', e => {
       ...['daily','favorites','reminders'].map(k => ({label:VIEWS[k].label,check:uiState().pinViews?.includes(k),act:()=>toggleView(k)})),
       '-', {label:'Browse Notebooks…',act:()=>sidePage('notebooks')}, {label:'Browse Tags…',act:()=>sidePage('tags')}
     ]);
-    if (a.dataset.act === 'addsc') return openPalette('all', { name: 'Add Shortcut', ph: 'Pick a notebook or tag', items: [
-      ...all('notebook').filter(nb => !hasShortcut(nb.id)).map(nb => ({ name: nbPathOf(nb), icon: 'book', run: () => toggleShortcut('notebook', nb.id) })),
-      ...all('tag').filter(t => !hasShortcut(t.id)).map(t => ({ name: '#' + t.title, icon: 'hash', run: () => toggleShortcut('tag', t.id) }))
-    ].sort((x, y) => x.name.localeCompare(y.name)) });
+    if (a.dataset.act === 'addsc') return openShortcutPicker();
     if (a.dataset.act === 'newnb') return newNotebook();
     if (a.dataset.act === 'newtag') return newTag();
     if (a.dataset.act === 'collapse') { const s = uiState(); s.expanded = []; save(s); return renderSide(); }
@@ -1409,29 +1409,7 @@ function renderPeriodBar(n) {
     const back = document.createElement('button'); back.textContent = '‹ Return'; back.onclick = returnToOrigin;
     bar.append(back);
   }
-  if (PHONE) return; // Date navigation lives in the right sidebar.
-  const p = n.period;
-  if (!n.daily && !PERIODS[p]) return;
-  const d = n.daily ? keyDate(n.daily) : periodDate(p,n.pkey);
-  const label = n.daily ? d.toLocaleDateString(calLocale(),{month:'short',day:'numeric',year:'numeric'}) : periodTitle(p,n.pkey);
-  const step = dir => {
-    const next = shiftBack(d, -dir * (p === 'quarter' ? 3 : 1), p === 'quarter' ? 'month' : p || 'day');
-    return n.daily ? openDaily(dayKey(next),'step') : openPeriodic(p,periodKey(p,next),'step');
-  };
-  for (const dir of [-1,0,1]) {
-    const b = document.createElement('button');
-    if (dir) {
-      b.setAttribute('aria-label',(dir < 0 ? 'Previous ' : 'Next ')+(p || 'day'));
-      b.innerHTML = ic(dir < 0 ? 'chevL':'chev'); b.onclick = () => step(dir);
-    } else {
-      b.textContent = label; b.title = 'Show calendar';
-      b.onclick = () => { calMonth = new Date(d.getFullYear(),d.getMonth(),1); renderCal(); setCal(true); };
-    }
-    bar.append(b);
-  }
-  if (n.daily !== dayKey(new Date())) {
-    const b = document.createElement('button'); b.textContent = 'Today'; b.onclick = () => openDaily(dayKey(new Date())); bar.append(b);
-  }
+  // Date navigation lives in the calendar on both Mac and iPhone; this bar only shows Return after jumping from a link.
 }
 
 const PERIODS = {
@@ -2058,7 +2036,7 @@ function markSide() {
   for (const b of document.querySelectorAll('#sidescroll .nav')) {
     const { kind, id } = b.dataset;
     if (kind === 'file') b.classList.toggle('on', id === sel);
-    else if (kind === 'daily' && !('sc' in b.dataset)) b.classList.toggle('on', items.get(sel)?.daily === dayKey(new Date()));
+    else if (kind === 'daily' && !('sc' in b.dataset)) b.classList.toggle('on', todayOn());
   }
   if ($('#app').classList.contains('calopen')) renderCal();
 }
@@ -2244,11 +2222,13 @@ function renderTB() {
   }
   while (out.at(-1) === '|') out.pop();
   $('#tb').innerHTML = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
+  // iPhone: this bar ends with Hide Keyboard, so the keyboard can be lowered without reaching for the system's bar.
+  if (PHONE) $('#tb').insertAdjacentHTML('beforeend', `<button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('kbdown', 'currentColor', 20)}</button>`);
 }
 renderTB();
 document.execCommand('defaultParagraphSeparator', false, 'p');
 $('#tb').addEventListener('mousedown', e => e.preventDefault());
-$('#tb').addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd); });
+$('#tb').addEventListener('click', e => { if (e.target.closest('[data-kb]')) return $('#body').blur(); const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd); });
 
 function curBlock() {
   const s = getSelection(); if (!s.rangeCount) return null;
@@ -4638,16 +4618,44 @@ function commandList() {
   add('keys', 'Show Keyboard Shortcuts', 'Help', shortcutsHelp, { icon: 'cmd' });
   return C2.filter(c => c.when);
 }
+// Add Shortcut: search first, so it stays quick with hundreds of notebooks and tags. With nothing typed it
+// shows the few you use most in each group, and "Show all" opens all notebooks or all tags, nested notebooks
+// by path. Notes are only ever searched, since there can be thousands.
+function openShortcutPicker() {
+  const nbStat = new Map(), tagStat = new Map(), bump = (m, id, t) => { const o = m.get(id) || { n: 0, t: 0 }; o.n++; if (t > o.t) o.t = t; m.set(id, o); };
+  const live = alive().filter(n => !isTpl(n));
+  for (const n of live) { for (const id of n.notebooks) bump(nbStat, id, n.updatedAt); for (const id of n.tags) bump(tagStat, id, n.updatedAt); }
+  const count = c => c ? (c + (c === 1 ? ' note' : ' notes')) : '';
+  const nbs = all('notebook').filter(nb => !hasShortcut(nb.id)).map(nb => ({ name: nbPathOf(nb), key: nb.title, icon: 'book', hint: count(nbStat.get(nb.id)?.n), t: nbStat.get(nb.id)?.t || 0, run: () => toggleShortcut('notebook', nb.id) }));
+  const tgs = all('tag').filter(t => !hasShortcut(t.id)).map(t => ({ name: '#' + t.title, key: t.title, icon: 'hash', hint: count(tagStat.get(t.id)?.n), n: tagStat.get(t.id)?.n || 0, run: () => toggleShortcut('tag', t.id) }));
+  const pinNote = n => () => { n.favorite = true; touch(n); renderAll(); toast('Added to Shortcuts'); };
+  const notes = live.filter(n => !n.favorite).map(n => ({ name: n.title || 'Untitled', key: n.title || 'Untitled', icon: n.locked ? 'lock' : 'notes', hint: nbOf(n), t: n.updatedAt, text: n.locked ? '' : n.text || '', run: pinNote(n) }));
+  const byName = (x, y) => x.name.localeCompare(y.name, undefined, { numeric: true, sensitivity: 'base' });
+  const SHOW = 5, FOUND = 8;
+  const whole = (label, list, ph) => ({ name: label, ph, items: [...list].sort(byName) });
+  const group = (head, list, top, label, all = true) => {
+    const rows = top.slice(0, SHOW).map(x => ({ ...x, head }));
+    if (all && list.length > rows.length) rows.push({ head, name: `Show all ${list.length} ${label.toLowerCase()}`, icon: 'chev', open: () => whole(label, list, `Search ${label.toLowerCase()}`) });
+    return rows;
+  };
+  const score = (qq, x) => Math.max(fuzzy(qq, x.key), fuzzy(qq, x.name) - 20, x.text && x.text.toLowerCase().includes(qq.toLowerCase()) ? 300 : -1);
+  const found = (qq, head, list) => list.map(x => ({ x, sc: score(qq, x) })).filter(r => r.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, FOUND).map(r => ({ ...r.x, head }));
+  openPalette('all', { name: 'Add Shortcut', ph: 'Search notebooks, tags and notes', items: [], more: qq => qq
+    ? [...found(qq, 'Notebooks', nbs), ...found(qq, 'Tags', tgs), ...found(qq, 'Notes', notes)]
+    : [...group('Notebooks', nbs, [...nbs].sort((a, b) => b.t - a.t), 'Notebooks'), ...group('Tags', tgs, [...tgs].sort((a, b) => b.n - a.n), 'Tags'), ...group('Recent Notes', notes, [...notes].sort((a, b) => b.t - a.t), 'Notes', false)],
+  empty: 'Nothing matches. Try part of a name.' });
+}
 function openPalette(mode = 'all', sub = null) {
   if (!cipher) return;
   closePop(); closeLinkPick(); closePalette();
   const range = getSelection().rangeCount && body.contains(getSelection().anchorNode) ? getSelection().getRangeAt(0).cloneRange() : null;
   const el = document.createElement('div'); el.id = 'palscrim';
-  el.innerHTML = `<div class="pal" role="dialog" aria-modal="true" aria-label="Command palette"><div class="palin">${ic('search', 'currentColor', 15)}<span class="palcrumb" hidden></span><input aria-label="Type a command or note" autocomplete="off" spellcheck="false"></div><div class="pallist" role="listbox"></div><div class="palfoot"><span><kbd>↑↓</kbd> to move</span><span><kbd>↵</kbd> to run</span><span><kbd>esc</kbd> to close</span>${mode === 'notes' ? '' : '<span>Notes, notebooks and tags show up when you type</span>'}</div></div>`;
+  el.innerHTML = `<div class="pal" role="dialog" aria-modal="true" aria-label="Command palette"><div class="palin">${ic('search', 'currentColor', 15)}<span class="palcrumb" hidden></span><input aria-label="Type a command or note" autocomplete="off" spellcheck="false"><button type="button" class="palx">Cancel</button></div><div class="pallist" role="listbox"></div><div class="palfoot"><span><kbd>↑↓</kbd> to move</span><span><kbd>↵</kbd> to run</span><span><kbd>esc</kbd> to close</span>${mode === 'notes' ? '' : '<span>Notes, notebooks and tags show up when you type</span>'}</div></div>`;
   document.body.append(el);
   const unfit = PHONE ? fitVisible(el) : null;
   const inp = el.querySelector('input'), list = el.querySelector('.pallist'), crumb = el.querySelector('.palcrumb');
   const stack = sub ? [sub] : []; let rows = [], idx = 0;
+  const base = sub ? 1 : 0; // a picker opened on its own closes rather than falling back to the command list
   const cmds = commandList(), recent = (settings().recentCmds || []).map(id => cmds.find(c => c.id === id)).filter(Boolean);
   pal = { el, range, unfit };
   const noteRows = qq => {
@@ -4658,10 +4666,12 @@ function openPalette(mode = 'all', sub = null) {
   const draw = () => {
     const qq = inp.value.trim(), top = stack[stack.length - 1];
     crumb.hidden = !top; crumb.textContent = top ? top.name.replace(/…$/, '') : '';
+    el.querySelector('.palx').textContent = stack.length > Math.max(base, 1) ? 'Back' : 'Cancel';
     inp.placeholder = top ? top.ph : mode === 'notes' ? 'Find or create a note' : 'Type a command, note, notebook or tag';
     if (top) {
       rows = top.items.map(x => ({ ...x, kind: 'sub', score: qq ? fuzzy(qq, x.name) : 1 })).filter(r => r.score > 0);
       if (qq) rows.sort((a, b) => b.score - a.score);
+      if (top.more) rows.push(...top.more(qq).map(x => ({ ...x, kind: 'sub' })));
       if (top.create && qq) rows.push({ kind: 'create-sub', name: top.createLabel(qq), icon: 'plus', q: qq });
     } else if (mode === 'notes') {
       rows = noteRows(qq).sort((a, b) => b.score - a.score).slice(0, 40);
@@ -4683,11 +4693,12 @@ function openPalette(mode = 'all', sub = null) {
       const right = r.keys ? `<kbd>${esc(r.keys)}</kbd>` : r.sub ? ic('chev', 'currentColor', 13) : r.hint ? `<small>${esc(r.hint)}</small>` : r.kind === 'cmd' ? `<small>${esc(r.group)}</small>` : '';
       const lead = r.dot ? `<span class="dot" style="background:${r.dot}"></span>` : ic(r.icon || 'chev', 'currentColor', 14);
       return `${head}<button type="button" role="option" data-i="${i}" class="${i === idx ? 'on' : ''}" aria-selected="${i === idx}">${lead}<span class="pn">${esc(r.name)}</span>${r.check ? ic('check', 'var(--blue)', 13) : ''}${right}</button>`;
-    }).join('') : `<div class="palempty">Nothing matches</div>`;
+    }).join('') : `<div class="palempty">${esc(top?.empty || 'Nothing matches')}</div>`;
     list.querySelector('.on')?.scrollIntoView?.({ block: 'nearest' });
   };
   const choose = async r => {
     if (!r) return;
+    if (r.open) { stack.push(r.open()); inp.value = ''; idx = 0; return draw(); }
     if (r.kind === 'cmd' && r.sub) { stack.push({ name: r.name, ...r.sub() }); inp.value = ''; idx = 0; remember(r.id); if (!stack[stack.length - 1].items.length && !stack[stack.length - 1].create) { stack.pop(); closePalette(); return toast(r.id === 'newtpl' || r.id === 'instpl' ? 'No templates yet. Add a note to the Templates notebook.' : 'Nothing to pick from yet.'); } return draw(); }
     closePalette(true);
     if (r.kind === 'cmd') { remember(r.id); return r.run?.(); }
@@ -4703,14 +4714,16 @@ function openPalette(mode = 'all', sub = null) {
   inp.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || (e.ctrlKey && (e.key === 'n' || e.key === 'p'))) { e.preventDefault(); const dn = e.key === 'ArrowDown' || e.key === 'n'; idx = (idx + (dn ? 1 : -1) + rows.length) % Math.max(1, rows.length); draw(); }
     else if (e.key === 'Enter') { e.preventDefault(); if (e.metaKey || e.ctrlKey) { const r = rows[idx]; if (r?.kind === 'note') { closePalette(true); return openInNewTab(r.id); } } choose(rows[idx]); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (stack.length) { stack.pop(); inp.value = ''; draw(); } else closePalette(); }
-    else if (e.key === 'Backspace' && !inp.value && stack.length) { e.preventDefault(); stack.pop(); draw(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (stack.length > base) { stack.pop(); inp.value = ''; draw(); } else closePalette(); }
+    else if (e.key === 'Backspace' && !inp.value && stack.length > base) { e.preventDefault(); stack.pop(); draw(); }
   });
   list.addEventListener('mousedown', e => e.preventDefault());
   list.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) choose(rows[+b.dataset.i]); });
   list.addEventListener('mousemove', e => { const b = e.target.closest('[data-i]'); if (b && +b.dataset.i !== idx) { idx = +b.dataset.i; list.querySelectorAll('[data-i]').forEach(x => { const on = +x.dataset.i === idx; x.classList.toggle('on', on); x.setAttribute('aria-selected', on); }); } });
   el.addEventListener('pointerdown', e => { if (e.target === el) closePalette(); });
-  draw(); inp.focus();
+  el.querySelector('.palx').addEventListener('click', () => { if (stack.length > Math.max(base, 1)) { stack.pop(); inp.value = ''; idx = 0; draw(); } else closePalette(); });
+  // On iPhone a picker opens without the keyboard, so the list fits and the space below can be tapped to close it.
+  draw(); if (!(PHONE && sub)) inp.focus();
 }
 // keepFocus is true when a command runs next; otherwise the caret goes back where it was in the note.
 // On iPhone the keyboard shrinks the visible part of the screen and can slide the page up under the status bar.
@@ -5054,6 +5067,27 @@ if (PHONE) {
   body.addEventListener('click', scheduleReveal);
   window.visualViewport?.addEventListener('resize', scheduleReveal);
   new ResizeObserver(scheduleReveal).observe(scroller);
+  // Ways to lower the keyboard besides Hide Keyboard, like Notes: drag the note down until your finger reaches the
+  // formatting bar, or swipe down on the formatting bar. A drag that's selecting text or scrolling sideways doesn't count.
+  const typing = () => document.activeElement === body && getSelection()?.isCollapsed !== false;
+  let drag = null;
+  const startDrag = e => { drag = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; };
+  const endDrag = () => { drag = null; };
+  scroller.addEventListener('touchstart', startDrag, { passive: true });
+  scroller.addEventListener('touchmove', e => {
+    if (!drag || !typing() || e.touches.length !== 1) return;
+    const t = e.touches[0], dy = t.clientY - drag.y;
+    if (dy > 60 && dy > Math.abs(t.clientX - drag.x) && t.clientY > $('#tb').getBoundingClientRect().top - 8) { endDrag(); body.blur(); }
+  }, { passive: true });
+  scroller.addEventListener('touchend', endDrag, { passive: true });
+  scroller.addEventListener('touchcancel', endDrag, { passive: true });
+  $('#tb').addEventListener('touchstart', startDrag, { passive: true });
+  $('#tb').addEventListener('touchmove', e => {
+    if (!drag || document.activeElement !== body || e.touches.length !== 1) return;
+    const t = e.touches[0], dy = t.clientY - drag.y;
+    if (dy > 24 && dy > Math.abs(t.clientX - drag.x) * 1.5) { endDrag(); body.blur(); }
+  }, { passive: true });
+  $('#tb').addEventListener('touchend', endDrag, { passive: true });
   // the top bar has no room for the notebook's path, so it sits above the title
   $('#title').insertAdjacentHTML('beforebegin', '<div id="phcrumb"></div>');
   $('#phcrumb').addEventListener('click', crumbClick);
