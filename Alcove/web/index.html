@@ -517,11 +517,11 @@ html.phone .btn.wide{height:46px}
 html.phone .ib{width:38px;height:38px;border-radius:10px}
 html.phone #side{width:min(84vw,320px);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left)}
 html.phone #app.sideopen::after{content:"";position:fixed;inset:0;background:rgba(0,0,0,.28);z-index:39}
-html.phone #sidetop{padding:10px 10px 8px 16px}
+html.phone #sidetop{padding:16px 18px 12px}
 html.phone #sidetop .brand{font-size:17px}
-html.phone #tabs{padding:2px 12px 10px;gap:6px}
-html.phone #tabs button{width:48px;height:44px}
-html.phone #sidescroll{padding:4px 10px 16px}
+html.phone #tabs{padding:0 10px 8px;gap:0}
+html.phone #tabs button{width:44px;height:44px}
+html.phone #sidescroll{padding:6px 10px 16px}
 html.phone .nav{height:42px;font-size:15.5px;gap:8px;border-radius:10px}
 html.phone .nav .cnt{font-size:13px}
 html.phone .nav .more,html.phone .sec .add{opacity:1}
@@ -562,8 +562,8 @@ html.phone .empty{font-size:15px}
 html.phone #tabbar{display:none!important}
 html.phone #edbar{padding:calc(env(safe-area-inset-top) + 4px) calc(env(safe-area-inset-right) + 8px) 6px calc(env(safe-area-inset-left) + 6px);min-height:50px}
 html.phone #edbar .crumb{font-size:13px}
-html.phone #edwrap{padding:6px calc(env(safe-area-inset-right) + 18px) calc(env(safe-area-inset-bottom) + 120px) calc(env(safe-area-inset-left) + 18px)}
-html.phone #title{font-size:26px}
+html.phone #edwrap{padding:16px calc(env(safe-area-inset-right) + 18px) calc(env(safe-area-inset-bottom) + 120px) calc(env(safe-area-inset-left) + 18px)}
+html.phone #title{display:block;font-size:26px;margin-bottom:10px}
 html.phone #body{font-size:17px;line-height:1.6}
 html.phone #body h1{font-size:25px}html.phone #body h2{font-size:21px}html.phone #body h3{font-size:18px}
 html.phone #body ul.checklist li{padding-left:28px}
@@ -652,7 +652,7 @@ html.phone #tb button{height:44px;min-width:44px;font-size:15px;touch-action:man
 html.phone #tb button svg{width:20px;height:20px}
 html.phone .setdlg .acts [data-x]{min-width:64px;min-height:44px;touch-action:manipulation}
 html.phone #edfoot{padding:5px 16px}
-html.phone #phcrumb{display:block;color:var(--ink3);font-size:13.5px;margin:4px 0 2px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+html.phone #phcrumb{display:block;color:var(--ink3);font-size:13.5px;line-height:20px;margin:0 0 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 html.phone #phcrumb:empty{display:none}html.phone #phcrumb svg{vertical-align:-2px;margin-right:4px}
 html.phone #edwrap{padding-bottom:40px}
 html.phone #meta{margin-bottom:6px}
@@ -740,7 +740,13 @@ html:not(.phone) #q{min-width:0}
 #sidetop{padding:16px 16px 12px}
 #sidescroll .nav{min-height:32px;gap:9px}
 #tabs{flex:none}
-html.phone #tabs button{height:44px}
+html.phone #sidescroll .nav{gap:11px;padding-right:10px}
+html.phone #sidescroll .nav .ico{width:20px}
+html.phone #sidescroll .nav .ico svg{width:17px;height:17px}
+html.phone #sidescroll .nav[data-kind=reminders]{margin-top:6px}
+html.phone #sidescroll .spacehead.quickPins{margin:0 0 0 6px;height:44px}
+html.phone #sidescroll .quickPins .ib{margin-right:-2px}
+html.phone #sidescroll .nav.file{font-size:15px}
 #sidescroll .nav[data-kind=reminders]{margin-top:12px}
 #sidescroll .nav[data-kind=reminders] .cnt{color:var(--blue)}
 #sidescroll .quickPins{margin:6px 2px 0;padding:0;gap:4px}
