@@ -820,7 +820,7 @@ const dropShortcut = id => { const s = uiState(); if (hasShortcut(id)) { s.short
 const pad = d => 6 + Math.min(d, 6) * 14 + Math.max(0, d - 6) * 5;
 function navRow({ kind, id, icon, label, count, depth = 0, chev, more, file, sc, drag, badge }) {
   const on = file ? sel === id : view.kind === kind && (id == null || view.id === id || (sc && id === 'view:'+kind));
-  const active = kind === 'daily' && !sc ? view.kind === 'daily' : on;
+  const active = kind === 'daily' && !sc ? items.get(sel)?.daily === dayKey(new Date()) : on;
   const ch = chev === undefined ? '' : `<span class="chev${chev === 'open' ? ' open' : chev ? '' : ' none'}" data-chev>${ic('chev', 'currentColor', 12)}</span>`;
   return `<button class="nav${file ? ' file' : ''}${active ? ' on' : ''}" data-kind="${kind}" ${id ? `data-id="${esc(id)}"` : ''}${sc ? ' data-sc' : ''} style="padding-left:${pad(depth)}px"${drag && !PHONE ? ' draggable="true"' : ''}>${ch}${icon ? `<span class="ico">${icon}</span>` : ''}<span class="lbl">${esc(label)}</span>${badge ? `<span class="badge" title="${esc(badge[1])}">${badge[0]}</span>` : ''}${count !== undefined && count !== '' ? `<span class="cnt">${count}</span>` : ''}${more ? `<span class="more" data-more role="button" aria-label="Options for ${esc(label)}">${ic('more', 'currentColor', 14)}</span>` : ''}</button>`;
 }
@@ -888,7 +888,8 @@ function renderSide() {
     const due = all('reminder').filter(r => !r.done && r.at <= eod.getTime()).length;
     const row = (k, extra = {}) => navRow({ kind: k, icon: ic(VIEWS[k].icon, 'currentColor', 15), label: VIEWS[k].label, count: cnt(counts[k]), ...extra });
     const tn = templatesNb();
-    h += row('notes') + row('daily') + row('favorites');
+    // Today opens today's daily note inside the notebook Settings names for daily notes.
+    h += row('notes') + row('daily', { label: 'Today', icon: ic('today', 'currentColor', 15), count: '' }) + row('favorites');
     if (tn) h += navRow({ kind: 'notebook', id: tn, icon: ic('tpl', 'currentColor', 15), label: 'Templates', count: cnt(nbCount(tn)) });
     h += '<div class="gap"></div>' + row('reminders', { count: due ? `<b class="due" title="${due} due today or earlier">${due}</b>` : '' }) + row('trash');
     const scs = s.shortcuts.map(x => ({ ...x, o: items.get(x.id) })).filter(x => x.o);
@@ -940,6 +941,7 @@ $('#sidescroll').addEventListener('click', e => {
   const b = e.target.closest('.nav'); if (!b) return;
   const { kind, id } = b.dataset;
   const more = e.target.closest('[data-more]');
+  if (kind === 'daily' && !('sc' in b.dataset)) return openDaily(dayKey(new Date()), false, true);
   if (more && b.dataset.pin) return pinMenu(b);
   if (b.dataset.pin && id.startsWith('view:')) return go({kind});
   if (more) { e.stopPropagation(); return kind === 'notebook' ? notebookMenu(more, id) : tagMenu(more, id); }
@@ -1210,7 +1212,7 @@ function quickDaily() {
   view = { kind: 'daily' }; sel = n.id;
   return { n, made };
 }
-async function openDaily(k, fromCal) {
+async function openDaily(k, fromCal, inNotebook) {
   await commitBody();
   dropBlankDaily(dailyMap().get(k)?.id);
   let n = dailyMap().get(k), made = false;
@@ -1225,7 +1227,7 @@ async function openDaily(k, fromCal) {
   }
   historyOrigin = null; dismissCalendar();
   const d = keyDate(k); calMonth = new Date(d.getFullYear(), d.getMonth(), 1);
-  view = { kind: 'daily' }; q = ''; $('#q').value = ''; sel = n.id; openLocked = null;
+  view = inNotebook && dailyNb() ? { kind: 'notebook', id: dailyNb() } : { kind: 'daily' }; q = ''; $('#q').value = ''; sel = n.id; openLocked = null;
   $('#app').classList.remove('sideopen'); renderAll(); $('#app').classList.add('editing');
   if (made) body.focus();
   return { n, made };
@@ -2037,7 +2039,7 @@ function markSide() {
   for (const b of document.querySelectorAll('#sidescroll .nav')) {
     const { kind, id } = b.dataset;
     if (kind === 'file') b.classList.toggle('on', id === sel);
-    else if (kind === 'daily' && !('sc' in b.dataset)) b.classList.toggle('on', view.kind === 'daily');
+    else if (kind === 'daily' && !('sc' in b.dataset)) b.classList.toggle('on', items.get(sel)?.daily === dayKey(new Date()));
   }
   if ($('#app').classList.contains('calopen')) renderCal();
 }
@@ -4926,8 +4928,7 @@ if (PHONE) {
   const head = $('#listhead'), top = head.querySelector('.lhrow'), srch = head.querySelector('.search');
   top.classList.add('phtop');
   top.insertBefore(srch, $('#listtitle'));
-  top.insertAdjacentHTML('beforeend', `<button class="ib" id="phpal" aria-label="Find or do anything">${ic('cmd', 'currentColor', 18)}</button><button class="ib" id="listmore" aria-label="More">${ic('vmore', 'currentColor', 18)}</button>`);
-  $('#phpal').onclick = () => openPalette();
+  top.insertAdjacentHTML('beforeend', `<button class="ib" id="listmore" aria-label="More">${ic('vmore', 'currentColor', 18)}</button>`);
   const ph = document.createElement('div'); ph.className = 'phhead'; ph.innerHTML = '<span id="phico"></span>'; ph.append($('#listtitle'));
   const sub = document.createElement('div'); sub.className = 'psub'; sub.append($('#listsub'), $('#tools'));
   const calendar = document.createElement('button'); calendar.className = 'ib'; calendar.id = 'phoneCalendar';
