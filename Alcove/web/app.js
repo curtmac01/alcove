@@ -2643,11 +2643,30 @@ function setSaving(on) { const el = $('#savestate'); if (!el) return; if (saveFa
 function renderCrumb() {
   const n = items.get(sel); if (!n) return;
   // The notebook's whole path, so a note in a sub-notebook shows where it sits: Work › Projects › Launch.
+  // Each part is a button that opens that notebook, or the view the note belongs to.
   const nb = n.notebooks.map(id => items.get(id)).find(x => x?.type === 'notebook');
-  const path = []; for (let x = nb, i = 0; x && i < 64; x = items.get(x.parentId), i++) path.unshift(x.title || 'Untitled');
-  const h = n.deletedAt ? `${ic('trash', 'currentColor', 13)} In Trash` : nb ? `${ic('folder', 'currentColor', 13)} ${path.map(esc).join('<span class="csep">›</span>')}` : n.daily ? `${ic('cal', 'currentColor', 13)} Daily Notes` : n.period ? `${ic('cal', 'currentColor', 13)} ${PERIODS[n.period].label} Notes` : `${ic('notes', 'currentColor', 13)} Notes`;
+  const path = []; for (let x = nb, i = 0; x && i < 64; x = items.get(x.parentId), i++) path.unshift(x);
+  const seg = (label, attrs) => `<button type="button" class="cseg" ${attrs}>${esc(label)}</button>`;
+  const h = n.deletedAt ? `${ic('trash', 'currentColor', 13)} ${seg('In Trash', 'data-cview="trash"')}`
+    : nb ? `${ic('folder', 'currentColor', 13)} ${path.map(x => seg(x.title || 'Untitled', `data-cnb="${esc(x.id)}"`)).join('<span class="csep">›</span>')}`
+    : n.daily ? `${ic('cal', 'currentColor', 13)} ${seg('Daily Notes', 'data-cview="daily"')}`
+    : n.period ? `${ic('cal', 'currentColor', 13)} ${esc(PERIODS[n.period].label)} Notes`
+    : `${ic('notes', 'currentColor', 13)} ${seg('Notes', 'data-cview="notes"')}`;
   $('#crumb').innerHTML = h; const pc = $('#phcrumb'); if (pc) pc.innerHTML = h;
 }
+// A tap on the path opens that notebook (or view), with the note still selected when it's in the list.
+async function crumbClick(e) {
+  const b = e.target.closest('.cseg'); if (!b) return;
+  e.preventDefault();
+  const v = b.dataset.cnb ? { kind: 'notebook', id: b.dataset.cnb } : { kind: b.dataset.cview };
+  if (v.kind === 'notebook' && items.get(v.id)?.type !== 'notebook') return;
+  const keep = sel;
+  await go(v);
+  if (PHONE) $('#app').classList.remove('editing');
+  // On the Mac the note stays open beside the list, even when it sits in a sub-notebook of the one opened.
+  else if (!sel && items.has(keep)) { sel = keep; renderEditor(); $('#app').classList.add('editing'); }
+}
+$('#crumb').addEventListener('click', crumbClick);
 function renderFoot() {
   const n = items.get(sel); if (!n) return;
   const words = n.locked ? (openLocked ? (htmlText(openLocked.html).match(/\S+/g) || []).length : null) : ((n.text || '').match(/\S+/g) || []).length;
@@ -5003,6 +5022,7 @@ if (PHONE) {
   new ResizeObserver(scheduleReveal).observe(scroller);
   // the top bar has no room for the notebook's path, so it sits above the title
   $('#title').insertAdjacentHTML('beforebegin', '<div id="phcrumb"></div>');
+  $('#phcrumb').addEventListener('click', crumbClick);
 }
 
 (async function boot() {

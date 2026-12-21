@@ -274,6 +274,9 @@ body.dnd-nb .dropspace.drop{border-color:var(--blue);background:var(--sel);box-s
 #edbar{display:flex;align-items:center;gap:1px;padding:8px 12px;min-height:44px;flex:none}
 #edbar .vsep{width:1px;height:16px;background:var(--line);margin:0 4px}
 .csep{margin:0 5px;color:var(--ink3);opacity:.7}
+.cseg{font:inherit;color:inherit;padding:1px 3px;margin:0 -3px;border-radius:4px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.cseg:hover{color:var(--ink);background:var(--hover)}
+.cseg:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #edbar .crumb{flex:1;color:var(--ink3);font-size:12.5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:flex;align-items:center;gap:5px;padding-left:4px}
 #edscroll{flex:1;overflow-y:auto}
 #edwrap{max-width:720px;margin:0 auto;padding:18px 56px 120px}
