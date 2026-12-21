@@ -782,9 +782,9 @@ function tidyStarter() {
 
 // ---------- sidebar ----------
 const VIEWS = {
-  notes: { label: 'All Notes', icon: 'notes' },
+  notes: { label: 'Notes', icon: 'notes' },
   daily: { label: 'Daily Notes', icon: 'cal' },
-  favorites: { label: 'Pinned Notes', icon: 'bookmark' },
+  favorites: { label: 'Favorites', icon: 'star' },
   reminders: { label: 'Reminders', icon: 'bell' },
   trash: { label: 'Trash', icon: 'trash' }
 };
@@ -822,7 +822,7 @@ const dropShortcut = id => { const s = uiState(); if (hasShortcut(id)) { s.short
 const pad = d => 6 + Math.min(d, 6) * 14 + Math.max(0, d - 6) * 5;
 function navRow({ kind, id, icon, label, count, depth = 0, chev, more, file, sc, drag, badge }) {
   const on = file ? sel === id : view.kind === kind && (id == null || view.id === id || (sc && id === 'view:'+kind));
-  const active = kind === 'daily' && !sc ? items.get(sel)?.daily === dayKey(new Date()) : on;
+  const active = kind === 'daily' && !sc ? view.kind === 'daily' : on;
   const ch = chev === undefined ? '' : `<span class="chev${chev === 'open' ? ' open' : chev ? '' : ' none'}" data-chev>${ic('chev', 'currentColor', 12)}</span>`;
   return `<button class="nav${file ? ' file' : ''}${active ? ' on' : ''}" data-kind="${kind}" ${id ? `data-id="${esc(id)}"` : ''}${sc ? ' data-sc' : ''} style="padding-left:${pad(depth)}px"${drag && !PHONE ? ' draggable="true"' : ''}>${ch}${icon ? `<span class="ico">${icon}</span>` : ''}<span class="lbl">${esc(label)}</span>${badge ? `<span class="badge" title="${esc(badge[1])}">${badge[0]}</span>` : ''}${count !== undefined && count !== '' ? `<span class="cnt">${count}</span>` : ''}${more ? `<span class="more" data-more role="button" aria-label="Options for ${esc(label)}">${ic('more', 'currentColor', 14)}</span>` : ''}</button>`;
 }
@@ -866,6 +866,13 @@ function sidePage(tab) {
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
     el.animate([{transform:'translateX('+(tab === 'home' ? -20 : 20)+'px)',opacity:.4}, {transform:'none',opacity:1}],{duration:155});
 }
+const sidebarTabs = $('#tabs');
+sidebarTabs.innerHTML = [['home','home','Home'],['notebooks','book','Notebooks'],['tags','hash','Tags']]
+  .map(([page,icon,label]) => `<button data-page="${page}" title="${label}" aria-label="${label}">${ic(icon,'currentColor',18)}</button>`).join('');
+sidebarTabs.onclick = e => {
+  const button = e.target.closest('[data-page]');
+  if (button) sidePage(button.dataset.page);
+};
 function renderSide() {
   const live = alive(), s = uiState(), tab = s.sideTab;
   // One pass over the notes for every count, rather than one pass per notebook, tag and color.
@@ -888,16 +895,15 @@ function renderSide() {
     const eod = new Date(); eod.setHours(23, 59, 59, 999);
     const due = all('reminder').filter(r => !r.done && r.at <= eod.getTime()).length;
     const row = (k, extra = {}) => navRow({ kind: k, icon: ic(VIEWS[k].icon, 'currentColor', 15), label: VIEWS[k].label, count: cnt(counts[k]), ...extra });
-    const browse = (tab, icon, title, count='') => `<button class="nav browse" data-page="${tab}">${ic(icon)}<span class="lbl">${title}</span><span class="cnt">${count}</span>${ic('chev','currentColor',13)}</button>`;
-    h += row('notes',{count:''}) + row('daily',{label:'Today',icon:ic('today'),count:''});
-    h += '<div class="divider"></div>' + head('Pinned', hb('pinview','plus','Pin a view'));
+    h += row('notes') + row('daily') + row('favorites');
+    if (tplNb) h += navRow({kind:'notebook',id:tplNb,label:'Templates',icon:ic('tpl'),count:cnt(nTpl)});
+    h += row('reminders',{count:cnt(due)}) + row('trash');
+    h += '<div class="spacehead quickPins">' + hb('pinview','plus','Pin a view') + '</div>';
     h += pins().map(o => {
       const file = o.type === 'note', kind = file ? 'file' : o.kind || o.type;
       const icon = file ? (o.locked ? 'lock' : 'notes') : o.type === 'view' ? VIEWS[o.kind].icon : kind === 'tag' ? 'hash' : 'folder';
-      return navRow({kind,id:o.id,file,sc:true,more:true,drag:true,icon:ic(icon),label:file && o.locked ? 'Locked note' : o.title || 'Untitled'});
-    }).join('') || '<div class="muted">Pin notes, notebooks or tags from their menus.</div>';
-    h += '<div class="divider"></div>'+head('Library')+browse('notebooks','book','Notebooks',cnt(all('notebook').length))
-      +browse('tags','hash','Tags')+row('reminders',{count:due ? due : ''});
+      return navRow({kind,id:o.id,count:kind === 'notebook' ? cnt(nbCount(o.id)) : kind === 'tag' ? cnt(tagCount(o.id)) : undefined,file,sc:true,more:true,drag:true,icon:ic(icon),label:file && o.locked ? 'Locked note' : o.title || 'Untitled'});
+    }).join('');
   } else if (tab === 'notebooks') {
     const nbs = all('notebook');
     h += `<div class="spacehead droproot" data-drop-root><span class="lbl">Notebooks · ${nbs.length}</span>${hb('collapse','collapse','Collapse All')+hb('newnb','plus','New Notebook')}</div>
@@ -923,7 +929,11 @@ function renderSide() {
     const used = COLORS.filter(c => colC.has(c.id));
     h += used.map(c => navRow({ kind: 'color', id: c.id, icon: `<span class="dot" style="background:${c.hex}"></span>`, label: c.name, count: cnt(colC.get(c.id)) })).join('') || `<div class="muted">Give a note a color and it shows here.</div>`;
   }
-  if (tab !== 'home') h = `<button class="nav" data-page="home">${ic('chevL')} Home</button>` + h;
+  for (const button of sidebarTabs.children) {
+    const selected = button.dataset.page === tab;
+    button.classList.toggle('on',selected);
+    button.setAttribute('aria-pressed',String(selected));
+  }
   const root = $('#sidescroll');
   const finding = root.querySelector('.nbSearch input:focus');
   const filter = root.querySelector('.nbSearch input')?.value;
@@ -941,12 +951,9 @@ function renderSide() {
     search.oninput();
     if (finding) { search.focus({preventScroll:true}); search.setSelectionRange(finding.selectionStart,finding.selectionEnd); }
   }
-  $('#sideTrash').classList.toggle('on',view.kind === 'trash');
   renderCal();
 }
 $('#sidescroll').addEventListener('click', e => {
-  const page = e.target.closest('[data-page]');
-  if (page) return sidePage(page.dataset.page);
   const a = e.target.closest('.spacehead [data-act]');
   if (a) {
     if (a.dataset.act === 'pinview') return menu(a, [
@@ -1415,6 +1422,7 @@ function setRtab(t) {
 
 function renderPeriodBar(n) {
   const bar = $('#periodBar');
+  bar.classList.toggle('dated', !!(n?.daily || n?.period));
   if (historyOrigin && historyOrigin.target !== n?.id) { historyOrigin = null; renderFlash(); }
   bar.replaceChildren();
   if (!n || n.deletedAt) return;
@@ -1422,6 +1430,7 @@ function renderPeriodBar(n) {
     const back = document.createElement('button'); back.textContent = '‹ Return'; back.onclick = returnToOrigin;
     bar.append(back);
   }
+  if (PHONE) return; // Date navigation lives in the right sidebar.
   const p = n.period;
   if (!n.daily && !PERIODS[p]) return;
   const d = n.daily ? keyDate(n.daily) : periodDate(p,n.pkey);
@@ -2053,11 +2062,10 @@ async function select(id) {
 }
 // Opening a note changes only which sidebar rows are lit and the calendar's marks, so redraw just those.
 function markSide() {
-  const today = items.get(sel)?.daily === dayKey(new Date());
   for (const b of document.querySelectorAll('#sidescroll .nav')) {
     const { kind, id } = b.dataset;
     if (kind === 'file') b.classList.toggle('on', id === sel);
-    else if (kind === 'daily' && !('sc' in b.dataset)) b.classList.toggle('on', today);
+    else if (kind === 'daily' && !('sc' in b.dataset)) b.classList.toggle('on', view.kind === 'daily');
   }
   if ($('#app').classList.contains('calopen')) renderCal();
 }
@@ -3477,7 +3485,7 @@ async function openSettings(pane) {
   const look = s.theme || 'folio', mode = s.mode || 'system';
   const panes = [
     ['general', 'General', 'gear', `
-  ${line('Homepage', 'Where Alcove opens after you unlock it', opt('s_home', settings().homepage || 'notes', [['notes', 'Notes'], ['daily', 'Daily Notes'], ['favorites', 'Pinned Notes'], ...nbList.map(([v, l]) => [v, l])]))}
+  ${line('Homepage', 'Where Alcove opens after you unlock it', opt('s_home', settings().homepage || 'notes', [['notes', 'Notes'], ['daily', 'Daily Notes'], ['favorites', 'Favorites'], ...nbList.map(([v, l]) => [v, l])]))}
   ${line('Open on Start', 'The note Alcove opens for you, ready to type', opt('s_start', s.startOpen || 'daily', START_OPTS))}
   ${line('Note to Open', 'Search for the note Alcove opens', `<button type="button" class="btn npbtn" id="s_startfile">${esc(items.get(s.startFile)?.title || (s.startFile && items.get(s.startFile) ? 'Untitled' : 'No note chosen'))}</button>`, (s.startOpen || 'daily') === 'file' ? ' id="s_startfrow"' : ' id="s_startfrow" hidden')}
   ${line('Only the First Time Each Day', 'On: the first time you open Alcove each day. Later that day Alcove goes back to the note you had open. Off: every time you open or unlock Alcove, or come back to it after 10 minutes away.', sw('s_startonce', s.startOnce === true, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
@@ -4705,8 +4713,6 @@ $('#calbtn').innerHTML = ic('cal', 'currentColor', 16); $('#calclose').innerHTML
 $('#calbtn').onclick = () => setCal(!$('#app').classList.contains('calopen')); $('#calclose').onclick = () => setCal(false);
 $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
 $('#menu').innerHTML = ic('menu', 'currentColor', 18); $('#back').innerHTML = ic('back', 'currentColor', 18); $('#searchico').innerHTML = ic('search', 'currentColor', 15);
-$('#sideTrash').innerHTML = ic('trash')+' Trash';
-$('#sideTrash').onclick = () => go({kind:'trash'});
 $('#setbtn').onclick = () => { $('#app').classList.remove('sideopen'); openSettings(); }; $('#lockbtn').onclick = () => lock();
 $('#palbtn').innerHTML = ic('cmd', 'currentColor', 15); $('#palbtn').onclick = () => openPalette();
 $('#menu').onclick = () => $('#app').classList.toggle('sideopen');
@@ -4915,6 +4921,7 @@ function phoneBars() {
 }
 function phoneList() {
   const k = view.kind, fab = $('#tools #newnote, #tools #newrem, #tools #openshared');
+  $('#phoneCalendar').classList.toggle('hidden', k === 'notebook');
   $('#fabnew').hidden = !fab;
   $('#fabnew').innerHTML = ic(k === 'daily' ? 'today' : k === 'reminders' ? 'plus' : 'newnote','currentColor',23);
   $('#fabnew').setAttribute('aria-label', k === 'daily' ? 'Today' : k === 'reminders' ? 'New reminder' : 'New note');
@@ -4953,7 +4960,6 @@ if (PHONE) {
     + `<button class="ib" id="phundo" aria-label="Undo">${ic('undo', 'currentColor', 19)}</button>`
     + `<button class="ib" id="phredo" aria-label="Redo">${ic('redo', 'currentColor', 19)}</button>`
     + `<button class="ib" id="phtabs" aria-label="Open notes"><b>1</b></button>`
-    + `<button class="ib" id="phedpal" aria-label="Find or do anything">${ic('cmd', 'currentColor', 18)}</button>`
     + `<button class="ib" id="phmore" aria-label="Note options">${ic('vmore', 'currentColor', 19)}</button></span>`);
   // Undo and Redo keep the keyboard up: the tap doesn't take focus from the note.
   for (const c of ['undo', 'redo']) {
@@ -4962,7 +4968,6 @@ if (PHONE) {
     b.addEventListener('mousedown', e => e.preventDefault());
     b.onclick = () => { document.execCommand(c); phoneBars(); };
   }
-  $('#phedpal').innerHTML = ic('cal'); $('#phedpal').setAttribute('aria-label','Show calendar'); $('#phedpal').onclick = () => setCal(true);
   let barT = null; const later = () => { clearTimeout(barT); barT = setTimeout(phoneBars, 120); };
   $('#body').addEventListener('input', later); $('#title').addEventListener('input', later);
   document.addEventListener('selectionchange', later);
@@ -4980,19 +4985,47 @@ if (PHONE) {
     const n = items.get(sel); if (!n) return;
     const go = a => () => $(`#edicons [data-act=${a}]`)?.click();
     noteMenu(e.currentTarget, null, n.deletedAt ? [] : [
+      ...($('#tagin') ? [{ label: 'Add Tag…', act: () => {
+        const input = $('#tagin');
+        input.parentElement.classList.add('adding');
+        input.addEventListener('blur', () => $('#meta').classList.remove('adding'), {once:true});
+        input.focus();
+      }}] : []),
       { label: 'Notebooks…', icon: ic('folder', 'currentColor', 15), act: go('notebook') },
       { label: 'Color…', icon: ic('palette', 'currentColor', 15), act: go('color') },
       { label: 'Remind Me…', icon: ic('bell', 'currentColor', 15), act: go('remind') },
       { label: n.locked ? 'Vault…' : 'Lock in Vault', icon: ic('lock', 'currentColor', 15), act: go('lock') },
       { label: 'Insert Template…', icon: ic('tpl', 'currentColor', 15), act: go('tpl') },
       '-',
-      { label: 'Calendar', icon: ic('cal', 'currentColor', 15), act: () => { setRtab('cal'); setCal(true); } },
-      { label: 'Flashback', icon: ic('flash', 'currentColor', 15), act: () => { setRtab('flash'); setCal(true); } },
-      '-'
     ]);
   };
   // the formatting bar sits above the keyboard, under the note
   $('#edfoot').after($('#tb'));
+  // iOS changes the visible frame after focus, sometimes in several steps.
+  const scroller = $('#edscroll');
+  let frame, settle;
+  function revealCaret() {
+    const selection = getSelection();
+    if (document.activeElement !== body || !selection?.isCollapsed ||
+        !selection.rangeCount || !body.contains(selection.anchorNode)) return;
+    const box = scroller.getBoundingClientRect(), vv = window.visualViewport;
+    const top = Math.max(box.top, vv?.offsetTop || 0) + 12;
+    const bottom = Math.min(box.bottom, vv ? vv.offsetTop + vv.height : innerHeight) - 30;
+    const rect = caretBox();
+    if (!rect?.height || rect.height > bottom - top) return;
+    if (rect.bottom > bottom) scroller.scrollTop += Math.ceil(rect.bottom - bottom);
+    else if (rect.top < top) scroller.scrollTop -= Math.ceil(top - rect.top);
+  }
+  function scheduleReveal() {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(revealCaret);
+    clearTimeout(settle);
+    settle = setTimeout(revealCaret, 320);
+  }
+  body.addEventListener('focus', scheduleReveal);
+  body.addEventListener('click', scheduleReveal);
+  window.visualViewport?.addEventListener('resize', scheduleReveal);
+  new ResizeObserver(scheduleReveal).observe(scroller);
   // the top bar has no room for the notebook's path, so it sits above the title
   $('#title').insertAdjacentHTML('beforebegin', '<div id="phcrumb"></div>');
 }
