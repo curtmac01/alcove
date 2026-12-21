@@ -309,6 +309,12 @@ function showLock(mode) {
     $('#locktext').textContent = '';
     fields.innerHTML = `<button class="startbox" id="go"><span class="sbico">${ic('edit', 'currentColor', 20)}</span><span class="sbtxt"><b>Start Writing</b><small>Begin with today's page</small></span>${ic('chev', 'currentColor', 16)}</button>
       <div class="lklinks">${syncH() ? linkBtn('joinsync', 'I Have Notes on Another Device') : ''}${linkBtn('restore', 'Restore a Backup')}</div>`;
+    if (syncH()) syncStatus().then(st => {
+      if (!st?.cloudAvailable || lockMode !== 'setup' || !$('#joinsync') || $('#cloudrecover')) return;
+      $('#joinsync').insertAdjacentHTML('beforebegin', linkBtn('cloudrecover', 'Recover from iCloud Keychain'));
+      $('#cloudrecover').onclick = recoverLibrary;
+      $('#joinsync').textContent = 'Choose an Existing Sync Folder';
+    });
     if ($('#joinsync')) $('#joinsync').onclick = () => syncJoinFromLock();
     $('#restore').onclick = () => restoreFromStart();
     f.onsubmit = e => { e.preventDefault(); startFresh(); };
@@ -574,6 +580,7 @@ async function loadAll() {
 }
 
 function enterApp() {
+  void connectLibrary();
   bioAuto = false;
   $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#pw1') && ($('#pw1').value = ''); $('#pw2') && ($('#pw2').value = '');
@@ -3179,7 +3186,99 @@ async function updCheck(btn, note) {
 const syncH = () => window.webkit?.messageHandlers?.folioSync;
 async function syncCall(op) { const h = syncH(); if (!h) return null; return h.postMessage({ op }); }
 async function syncStatus() { try { return await syncCall('status'); } catch { return null; } }
+const cloudCall = (op, args = {}) => syncH().postMessage({ op, ...args });
+let cloudWorking = false;
+async function connectLibrary(enroll = false) {
+  if (!cipher || !syncH() || cloudWorking) return;
+  cloudWorking = true;
+  const active = cipher;
+  try {
+    const st = await syncStatus();
+    if (!st?.cloudAvailable || st.on || (!enroll && !st.cloudEnabled)) return;
+    if (enroll && !st.cloudEnabled) {
+      if (!await dialog({ title: 'Use iCloud?', text: 'Save encrypted notes and up to seven daily snapshots in iCloud Drive. Save a recovery key in iCloud Keychain. Enable both services on all your devices. Turning sync off leaves cloud copies in place.', ok: 'Use iCloud' })) return;
+    }
+    if (active !== cipher) return;
+    await flush();
+    if (active !== cipher) return;
+    if (!keyring.check) {
+      const upgraded = { ...keyring, check: await C.makeKeyCheck(active) };
+      if (active !== cipher) return;
+      await store.setMeta('keyring', upgraded);
+      keyring = upgraded;
+    }
+    if (active !== cipher || !(await C.keyFits(keyring, active)) || active !== cipher) throw Error('Unlock this library again.');
+    const raw = active.exportRaw();
+    let key;
+    try { key = C.b64e(raw); } finally { raw.fill(0); }
+    const result = await cloudCall(st.cloudEnabled ? 'cloudResume' : 'cloudEnroll', { key });
+    if (result.error) throw Error(result.error);
+    if (enroll) toast('iCloud sync enabled. Verify recovery on another device.');
+  } catch (e) { toast('iCloud paused. ' + (e.message || e)); }
+  finally { cloudWorking = false; }
+}
+
+async function recoverLibrary() {
+  if (cloudWorking || keyring || cipher || lockMode !== 'setup') return;
+  cloudWorking = true;
+  const fields = $('#lockfields');
+  fields.inert = true;
+  $('#lockmsg').textContent = 'Checking iCloud…';
+  let c;
+  try {
+    const response = await cloudCall('cloudRestore');
+    const ring = JSON.parse(response.ring);
+    const raw = C.b64d(response.key);
+    try { c = await C.makeCipher(ring.suite, raw); } finally { raw.fill(0); }
+    if (!(await C.keyFits(ring, c))) throw Error('The iCloud key does not match these notes.');
+    if (keyring || cipher || await store.getMeta('keyring') || (await store.all()).length) throw Error('This device already has notes.');
+    if (!await devH().postMessage({ op: 'save', key: response.key, presence: true })) throw Error('Device protection unavailable.');
+    try { await store.setMeta('keyring', ring); }
+    catch (e) {
+      if (!await store.getMeta('keyring')) await devForget();
+      throw e;
+    }
+    keyring = ring;
+    cipher = c;
+    await devStatus();
+    const st = await cloudCall('cloudEnroll', { key: response.key });
+    if (st.error || st.skipped || !(await store.all()).length) throw Error(st.error || 'Still downloading notes. Reopen Alcove to retry.');
+    await loadAll();
+    enterApp();
+  } catch (e) {
+    c?.wipe();
+    cipher = null;
+    if (keyring) showLock('device');
+    $('#lockmsg').textContent = String(e.message || e);
+  } finally { fields.inert = false; cloudWorking = false; }
+}
+
+async function cloudHistory() {
+  const active = cipher;
+  try {
+    const days = await cloudCall('cloudHistory');
+    if (!days.length || !active || active !== cipher) return toast('No snapshots available.');
+    const options = days.map(d => ({ value: String(d), label: new Date(d * 86400000).toISOString().slice(0, 10) }));
+    const choice = await dialog({ title: 'Daily snapshots', fields: [{ id: 'day', type: 'select', label: 'Date (UTC)', options }], ok: 'Browse' });
+    if (!choice || active !== cipher) return;
+    const backup = await cloudCall('cloudHistory', { day: Number(choice.day) });
+    const records = await verifiedBackupItems(backup, active);
+    const available = records.filter(o => o.type === 'note' && !o.locked && !items.get(o.id)?.locked);
+    if (active !== cipher || !available.length) return toast('No unlocked notes available.');
+    const pick = await dialog({ title: 'Restore a copy', text: 'Current notes stay unchanged. Locked notes are excluded.', fields: [{ id: 'note', type: 'select', label: 'Note', options: available.map(o => ({ value: o.id, label: o.title || 'Untitled' })) }], ok: 'Restore Copy' });
+    const note = available.find(n => n.id === pick?.note);
+    if (!note || active !== cipher || items.get(note.id)?.locked) return;
+    delete note.deletedAt;
+    await duplicateNote(note);
+    await flush();
+  } catch (e) { toast('Unable to restore snapshot. ' + (e.message || e)); }
+}
+
+addEventListener('online', () => connectLibrary());
+addEventListener('focus', () => connectLibrary());
 function syncLine(st) {
+  if (st?.cloudEnabled && !st.on) return 'iCloud paused. Unlock and retry to reconnect.';
+  if (st?.cloudEnabled && st.on && !st.error && !st.skipped) return 'Encrypted iCloud Drive sync on. Check recovery on another device.';
   if (!st?.on) return 'Keep your notes the same on your Mac and iPhone. Notes stay encrypted in iCloud.';
   if (st.error) return `Couldn't sync: ${st.error}`;
   const when = st.last ? (Date.now() - st.last < 60000 ? 'just now' : rel(st.last).toLowerCase()) : '';
@@ -3529,7 +3628,9 @@ async function openSettings(pane) {
 `],
     ['data', 'Data', 'dl', `
   ${line('Keep Deleted Notes For', 'Then they are removed from Trash', opt('s_td', s.trashDays, [[1, '1 day'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'Never']]))}
-  ${sy ? line('iCloud Drive Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
+  ${sy?.cloudAvailable && !sy.on ? line('Automatic iCloud Sync', 'Encrypted notes, daily snapshots and Keychain recovery.', '<button type="button" class="btn" id="s_cloud">Connect</button>') : ''}
+  ${sy?.cloudEnabled && sy.on ? line('Daily snapshots', 'Restore an unlocked note as a copy.', '<button type="button" class="btn" id="s_history">Browse</button>') : ''}
+  ${sy && (!sy.cloudEnabled || sy.on) ? line(sy.cloudEnabled ? 'iCloud Drive Sync' : 'Manual Folder Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
   ${line('Encrypted Backup', 'A copy of everything, still locked with your password', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_bk">Export</button><button type="button" class="btn" id="s_rs">Restore</button></span>')}
   ${line('All Notes as Markdown', 'Plain text, readable by anyone with the file', '<button type="button" class="btn" id="s_md">Export</button>')}
   ${line('Import Notes', 'From Day One, Journey, Diarium, Daylio, Evernote, Google Keep, Bear, Obsidian, Notesnook and more', '<button type="button" class="btn" id="s_nn">Import</button>')}
@@ -3723,6 +3824,8 @@ async function openSettings(pane) {
     $f('#s_vt').onchange = e => { s.vaultTimeout = +e.target.value; save(s); if (vaultC) armVault(); };
     $f('#s_td').onchange = e => { s.trashDays = +e.target.value; save(s); };
     $f('#s_bk').onclick = exportBackup;
+    if ($f('#s_cloud')) $f('#s_cloud').onclick = async () => { f.close(); await connectLibrary(true); openSettings('data'); };
+    if ($f('#s_history')) $f('#s_history').onclick = () => { f.close(); cloudHistory(); };
     if ($f('#s_syncon')) $f('#s_syncon').onclick = async () => { f.close(); if (await syncSetup()) openSettings('data'); };
     if ($f('#s_syncoff')) $f('#s_syncoff').onclick = async () => { f.close(); await syncOff(); openSettings('data'); };
     if ($f('#s_syncnow')) $f('#s_syncnow').onclick = async e => {

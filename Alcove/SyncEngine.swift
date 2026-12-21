@@ -32,6 +32,10 @@ final class SyncEngine {
     private let defaults = UserDefaults.standard
     /// The folder the person picked. Alcove's own folder is inside it (see syncFolder).
     private var root: URL?
+    private var cloudAccount: Data?
+    #if ALCOVE_CLOUD
+    private var cloudBusy = false
+    #endif
     /// A folder picked in the Open panel that sync hasn't started with yet.
     private var candidate: URL?
     private var timer: Timer?
@@ -84,6 +88,10 @@ final class SyncEngine {
 
     func status() -> [String: Any] {
         var out: [String: Any] = ["on": root != nil, "busy": running]
+        #if ALCOVE_CLOUD
+        out["cloudAvailable"] = defaults.data(forKey: Self.bookmarkKey) == nil
+        out["cloudEnabled"] = defaults.string(forKey: Self.libraryKey) != nil
+        #endif
         if let root = root { out["folder"] = SyncEngine.displayPath(SyncEngine.syncFolder(in: root)) }
         if let d = lastSync { out["last"] = Int64(d.timeIntervalSince1970 * 1000) }
         if let e = lastError { out["error"] = e }
@@ -174,6 +182,11 @@ final class SyncEngine {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
             let mark = try SyncEngine.bookmark(url)
+            #if ALCOVE_CLOUD
+            guard cloudAccount == nil, !cloudBusy, defaults.string(forKey: Self.libraryKey) == nil else {
+                throw Failure(message: "Turn off automatic sync before choosing a folder.")
+            }
+            #endif
             if root != url { try db.forgetRemote() }
             defaults.set(mark, forKey: SyncEngine.bookmarkKey)
             root = url
@@ -189,6 +202,10 @@ final class SyncEngine {
 
     /// Stops syncing. Notes stay on this Mac and in the folder.
     func turnOff() {
+        #if ALCOVE_CLOUD
+        defaults.removeObject(forKey: Self.libraryKey)
+        cloudAccount = nil
+        #endif
         timer?.invalidate()
         timer = nil
         soon?.cancel()
@@ -239,6 +256,7 @@ final class SyncEngine {
             return
         }
         running = true
+        let identity = cloudAccount
         queue.async { [weak self] in
             guard let self = self else { return }
             var changed: [String] = []
@@ -248,7 +266,16 @@ final class SyncEngine {
             var unreadable = 0
             do {
                 // What a pass took in before a failure still reaches the interface, so no other version is dropped.
-                try self.pass(picked, changed: &changed, keyringChanged: &keyringChanged, conflicts: &conflicts, unreadableCount: &unreadable)
+                #if ALCOVE_CLOUD
+                if let identity = identity { try self.checkAccount(identity) }
+                #endif
+                try self.pass(picked, identity: identity, changed: &changed, keyringChanged: &keyringChanged, conflicts: &conflicts, unreadableCount: &unreadable)
+                #if ALCOVE_CLOUD
+                if let identity = identity, unreadable == 0 {
+                    try self.checkAccount(identity)
+                    try self.snapshot(picked)
+                }
+                #endif
             } catch {
                 failure = error.localizedDescription
             }
@@ -270,7 +297,7 @@ final class SyncEngine {
     }
 
     /// One sync pass: the keyring, then records from the folder, then this Mac's changes to the folder.
-    private func pass(_ picked: URL, changed: inout [String], keyringChanged: inout Bool, conflicts: inout [[String: String]], unreadableCount: inout Int) throws {
+    private func pass(_ picked: URL, identity: Data?, changed: inout [String], keyringChanged: inout Bool, conflicts: inout [[String: String]], unreadableCount: inout Int) throws {
         let scoped = picked.startAccessingSecurityScopedResource()
         defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
         let fm = FileManager.default
@@ -287,6 +314,10 @@ final class SyncEngine {
         if SyncEngine.exists(keyURL) {
             let remote = try readJSON(keyURL)
             if let v = remote["v"] as? String, let t = (remote["t"] as? NSNumber)?.int64Value {
+                #if ALCOVE_CLOUD
+                if identity != nil, let local = localKey,
+                   try !matchesLibrary(local, v) { throw cloudError("Cloud key mismatch. Sync paused.") }
+                #endif
                 if localKey == nil || t > localT {
                     if localKey != v { keyringChanged = true }
                     try db.setSyncedKeyring(v, time: t)
@@ -324,6 +355,9 @@ final class SyncEngine {
 
         // 3. This Mac's changes. A file that couldn't be read is left alone, so a newer copy there is never overwritten.
         for up in try db.pendingUploads() where !unreadable.contains(up.id) {
+            #if ALCOVE_CLOUD
+            if let identity = identity { try checkAccount(identity) }
+            #endif
             let url = records.appendingPathComponent(SyncEngine.fileName(for: up.id))
             var obj: [String: Any] = ["id": up.id, "t": up.t]
             if let rec = up.record { obj["rec"] = rec } else { obj["del"] = true }

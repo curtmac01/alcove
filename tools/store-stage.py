@@ -44,6 +44,11 @@ def stage(out):
                 raise ValueError("Review Mac package dependencies")
         if text.count(f"PRODUCT_BUNDLE_IDENTIFIER = {APP};") != 2:
             raise ValueError("Store identifier mismatch")
+        if not mac:
+            text = replace(text, 'DEVELOPMENT_TEAM = ' + TEAM + ';',
+                           'DEVELOPMENT_TEAM = ' + TEAM + ';\n\t\t\t\tCODE_SIGN_ENTITLEMENTS = AlcovePhone/Cloud.entitlements;', 2)
+        text = replace(text, "DEVELOPMENT_TEAM = " + TEAM + ";",
+                       "DEVELOPMENT_TEAM = " + TEAM + ';\n\t\t\t\tOTHER_SWIFT_FLAGS = "$(inherited) -D ALCOVE_CLOUD";', 2)
         pbx.write_text(text)
 
         folder = out / name
@@ -79,6 +84,17 @@ def stage(out):
                 raise ValueError("Mac sandbox required")
             entitlement.write_bytes(plistlib.dumps(ent))
         entry.write_text(swift)
+        container = "iCloud." + APP
+        entitlement = folder / ("Alcove.entitlements" if mac else "Cloud.entitlements")
+        ent = plistlib.loads(entitlement.read_bytes()) if mac else {}
+        ent.update({
+            "com.apple.developer.icloud-container-identifiers": [container],
+            "com.apple.developer.ubiquity-container-identifiers": [container],
+            "com.apple.developer.icloud-services": ["CloudDocuments"],
+        })
+        entitlement.write_bytes(plistlib.dumps(ent))
+        engine = folder / "SyncEngine.swift"
+        engine.write_text(engine.read_text() + "\n" + (ROOT / "tools/CloudLibrary.swift").read_text())
 
 
 if __name__ == "__main__":

@@ -303,6 +303,12 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         switch body["op"] as? String ?? "" {
         case "status":
             reply(sync.status(), nil)
+        #if ALCOVE_CLOUD
+        case "cloudHistory":
+            sync.cloudHistory(body, reply: reply)
+        case "cloudEnroll", "cloudRestore", "cloudResume":
+            sync.connectCloud(body, reply: reply)
+        #endif
         case "choose":
             sync.choose(window: webView.window) { result in
                 switch result {
