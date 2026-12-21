@@ -1882,6 +1882,7 @@ function rowHTML(n) {
 function renderList() {
   listEdits.clear();
   $('#listtitle').textContent = viewTitle();
+  $('#q').placeholder = view.kind === 'notes' ? 'Search all notes' : 'Search in ' + viewTitle();
   if (PHONE) queueMicrotask(phoneList);
   const tools = $('#tools');
   if (view.kind === 'reminders') return renderReminders();
@@ -4728,11 +4729,18 @@ function closePalette(keepFocus) {
 // ---------- render + shell ----------
 function renderAll() { renderSide(); renderList(); renderEditor(); renderTB(); }
 $('#setbtn').innerHTML = ic('gear', 'currentColor', 16);
+// Quick hover help on the Mac, since the system tooltip waits about a second to appear.
+if (!PHONE) { const tip = b => { if (b.title) { b.dataset.tip = b.title; b.removeAttribute('title'); } }; document.querySelectorAll('#tabs [data-tab], #setbtn, #sidesearch').forEach(tip); }
 document.querySelector('[data-tab=home]').innerHTML = ic('home', 'currentColor', 17);
 document.querySelector('[data-tab=notebooks]').innerHTML = ic('book', 'currentColor', 17);
 document.querySelector('[data-tab=tags]').innerHTML = ic('tag', 'currentColor', 17);
 $('#sidesearch').innerHTML = ic('search', 'currentColor', 17);
-$('#sidesearch').onclick = () => { const app = $('#app'); app.classList.remove('sideopen'); if (PHONE) app.classList.remove('editing'); $('#q').focus(); };
+// The sidebar search looks through every note, in every notebook, not just the open list.
+$('#sidesearch').onclick = async () => {
+  const app = $('#app'); if (view.kind !== 'notes') await go({ kind: 'notes' });
+  app.classList.remove('sideopen'); if (PHONE) app.classList.remove('editing');
+  $('#q').focus(); $('#q').select();
+};
 $('#calbtn').innerHTML = ic('cal', 'currentColor', 16); $('#calclose').innerHTML = ic('sidebarR', 'currentColor', 15);
 $('#calbtn').onclick = () => setCal(!$('#app').classList.contains('calopen')); $('#calclose').onclick = () => setCal(false);
 $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
@@ -4947,7 +4955,6 @@ function phoneList() {
   $('#phoneCalendar').classList.toggle('hidden', k === 'notebook');
   $('#fabnew').hidden = !fab;
   $('#fabnew').setAttribute('aria-label', k === 'daily' ? 'Today' : k === 'reminders' ? 'New reminder' : 'New note');
-  $('#q').placeholder = 'Search in ' + viewTitle();
   const icon = VIEWS[k]?.icon || (k === 'notebook' ? 'folder' : k === 'tag' ? 'hash' : null);
   $('#phico').innerHTML = k === 'color' ? `<span class="dot" style="background:${colorHex(view.id)};width:16px;height:16px"></span>` : icon ? ic(icon, 'currentColor', 22) : '';
 }
