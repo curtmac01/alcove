@@ -4731,7 +4731,6 @@ $('#calbtn').onclick = () => setCal(!$('#app').classList.contains('calopen')); $
 $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
 $('#menu').innerHTML = ic('menu', 'currentColor', 18); $('#back').innerHTML = ic('back', 'currentColor', 18); $('#searchico').innerHTML = ic('search', 'currentColor', 15);
 $('#setbtn').onclick = () => { $('#app').classList.remove('sideopen'); openSettings(); };
-$('#palbtn').innerHTML = ic('cmd', 'currentColor', 15); $('#palbtn').onclick = () => openPalette();
 $('#menu').onclick = () => $('#app').classList.toggle('sideopen');
 $('#back').onclick = async () => { if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); };
 // What Option and a letter type on a US Mac keyboard. When Option and a letter type something else (an @ on a German
