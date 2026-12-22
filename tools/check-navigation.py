@@ -97,6 +97,35 @@ def caltest():
 
 def run():
     page()
+    expect(t.input_value("#title") == "A Private Place to Think", "first-launch introduction")
+    intro = "A Private Place to Think"
+
+    def active(label):
+        labels = t.locator("#sidescroll .nav.on .lbl").all_text_contents()
+        expect(labels == [label], f"expected only {label} active, got {labels}")
+
+    active(intro)
+    expect(t.inner_text("#listtitle") == "Getting Started", "first launch opens Getting Started")
+
+    def shortcut():
+        c('.nav[data-kind=file]:has-text("A Private Place to Think")')
+        active(intro)
+        expect(t.inner_text("#listtitle") == "Getting Started" and t.input_value("#title") == intro, "shortcut opens owning notebook")
+
+    shortcut()
+    c('.nav[data-kind=reminders]:not([data-pin])')
+    active("Reminders")
+    shortcut()
+    c('.nav[data-kind=notebook]:has-text("Getting Started")')
+    active("Getting Started")
+    c('.nav[data-kind=daily]:not([data-pin])')
+    active("Today")
+    shortcut()
+    c("#body a.wikilink")
+    active("Today")
+    expect(t.inner_text("#listtitle") == "Daily", "intro link opens Daily")
+    c("#cal .cday.today")
+    t.wait_for_selector('#body :text("Open the calendar.")')
     seed()
     verify()
     t.hover('.memory:has-text("Snow at the cabin")')
@@ -189,6 +218,8 @@ def run():
         )
         expect(width >= 380, "editor at " + str(w) + " = " + str(width))
     page(390, 844, True)
+    c("#body a.wikilink")
+    t.wait_for_selector('#body :text("Open the calendar.")')
     seed()
     expect(t.is_visible("#phcrumb") and "Daily" in t.inner_text("#phcrumb"), "daily notebook path")
     expect(not t.is_visible("#phedpal") and not t.is_visible("#periodBar"), "quiet phone draft")
@@ -206,6 +237,9 @@ def run():
     t.keyboard.press("Escape")
     page(375, 812, True, "light")
     c("#back")
+    expect(t.inner_text("#listtitle") == "Getting Started", "back to introductory notebook")
+    c("#menu")
+    c(".nav[data-kind=notes]:not([data-pin])")
     c("#phoneCalendar")
     t.wait_for_timeout(300)
     expect(t.is_visible("#cal"), "light phone calendar")

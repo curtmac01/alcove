@@ -29,6 +29,77 @@ extension SyncEngine {
         SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined()
     }
 
+    // Discover both halves independently. A Drive placeholder without its Keychain
+    // entry (or the reverse) is a library in transit, never permission to seed over it.
+    private func visibleLibraries(_ base: URL) throws -> Set<String> {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.curtmac.alcove.recovery.v1",
+            kSecAttrSynchronizable as String: true,
+            kSecUseDataProtectionKeychain as String: true,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        var ids = Set<String>()
+        if status != errSecItemNotFound {
+            guard status == errSecSuccess, let entries = result as? [[String: Any]] else {
+                throw cloudError("Waiting for iCloud Keychain.")
+            }
+            for item in entries {
+                guard let id = item[kSecAttrAccount as String] as? String else {
+                    throw cloudError("Waiting for the library identifier.")
+                }
+                ids.insert(id)
+            }
+        }
+        let documents = base.appendingPathComponent("Documents", isDirectory: true)
+        do {
+            for entry in try FileManager.default.contentsOfDirectory(atPath: documents.path) {
+                let id = entry.hasPrefix(".") && entry.hasSuffix(".icloud") ? String(entry.dropFirst().dropLast(7)) : entry
+                if id.count == 64 && id.allSatisfy({ $0.isHexDigit }) { ids.insert(id) }
+            }
+        } catch CocoaError.fileReadNoSuchFile {
+            // iCloud creates Documents lazily for a new container.
+        }
+        return ids
+    }
+
+    // Discovery never sends a key or note to the UI before authentication.
+    func probeCloud(reply: @escaping (Any?, String?) -> Void) {
+        guard root == nil, !cloudBusy, !running, defaults.data(forKey: Self.bookmarkKey) == nil else {
+            reply(nil, "Sync is already active."); return
+        }
+        let pending = defaults.bool(forKey: Self.restorePending) || defaults.string(forKey: Self.libraryKey) != nil
+        queue.async {
+            do {
+                let saved = try self.account()
+                if let prior = self.defaults.data(forKey: Self.accountKey) { try self.checkAccount(prior) }
+                guard let base = FileManager.default.url(forUbiquityContainerIdentifier: Self.containerID) else {
+                    throw self.cloudError("iCloud Drive is unavailable.")
+                }
+                let ids = try self.visibleLibraries(base)
+                try self.checkAccount(saved)
+                guard ids.count <= 1 else {
+                    DispatchQueue.main.async { reply("conflict", nil) }; return
+                }
+                let state = pending || !ids.isEmpty ? "restore" : "empty"
+                DispatchQueue.main.async {
+                    // Bind this setup to the account that was inspected, even if the
+                    // account changes while the device authentication prompt is open.
+                    do {
+                        try self.checkAccount(saved)
+                        self.defaults.set(saved, forKey: Self.accountKey)
+                        reply(state, nil)
+                    } catch { reply(nil, error.localizedDescription) }
+                }
+            } catch {
+                DispatchQueue.main.async { reply(pending ? "restore" : "unavailable", nil) }
+            }
+        }
+    }
+
     // Separate account per library. Concurrent first launches must never overwrite each other's keys.
     private func recoveryKey(enroll key: Data?, expected: String? = nil) throws -> Data {
         var query: [String: Any] = [
@@ -77,6 +148,7 @@ extension SyncEngine {
         let restoring = body["op"] as? String == "cloudRestore"
         let resume = body["op"] as? String == "cloudResume"
         let supplied = (body["key"] as? String).flatMap { Data(base64Encoded: $0) }
+        let automatic = body["automatic"] as? Bool == true
         let finish: (Any?, String?) -> Void = { value, error in
             self.cloudBusy = false
             reply(value, error)
@@ -98,6 +170,21 @@ extension SyncEngine {
                     } else {
                         guard local != nil, supplied?.count == 32 else { throw self.cloudError("Unlock your notes first.") }
                     }
+                    if !resume {
+                        let visible = try self.visibleLibraries(base)
+                        if restoring {
+                            guard visible.count == 1 else { throw self.cloudError("Waiting for a single iCloud library.") }
+                        } else if let supplied = supplied, !visible.isSubset(of: [self.libraryID(supplied)]) {
+                            throw self.cloudError("Another iCloud library was found. Your local notes are separate. Export a backup before changing devices.")
+                        }
+                    }
+                    if automatic {
+                        guard try self.db.getMeta("cloud.pending") == "true",
+                              self.defaults.data(forKey: Self.bookmarkKey) == nil else {
+                            throw self.cloudError("Automatic setup was turned off.")
+                        }
+                    }
+                    try self.checkAccount(saved)
                     let key = try self.recoveryKey(enroll: restoring || resume ? nil : supplied, expected: resume ? self.defaults.string(forKey: Self.libraryKey) : nil)
                     let id = self.libraryID(key)
                     if !restoring && (key != supplied || (resume && self.defaults.string(forKey: Self.libraryKey) != id)) {
@@ -119,6 +206,9 @@ extension SyncEngine {
                         }
                         return
                     }
+                    if !resume, !(try self.visibleLibraries(base)).isSubset(of: [id]) {
+                        throw self.cloudError("Multiple iCloud libraries detected. Sync paused.")
+                    }
                     if Self.exists(ringURL) {
                         let remote = try auth.open(self.readJSON(ringURL), scope: "keyring")
                         guard let ring = remote["v"] as? String, let local = local,
@@ -131,9 +221,13 @@ extension SyncEngine {
                         }
                         do {
                             try self.checkAccount(saved)
+                            if automatic, try self.db.getMeta("cloud.pending") != "true" {
+                                throw self.cloudError("Automatic setup was turned off.")
+                            }
                             if !resume { try self.db.forgetRemote() }
                             self.defaults.set(saved, forKey: Self.accountKey)
                             self.defaults.set(id, forKey: Self.libraryKey)
+                            if automatic { try self.db.setMeta("cloud.pending", "false") }
                             self.candidate = nil
                             self.cloudAccount = saved
                             self.root = url
@@ -244,6 +338,12 @@ extension SyncEngine {
         let id = folder.deletingLastPathComponent().lastPathComponent
         let key = try recoveryKey(enroll: nil, expected: id)
         guard id == libraryID(key) else { throw cloudError("Library changed. Sync paused.") }
+        // Two offline devices can each have seen an empty container. Pause both
+        // once the other identifier arrives instead of silently diverging.
+        let container = folder.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        guard try visibleLibraries(container).isSubset(of: [id]) else {
+            throw cloudError("Multiple iCloud libraries detected. Back up each device separately.")
+        }
         return CloudAuth(key)
     }
 

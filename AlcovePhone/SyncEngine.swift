@@ -94,6 +94,8 @@ final class SyncEngine {
         #if ALCOVE_CLOUD
         out["cloudAvailable"] = defaults.data(forKey: Self.bookmarkKey) == nil
         out["cloudEnabled"] = defaults.string(forKey: Self.libraryKey) != nil
+        out["cloudSetup"] = true
+        out["cloudPending"] = (try? db.getMeta("cloud.pending")) == "true"
         #endif
         if let root = root { out["folder"] = SyncEngine.displayPath(SyncEngine.syncFolder(in: root)) }
         if let d = lastSync { out["last"] = Int64(d.timeIntervalSince1970 * 1000) }
@@ -196,6 +198,7 @@ final class SyncEngine {
         pendingBatch = nil
         defaults.removeObject(forKey: Self.restorePending)
         defaults.removeObject(forKey: Self.libraryKey)
+        try? db.setMeta("cloud.pending", "false")
         cloudAccount = nil
         #endif
         timer?.invalidate()

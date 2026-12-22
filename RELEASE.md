@@ -22,6 +22,14 @@ Before approving this recovery release use a separate test Apple Account, two te
 
 The new automatic mode requires authenticated files. Do not point it at an earlier experimental cloud library. Keep the original devices, verify an independent export and plan migration first. A local Keychain write cannot confirm remote replication. Even a consistent cloud inventory can lag behind the latest edits. Snapshots share the same account and key.
 
+## Automatic setup checks
+
+Run `python3 tools/check-cloud-setup.py` with Playwright and Chromium installed. It uses synthetic libraries and in-memory stand-ins for Apple services. It also checks that an existing local library stays local on upgrade.
+
+On a test Apple Account enable iCloud Drive and Passwords & Keychain on both devices. Start with a fresh library on one device, choose Get Started and add a unique test note. After Drive and Keychain propagate, choose Get Started on the other fresh device. Verify the same note appears without duplicate starter notes and an edit syncs back. A local sync pass cannot confirm delivery to another device.
+
+Test offline creation separately. Confirm the local status banner appears, reconnect and check that sync retries. If a different library appears, keep both copies and export separate backups. Check Turn Off in Settings → Data during a pending retry and an active session, then relaunch and confirm it stays off. Do not erase a device to simulate a fresh install if it contains real notes.
+
 ## Internal TestFlight
 
 After explicit merge approval and a separate upload approval, use a clean checkout of current main on the signing Mac. Confirm the build number is unused on both platforms. Substitute that number for the example. Confirm privacy manifests, export compliance and signing before uploading.

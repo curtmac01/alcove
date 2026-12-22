@@ -298,26 +298,48 @@ function strength(pw) {
 let lockMode = '';
 const linkBtn = (id, label) => `<button type="button" class="btn lklink" id="${id}">${label}</button>`;
 const here = () => store?.native ? DEV : 'device';
-function showLock(mode) {
+function showRecoveryOptions() {
+  const sheet = document.createElement('dialog');
+  sheet.className = 'recovery-sheet';
+  sheet.setAttribute('aria-labelledby', 'recovery-title');
+  sheet.innerHTML = `<button class="dismiss" aria-label="Close" autofocus>${ic('x', 'currentColor', 22)}</button>
+    <h2 id="recovery-title">Find your notes</h2><p>How did you save them?</p>`;
+  const option = (icon, title, detail, action) => {
+    const button = document.createElement('button');
+    button.className = 'recovery-option';
+    button.innerHTML = `${ic(icon, 'var(--blue)', 22)}<span>${title}<small>${detail}</small></span>${ic('chev', 'var(--ink3)', 15)}`;
+    button.onclick = () => { sheet.close(); action(); };
+    sheet.append(button);
+    return button;
+  };
+  const cloud = option('lock', 'Recover from iCloud', 'Use iCloud Keychain to unlock synced notes.', recoverLibrary);
+  cloud.hidden = true;
+  option('folder', 'Choose a sync folder', 'Open a folder you set up manually.', syncJoinFromLock);
+  option('restore', 'Restore a backup', 'Select an encrypted backup file.', restoreFromStart);
+  sheet.querySelector('.dismiss').onclick = () => sheet.close();
+  sheet.onclose = () => sheet.remove();
+  document.body.append(sheet);
+  sheet.showModal();
+  syncStatus().then(status => { cloud.hidden = !status?.cloudAvailable; });
+}
+
+function showLock(mode, automatic = false) {
   lockMode = mode;
   $('#app').classList.add('hidden'); $('#lock').classList.remove('hidden');
   const f = $('#lockform'), fields = $('#lockfields'), msg = $('#lockmsg');
   msg.textContent = ''; f.onsubmit = e => e.preventDefault();
-  $('#lockfoot').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted and kept on this ${here()}` + (store.persistent ? '' : '<br>This browser blocked storage, so notes last only until you reload.');
+  const footer = mode === 'setup' ? 'Encrypted by default. Sync with your own iCloud.' : `Encrypted and kept on this ${here()}`;
+  $('#lockfoot').innerHTML = `${ic('shield', 'currentColor', 12)} ${footer}` + (store.persistent ? '' : '<br>This browser blocked storage, so notes last only until you reload.');
   if (mode === 'setup') {
     $('#locktitle').textContent = 'Welcome to Alcove';
     $('#locktext').textContent = '';
-    fields.innerHTML = `<button class="startbox" id="go"><span class="sbico">${ic('edit', 'currentColor', 20)}</span><span class="sbtxt"><b>Start Writing</b><small>Begin with today's page</small></span>${ic('chev', 'currentColor', 16)}</button>
-      <div class="lklinks">${syncH() ? linkBtn('joinsync', 'I Have Notes on Another Device') : ''}${linkBtn('restore', 'Restore a Backup')}</div>`;
-    if (syncH()) syncStatus().then(st => {
-      if (!st?.cloudAvailable || lockMode !== 'setup' || !$('#joinsync') || $('#cloudrecover')) return;
-      $('#joinsync').insertAdjacentHTML('beforebegin', linkBtn('cloudrecover', 'Recover from iCloud Keychain'));
-      $('#cloudrecover').onclick = recoverLibrary;
-      $('#joinsync').textContent = 'Choose an Existing Sync Folder';
-    });
-    if ($('#joinsync')) $('#joinsync').onclick = () => syncJoinFromLock();
-    $('#restore').onclick = () => restoreFromStart();
-    f.onsubmit = e => { e.preventDefault(); startFresh(); };
+    const protectedSetup = dev.available && dev.canPresence;
+    const icon = protectedSetup && dev.bio ? (BIO === 'Face ID' ? 'face' : 'fingerprint') : protectedSetup ? 'lock' : 'book';
+    const hint = protectedSetup ? `Use ${presenceWord()}` : dev.web ? 'A Private Place to Think' : 'Choose a password for your notes';
+    fields.innerHTML = `<button class="startbox" id="go"><span class="sbico">${ic(icon, 'currentColor', 22)}</span><span class="sbtxt"><b>Get Started</b><small>${esc(hint)}</small></span>${ic('chev', 'currentColor', 16)}</button>
+      ${linkBtn('restore', 'Restore from Backup')}`;
+    $('#restore').onclick = syncH() ? showRecoveryOptions : restoreFromStart;
+    f.onsubmit = e => { e.preventDefault(); startSetup(); };
     setTimeout(() => $('#go')?.focus(), 50);
     return;
   }
@@ -326,7 +348,7 @@ function showLock(mode) {
     $('#locktext').textContent = "It locks every note before it's saved. Nobody can reset it for you, so keep it somewhere safe.";
     fields.innerHTML = `<div class="pwwrap"><input class="field" id="pw1" type="password" placeholder="Password (8+ characters)" autocomplete="new-password" aria-label="Password"><button type="button" class="pweye" id="pweye" aria-label="Show password">Show</button></div>
       <div class="meter"><i id="meter"></i></div>
-      <button class="btn primary wide" id="go">Start Writing</button>${linkBtn('back', 'Back')}`;
+      <button class="btn primary wide" id="go">Continue</button>${linkBtn('back', 'Back')}`;
     $('#pweye').onclick = () => { const i = $('#pw1'), show = i.type === 'password'; i.type = show ? 'text' : 'password'; $('#pweye').textContent = show ? 'Hide' : 'Show'; $('#pweye').setAttribute('aria-label', show ? 'Hide password' : 'Show password'); i.focus(); };
     $('#back').onclick = () => showLock('setup');
     $('#pw1').oninput = e => { const s = strength(e.target.value); const m = $('#meter'); m.style.width = (s + 1) * 20 + '%'; m.style.background = ['#f2455f', '#ff8a3d', '#f5b80c', '#46b85a', '#2fb3a3'][s]; };
@@ -335,7 +357,7 @@ function showLock(mode) {
       const a = $('#pw1').value;
       if (a.length < 8) return msg.textContent = 'Use at least 8 characters.';
       busy(true, 'Setting up…');
-      try { const r = await C.createKeyring(a); await beginNew(r.keyring, r.cipher); setTimeout(offerBio, 900); }
+      try { const r = await C.createKeyring(a); await beginNew(r.keyring, r.cipher, automatic); setTimeout(offerBio, 900); }
       catch (err) { msg.textContent = err.message; } finally { busy(false); }
     };
     setTimeout(() => $('#pw1')?.focus(), 50);
@@ -388,10 +410,42 @@ async function saveProtectedDevice() {
   if (!dev.web && !dev.canPresence) return false;
   try { return await devSave(!dev.web); } catch { return false; }
 }
-async function startFresh() {
+// Only a new library opts in. Existing local libraries, manual folder users and
+// people who turned sync off must never be enrolled by an upgrade or unlock.
+let settingUp = false;
+async function startSetup() {
+  if (settingUp || cloudWorking || lockMode !== 'setup' || cipher || keyring) return;
+  settingUp = true;
+  const fields = $('#lockfields'), msg = $('#lockmsg');
+  fields.inert = true;
+  try {
+    const status = await syncStatus();
+    if (syncH() && !status) throw Error('Could not check for existing notes. Please try again.');
+    const automatic = !!(status?.cloudSetup && status.cloudAvailable && !status.on);
+    if (automatic) {
+      msg.textContent = 'Checking for your iCloud notes…';
+      const state = await cloudCall('cloudProbe');
+      if (state === 'conflict') throw Error('More than one iCloud library was found. Keep your original devices and back up each library.');
+      if (state === 'restore') {
+        if (!dev.canPresence) throw Error('Enable device authentication to recover your iCloud notes.');
+        return await recoverLibrary();
+      }
+      if (!['empty', 'unavailable'].includes(state) || status.cloudEnabled || dev.stored) {
+        throw Error('Unable to verify your existing library. Check iCloud Drive and Keychain, then try again.');
+      }
+    }
+    msg.textContent = '';
+    if (!dev.available || (!dev.web && !dev.canPresence)) {
+      showLock('pwsetup', automatic);
+      return;
+    }
+    await startFresh(automatic);
+  } catch (e) {
+    msg.textContent = String(e.message || e);
+  } finally { fields.inert = false; settingUp = false; }
+}
+async function startFresh(automatic) {
   const msg = $('#lockmsg');
-  await devStatus();
-  if (!dev.available || (!dev.web && !dev.canPresence)) return showLock('pwsetup');
   busy(true, 'Setting up…');
   let r = null, deviceSaved = false;
   try {
@@ -403,7 +457,7 @@ async function startFresh() {
       return;
     }
     deviceSaved = true;
-    await beginNew(r.keyring, r.cipher);
+    await beginNew(r.keyring, r.cipher, automatic);
   } catch (err) {
     // A later rendering error must never delete the only saved key.
     if (deviceSaved) {
@@ -417,13 +471,13 @@ async function startFresh() {
     msg.textContent = err?.message || String(err);
   } finally { busy(false); }
 }
-async function beginNew(kr, c) {
+async function beginNew(kr, c, automatic) {
   keyring = kr; cipher = c;
   await store.setMeta('keyring', keyring);
-  seed(); await flush();
-  // The first time, Alcove opens on today's page, which shows you around.
+  const welcome = seed(automatic); await flush();
+  if (automatic) await store.setMeta('cloud.pending', true);
   startInfo = {}; try { await store.setMeta('start', startInfo); } catch { /* storage may be blocked */ }
-  enterApp();
+  enterApp(welcome);
 }
 // After notes come from another device or a backup: keep Alcove's key on this device too, so it opens without the password.
 async function adoptDevice() {
@@ -434,7 +488,7 @@ async function adoptDevice() {
 // A new install keeps its data key on the device instead of asking for a password. The Mac and iPhone apps seal it with
 // the Secure Enclave (see DeviceKey.swift), optionally behind Touch ID or Face ID with the device's own password as a
 // fallback. In a browser it is kept in this browser's local storage, which is weaker. A password can be added later
-// (Settings > Security); sync and backups need one, since the device key never leaves the device.
+// (Settings > Security) for manual folder sync and backup files.
 const devH = () => window.webkit?.messageHandlers?.folioDevice;
 const WEB_KEY = 'alcove.devicekey';
 const NO_DEV = { available: false, stored: false, presence: false, canPresence: false, bio: false };
@@ -579,8 +633,8 @@ async function loadAll() {
   if (bad) toast(`${bad} record${bad > 1 ? 's' : ''} failed integrity checks and were skipped.`);
 }
 
-function enterApp() {
-  void connectLibrary();
+function enterApp(welcome = null) {
+  cloudNotice('');
   bioAuto = false;
   $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#pw1') && ($('#pw1').value = ''); $('#pw2') && ($('#pw2').value = '');
@@ -596,12 +650,16 @@ function enterApp() {
   if (settings().calOpen === undefined) settings().calOpen = innerWidth > 1000;
   setCal(!PHONE && innerWidth >= 1280 && settings().calOpen);
   view = homeView(); sel = null; tabs = []; act = -1; q = ''; $('#q').value = '';
-  const opened = quickDaily();
+  // Only a freshly seeded library opens the introduction. Keep the keyboard out of the way.
+  if (welcome) { view = noteView(welcome); sel = welcome.id; }
+  const opened = !welcome && quickDaily();
   if (!store.persistent) $('#list').insertAdjacentHTML('afterbegin', '<div id="banner">Storage is blocked in this browser, so notes vanish when you reload. Export an encrypted backup from Settings to keep them.</div>');
   renderAll(); lastActive = Date.now();
-  if (opened) { $('#app').classList.add('editing'); if (!opened.n.locked) caretEnd(body); }
+  void connectLibrary();
+  if (welcome || opened) $('#app').classList.add('editing');
+  if (opened && !opened.n.locked) caretEnd(body);
   clearInterval(ticker); ticker = setInterval(tick, 10000); tick(); retireLeaflets();
-  startNote(false, !!opened).then(resumeSettings);
+  startNote(false, !!welcome || !!opened).then(resumeSettings);
   setTimeout(() => { if (cipher) gcFiles(); }, 5000);
 }
 
@@ -639,6 +697,7 @@ function tick() {
   if (!cipher || !s) return;
   if (s.autolock && !noLock() && Date.now() - lastActive > s.autolock * 60000) return lock(true);
   keepStart();
+  if (Date.now() >= nextCloudCheck) void connectLibrary();
   const now = Date.now();
   for (const r of all('reminder')) {
     if (r.done || r.at > now || r.firedAt === r.at) continue;
@@ -687,34 +746,39 @@ const PREV_WELCOME = `<p>Folio is a private place for your notes. Everything you
 const OLD_IDEAS = `<p>A few things I want to try this month:</p><ul class="checklist"><li data-checked="false">Kettlebell complex, three rounds</li><li data-checked="false">Read the FAIR book chapter on loss magnitude</li><li data-checked="false">Sketch the camper wiring diagram</li></ul><p>Sample note. Delete it whenever you like.</p>`;
 const OLD_DAILY = `<p>This is today's daily note. Click any day in the calendar to open or start that day's note.</p><ul class="checklist"><li data-checked="false">Write three things on my mind</li></ul>`;
 
-// A new install opens on today's page, which shows Alcove around: the calendar, a checklist, a link, tags and ⌘K.
+// New libraries open the privacy note with a link to the first daily page.
 // Beside it, Getting Started holds a note about privacy and three short examples, all marked example.
 // They're ordinary notes, so you delete them like any other. Daily Notes and Templates are made as usual.
 const exLink = (id, title) => `<a class="wikilink" data-note="${id}">${title}</a>`;
 function tourHTML(ids) {
-  const cal = PHONE
-    ? `<p>Swipe in from the right edge to see the calendar. It holds every day you write, so you can tap a date to look back or plan ahead. A small dot marks each day with a note, and the month and year at the top open pages of their own.</p>`
-    : `<p>The calendar beside this note holds every day you write. Click a date to look back or plan ahead. A small dot marks each day with a note, and the month and year at the top open pages of their own. Show or hide the calendar with the button at the top right.</p>`;
-  const find = PHONE
-    ? `<p>${tourFind()}, or to do almost anything: make a note, change the theme, open Settings. Start typing and Alcove finds it.</p>`
-    : `<p>Press <b>⌘K</b> to jump to any note, or to do almost anything: make a note, change the theme, open Settings. Start typing and Alcove finds it.</p>`;
-  return `<p>This is today's page. Each day begins with a clean one, ready for plans, passing thoughts and anything worth keeping. Tomorrow, a fresh page will be waiting.</p>
-<h2>Your days, side by side</h2>${cal}
-<h2>Things to do</h2><ul class="checklist"><li data-checked="true">Open Alcove</li><li data-checked="false">${PHONE ? 'Tap' : 'Click'} this box when it's done</li><li data-checked="false">Type <code>[]</code> and a space to start a checklist of your own</li></ul>
-<h2>Thoughts that connect</h2><p>Type <code>[[</code> to link one note to another. This one leads to ${exLink(ids.priv, 'A Private Place to Think')}, about how Alcove keeps your words yours.</p>
-<p>Tags gather related notes from any notebook. ${exLink(ids.trip, 'Weekend Away')} and ${exLink(ids.read, 'Reading List')} each carry one. Add your own in the tag field under a note's title, and find them all in the sidebar.</p>
-<h2>Anything, in a few keystrokes</h2>${find}
-<hr><p><i>That's all there is to it. Clear this page and make today yours. The examples live in Getting Started, and you can delete them whenever you like.</i></p>`;
+  const calendar = PHONE ? 'Swipe left from the right edge of the screen.' : 'Look on the right. If the calendar is hidden, click the calendar button at the top right.';
+  const templates = PHONE ? 'Go back to the note list and tap <b>⋮</b> at the top right.' : 'Press <b>⌘K</b> and type <b>template</b>.';
+  return `<p>Each day starts with a fresh page. Find past entries in the calendar.</p>
+<h2>One thing for today</h2>
+<p>What would make today a good day?</p><p><br></p>
+<h2>Try a few things</h2>
+<p>Check each box as you go.</p>
+<ul class="checklist">
+<li data-checked="false"><b>Open the calendar.</b> ${calendar} Write a plan on tomorrow’s page, then pick today’s date to return.</li>
+<li data-checked="false"><b>Make a packing list.</b> ${templates} Choose <b>New Note from Template</b>, then <b>Packing List</b>. Add one thing you always forget. Your template stays unchanged.</li>
+<li data-checked="false"><b>Link two notes.</b> On this page, type <code>[[</code> and choose your packing list. It’ll look like this link to ${exLink(ids.trip, 'Weekend Away')}.</li>
+</ul>
+<h2>Before you call it a day</h2>
+<p>What’s one small thing you want to remember?</p><p><br></p>
+<hr><p>Find ${exLink(ids.priv, 'A Private Place to Think')}, ${exLink(ids.read, 'Reading List')} and the other examples in <b>Getting Started</b>. This page is yours to edit.</p>`;
 }
-function privacyHTML() {
-  const open = dev.stored && dev.canPresence ? `Alcove can ask for ${presenceWord()} each time it opens. You choose in Settings, under Security.`
-    : dev.stored ? 'The key that opens Alcove never leaves this device.'
-    : 'Alcove opens only with your password.';
+function privacyHTML(automatic = false) {
+  const open = dev.stored && dev.presence ? `Unlock your notes with ${esc(presenceWord())}. There’s no new password to remember.`
+    : dev.stored ? 'You can change how you unlock Alcove in Settings → Security.'
+    : 'Keep your Alcove password safe. Nobody can reset it for you.';
+  const sync = automatic
+    ? 'Alcove uses your own iCloud Drive to sync encrypted notes and iCloud Keychain to recover them. On your other device, sign in to the same Apple Account, enable both services and choose <b>Get Started</b>.'
+    : 'You can set up sync between your Mac and iPhone in <b>Settings → Data</b>.';
   return `<p><b>al·cove</b> <i>noun</i><br>A small, sheltered space set back from a larger room.</p>
-<p>Alcove is that kind of space for your notes.</p>
-<ul><li>Your notes stay on your own devices. There's no account, no ads and no tracking.</li><li>Every note is encrypted when it's saved.</li><li>iCloud sync moves your notes between your Mac and iPhone, still encrypted, so Apple can't read them.</li><li>The vault gives any note a second password.</li><li>${open}</li></ul>
-<p>If you add a password for sync or backups, keep it somewhere safe. Nobody can reset it for you.</p>
-<hr><p><i>Your thoughts should be safe, secure and yours alone. Welcome to your alcove.</i></p>`;
+<p>Think of this as a quiet corner for a thought you’re still working out, a list for the weekend, or something you don’t want to forget.</p>
+<h2>Private by default</h2><p>Alcove encrypts each note as you write. ${open}</p>
+<p>${sync}</p>
+${automatic ? '<p>Check sync status or turn it off in <b>Settings → Data</b>.</p>' : ''}`;
 }
 // The privacy note's wording before December 15 (interface 31), to update copies nobody has edited.
 function oldPrivacyWords() {
@@ -743,7 +807,7 @@ const MEET_HTML = d => `<p><b>Date:</b> ${d}</p><p><b>Attendees:</b> Sam, Priya,
 <h2>Decisions</h2><ul><li>Beta goes out next Tuesday</li></ul>
 <h2>Action Items</h2><ul class="checklist"><li data-checked="false">Sam: fix the two beta bugs</li><li data-checked="false">Priya: draft the announcement</li><li data-checked="false">Jordan: line up five beta testers</li></ul>
 <p><i>Made from the Meeting Notes template. Use Insert Template on any note to start from one.</i></p>`;
-function seed() {
+function seed(automatic) {
   const now = Date.now(), today = dayKey(new Date()), ex = { example: true };
   const nbj = { id: C.uid(), type: 'notebook', title: 'Daily Notes', parentId: null, createdAt: now };
   const nbd = { id: C.uid(), type: 'notebook', title: 'Daily', parentId: nbj.id, createdAt: now };
@@ -753,14 +817,17 @@ function seed() {
   const tag = title => { const t = { id: C.uid(), type: 'tag', title, ...ex }; save(t); return t.id; };
   const [travel, reading, work] = ['travel', 'reading', 'work'].map(tag);
   const note = (title, html, extra) => { const n = blankNote({ title, html, text: htmlText(html), notebooks: [nbg.id], ...ex, ...extra }); save(n); return n; };
-  const priv = note('A Private Place to Think', privacyHTML(), { pinned: true, favorite: true, color: 'blue' });
+  const firstDay = blankNote({ title: dailyTitle(today), daily: today, notebooks: [nbd.id], ...ex });
+  const intro = privacyHTML(automatic) + `<h2>Start with today</h2><p>Open ${exLink(firstDay.id, firstDay.title)} and finish this thought.</p><blockquote>One thing on my mind today is…</blockquote>`;
+  const priv = note('A Private Place to Think', intro, { pinned: true, favorite: true, color: 'blue' });
   const trip = note('Weekend Away', TRIP_HTML, { tags: [travel], color: 'green' });
   const read = note('Reading List', READ_HTML, { tags: [reading], color: 'purple' });
   note('Team Check-In', MEET_HTML(fmtDate(new Date(), appDateFmt())), { tags: [work], color: 'orange' });
   const fri = new Date(); fri.setDate(fri.getDate() + ((5 - fri.getDay() + 7) % 7 || 7)); fri.setHours(9, 0, 0, 0);
   save({ id: C.uid(), type: 'reminder', done: false, noteId: trip.id, createdAt: now, title: 'Pack for the weekend', at: fri.getTime(), repeat: 'none', ...ex });
   const tour = tourHTML({ priv: priv.id, trip: trip.id, read: read.id });
-  save(blankNote({ title: dailyTitle(today), daily: today, html: tour, text: htmlText(tour), notebooks: [nbd.id], seedWords: wordsOf(tour), ...ex }));
+  save({ ...firstDay, html: tour, text: htmlText(tour), seedWords: wordsOf(tour) });
+  return priv;
 }
 const wordsOf = h => htmlText(h || '').replace(/\s+/g, ' ').trim();
 
@@ -830,10 +897,8 @@ const pad = d => 6 + Math.min(d, 6) * 14 + Math.max(0, d - 6) * 5;
 // Today is lit only while today's note is open from Today, not when it also shows in Notes or elsewhere.
 const todayOn = () => items.get(sel)?.daily === dayKey(new Date()) && (view.kind === 'daily' || (view.kind === 'notebook' && view.id === dailyNb()));
 function navRow({ kind, id, icon, label, count, depth = 0, chev, more, file, sc, drag, badge }) {
-  const on = file ? sel === id : view.kind === kind && (id == null || view.id === id || (sc && id === 'view:'+kind));
-  const active = kind === 'daily' && !sc ? todayOn() : on;
   const ch = chev === undefined ? '' : `<span class="chev${chev === 'open' ? ' open' : chev ? '' : ' none'}" data-chev>${ic('chev', 'currentColor', 12)}</span>`;
-  return `<button class="nav${file ? ' file' : ''}${active ? ' on' : ''}" data-kind="${kind}" ${id ? `data-id="${esc(id)}"` : ''}${sc ? ' data-sc' : ''} style="padding-left:${pad(depth)}px"${drag && !PHONE ? ' draggable="true"' : ''}>${ch}${icon ? `<span class="ico">${icon}</span>` : ''}<span class="lbl">${esc(label)}</span>${badge ? `<span class="badge" title="${esc(badge[1])}">${badge[0]}</span>` : ''}${count !== undefined && count !== '' ? `<span class="cnt">${count}</span>` : ''}${more ? `<span class="more" data-more role="button" aria-label="Options for ${esc(label)}">${ic('more', 'currentColor', 14)}</span>` : ''}</button>`;
+  return `<button class="nav${file ? ' file' : ''}" data-kind="${kind}" ${id ? `data-id="${esc(id)}"` : ''}${sc ? ' data-sc' : ''} style="padding-left:${pad(depth)}px"${drag && !PHONE ? ' draggable="true"' : ''}>${ch}${icon ? `<span class="ico">${icon}</span>` : ''}<span class="lbl">${esc(label)}</span>${badge ? `<span class="badge" title="${esc(badge[1])}">${badge[0]}</span>` : ''}${count !== undefined && count !== '' ? `<span class="cnt">${count}</span>` : ''}${more ? `<span class="more" data-more role="button" aria-label="Options for ${esc(label)}">${ic('more', 'currentColor', 14)}</span>` : ''}</button>`;
 }
 const head = (label, btns = '') => `<div class="spacehead"><span class="lbl">${label}</span>${btns}</div>`;
 const hb = (act, icon, label) => `<button class="ib" data-act="${act}" title="${label}" aria-label="${label}">${ic(icon, 'currentColor', 15)}</button>`;
@@ -934,6 +999,7 @@ function renderSide() {
     h += used.map(c => navRow({ kind: 'color', id: c.id, icon: `<span class="dot" style="background:${c.hex}"></span>`, label: c.name, count: cnt(colC.get(c.id)) })).join('') || `<div class="muted">Give a note a color and it shows here.</div>`;
   }
   $('#sidescroll').innerHTML = h;
+  markNavigation();
   $('#sidescroll').querySelectorAll('[data-sc]').forEach(b => b.dataset.pin = b.dataset.id);
   renderCal();
 }
@@ -957,7 +1023,7 @@ $('#sidescroll').addEventListener('click', e => {
   if (more && b.dataset.pin) return pinMenu(b);
   if (b.dataset.pin && id.startsWith('view:')) return go({kind});
   if (more) { e.stopPropagation(); return kind === 'notebook' ? notebookMenu(more, id) : tagMenu(more, id); }
-  if (kind === 'file') return openFromTree(id, b.closest('.kids')?.previousElementSibling?.dataset.id);
+  if (kind === 'file') return openNoteInNotebook(id);
   if (kind === 'notebook' && !('sc' in b.dataset) && e.target.closest('[data-chev]')) { setOpen(id, !isOpen(id)); return renderSide(); }
   go({ kind, id });
 });
@@ -1021,8 +1087,17 @@ $('#side').addEventListener('drop', async e => {
 });
 
 async function go(v) { await commitBody(); historyOrigin = null; dropBlankDaily(); view = v; q = ''; if (v.kind !== 'reminders' && !filtered().some(x => x.id === sel)) { sel = null; openLocked = null; } $('#q').value = ''; $('#app').classList.remove('sideopen'); renderAll(); }
-async function openFromTree(noteId, nbId) {
-  await commitBody(); dropBlankDaily(noteId); if (nbId) view = { kind: 'notebook', id: nbId };
+function noteView(note) {
+  const id = note.notebooks.find(nbExists);
+  return id ? { kind: 'notebook', id, shortcut: note.id } : { kind: 'notes', shortcut: note.id };
+}
+async function openNoteInNotebook(noteId) {
+  await commitBody();
+  const note = items.get(noteId);
+  if (!note || note.deletedAt) return;
+  historyOrigin = null;
+  dropBlankDaily(noteId);
+  view = noteView(note);
   q = ''; $('#q').value = ''; sel = noteId; openLocked = null;
   $('#app').classList.remove('sideopen'); renderAll(); $('#app').classList.add('editing');
 }
@@ -1162,7 +1237,7 @@ async function startNote(wake, opened) {
     // Only the First Time Each Day is off: then Alcove opens where Open on Start says, as on unlocking.
     if (wake && !first && (once || mode === 'home' || !awayLong)) return;
     m.day = today; try { await store.setMeta('start', m); } catch { /* storage may be blocked */ }
-    if (opened) return; // enterApp already opened today's note
+    if (opened) return; // enterApp already selected the initial note
     if (document.querySelector('#scrim, #palscrim')) return;
     const ok = id => { const n = id && items.get(id); return n && n.type === 'note' && !n.deletedAt ? n : null; };
     const show = async n => { view = homeView(); q = ''; $('#q').value = ''; await select(n.id); renderAll(); if (!n.locked) caretEnd(body); };
@@ -1537,6 +1612,10 @@ const PREV_STARTERS = [
 ];
 const H3 = t => `<h3>${t}</h3>`;
 const STARTER_TEMPLATES = [
+  ['Packing List', `<p><b>Destination</b> </p><p><b>Leaving</b> </p>
+<h2>Essentials</h2><ul class="checklist"><li data-checked="false">Wallet and ID</li><li data-checked="false">Phone charger</li><li data-checked="false">Medication</li></ul>
+<h2>Clothes and toiletries</h2><ul class="checklist"><li data-checked="false">A change of clothes</li><li data-checked="false">Comfortable shoes</li><li data-checked="false">Toothbrush and toothpaste</li></ul>
+<h2>Before I leave</h2><ul class="checklist"><li data-checked="false">Check the weather</li><li data-checked="false">Download tickets and directions</li></ul>`],
   ['Daily Note', `<p><b>{{date:dddd, MMMM D}}</b></p><h2>Plan</h2>${H3('Top 3')}<ul class="checklist">${B3}</ul>${H3('Notes')}<p><br></p><hr><h2>Review</h2>${H3('Grateful For')}<ul>${L1}</ul>${H3('End of Day')}<p><i>What went well? What would I change tomorrow?</i></p>`],
   ['Weekly Note', `<p><b>{{weekstart:MMM D}} to {{weekend:MMM D, YYYY}}</b></p><h2>Plan</h2>${H3('Top 3 This Week')}<ul class="checklist">${B3}</ul>${H3('Deadlines and Events')}<ul>${L1}</ul>${H3('Habits')}<ul class="checklist"><li data-checked="false">Workouts</li><li data-checked="false">Reading</li><li data-checked="false">Inbox zero on Friday</li></ul><hr><h2>Review</h2>${H3('Wins')}<ul>${L1}</ul>${H3("What Didn't Go to Plan")}<ul>${L1}</ul>${H3('Lessons')}<ul>${L1}</ul>${H3('Carry Over to Next Week')}<ul class="checklist">${B3}</ul>`],
   ['Monthly Note', `<p><b>{{date:MMMM YYYY}}</b></p><h2>Plan</h2>${H3('Focus for the Month')}<ul class="checklist">${B3}</ul>${H3('Goals to Move Forward')}<ul>${L1}</ul>${H3('Dates to Remember')}<ul>${L1}</ul><hr><h2>Review</h2>${H3('Highlights')}<ul>${L1}</ul>${H3('Progress on Goals')}<ul>${L1}</ul>${H3('Numbers Worth Tracking')}<ul><li>Workouts: </li><li>Books finished: </li><li>Savings: </li></ul>${H3('What to Change Next Month')}<ul>${L1}</ul>`],
@@ -1636,6 +1715,12 @@ function templateMenu(anchor, pick) {
 }
 let lastRange = null;
 document.addEventListener('selectionchange', () => { const s = getSelection(); if (s.rangeCount && body.contains(s.anchorNode)) lastRange = s.getRangeAt(0).cloneRange(); });
+async function newFromTemplate(id) {
+  // The regular + button in Daily Notes reopens today. A template needs its own note.
+  if (view.kind === 'daily') view = { kind: 'notes' };
+  await newNote();
+  await insertTemplate(id);
+}
 async function insertTemplate(id) {
   const n = items.get(sel); if (!n || n.deletedAt) return;
   if (n.locked && openLocked?.id !== n.id) return toast('Open the vault to edit this note.');
@@ -1882,7 +1967,7 @@ function renderList() {
       + (view.kind === 'daily' ? '' : `<button class="ib" id="tplnew" title="New Note from Template" aria-label="New note from a template">${ic('tpl', 'currentColor', 15)}</button>`))
       + `<button class="ib" id="newnote" title="${view.kind === 'daily' ? "Today's Note" : 'New Note'}" aria-label="${view.kind === 'daily' ? "Open today's note" : 'New note'}">${ic(view.kind === 'daily' ? 'today' : 'newnote', 'currentColor', 16)}</button>`;
   $('#newnote')?.addEventListener('click', () => newNote());
-  $('#tplnew')?.addEventListener('click', e => templateMenu(e.currentTarget, async id => { await newNote(); await insertTemplate(id); }));
+  $('#tplnew')?.addEventListener('click', e => templateMenu(e.currentTarget, newFromTemplate));
   $('#modeb')?.addEventListener('click', () => { settings().listMode = listMode() === 'list' ? 'cards' : 'list'; save(settings()); renderList(); });
   const sortOptions = () => {
     const s = settings(), byT = (s.sort || 'edited') === 'title';
@@ -1896,7 +1981,7 @@ function renderList() {
       ...['list', 'cards'].map(mode => ({ label: mode === 'list' ? 'List' : 'Cards', check: listMode() === mode,
         act: () => { settings().listMode = mode; save(settings()); renderList(); } })),
       ...(view.kind === 'daily' ? [] : ['-', ...sortOptions(), '-',
-        { label: 'New Note from Template…', act: () => templateMenu(anchor, async id => { await newNote(); await insertTemplate(id); }) }])
+        { label: 'New Note from Template…', act: () => templateMenu(anchor, newFromTemplate) }])
     ]);
   });
   $('#empty')?.addEventListener('click', emptyTrash);
@@ -2039,12 +2124,18 @@ async function select(id) {
   markSide(); renderEditor(); $('#app').classList.add('editing');
 }
 // Opening a note changes only which sidebar rows are lit and the calendar's marks, so redraw just those.
-function markSide() {
-  for (const b of document.querySelectorAll('#sidescroll .nav')) {
+function markNavigation() {
+  const rows = [...document.querySelectorAll('#sidescroll .nav')];
+  const shortcut = view.shortcut === sel && rows.find(b => b.dataset.kind === 'file' && b.dataset.id === sel);
+  const today = todayOn() && rows.find(b => b.dataset.kind === 'daily' && !('sc' in b.dataset));
+  const active = shortcut || today || rows.find(b => {
     const { kind, id } = b.dataset;
-    if (kind === 'file') b.classList.toggle('on', id === sel);
-    else if (kind === 'daily' && !('sc' in b.dataset)) b.classList.toggle('on', todayOn());
-  }
+    return kind === view.kind && (id ? id === view.id || id === 'view:' + kind : kind !== 'daily');
+  });
+  for (const b of rows) b.classList.toggle('on', b === active);
+}
+function markSide() {
+  markNavigation();
   if ($('#app').classList.contains('calopen')) renderCal();
 }
 function purge(id) { removeItem(id); for (const r of all('reminder').filter(r => r.noteId === id)) { r.noteId = null; save(r); } for (const v of all('version').filter(v => v.noteId === id)) removeItem(v.id); scheduleGC(); }
@@ -2518,7 +2609,9 @@ body.addEventListener('click', e => {
     e.preventDefault(); const t = items.get(wl.dataset.note);
     if (t?.type !== 'note') return toast('That note was deleted.');
     if (t.deletedAt) return toast('That note is in the Trash. Restore it to open the link.');
-    return (e.metaKey || e.ctrlKey) ? openInNewTab(t.id) : select(t.id);
+    if (e.metaKey || e.ctrlKey) return openInNewTab(t.id);
+    if (view.kind === 'notebook' && !t.notebooks.includes(view.id) && !t.deletedAt) return openNoteInNotebook(t.id);
+    return select(t.id);
   }
   const at = e.target.closest('a.attach[data-file], img[data-file]');
   if (at) { e.preventDefault(); return attachmentMenu(at, at.dataset.file); }
@@ -3180,26 +3273,56 @@ async function updCheck(btn, note) {
   else say(r.message || "Couldn't check for updates.");
 }
 
-// ---------- iCloud Drive sync (Mac app only) ----------
+// ---------- iCloud Drive sync ----------
 // The Mac app keeps a copy of every sealed record as its own small file in a folder you pick, and takes
 // in the files your other devices write there (see SyncEngine.swift). Notes stay encrypted in the folder.
 const syncH = () => window.webkit?.messageHandlers?.folioSync;
 async function syncCall(op) { const h = syncH(); if (!h) return null; return h.postMessage({ op }); }
 async function syncStatus() { try { return await syncCall('status'); } catch { return null; } }
 const cloudCall = (op, args = {}) => syncH().postMessage({ op, ...args });
-let cloudWorking = false;
+let cloudWorking = false, nextCloudCheck = Infinity;
+function cloudNotice(message) {
+  const banner = $('#cloudNotice');
+  banner.textContent = message;
+  banner.hidden = !message;
+  banner.onclick = () => openSettings('data');
+}
+function cloudState(st) {
+  if (!st?.cloudEnabled && !st?.cloudPending) {
+    nextCloudCheck = Infinity;
+    cloudNotice('');
+    return;
+  }
+  nextCloudCheck = Date.now() + 30000;
+  if (!navigator.onLine) cloudNotice('Offline · Changes stay on this device until you reconnect.');
+  else if (st.error) cloudNotice('iCloud paused · ' + st.error);
+  else if (st.skipped || !st.on) cloudNotice('iCloud sync paused · Open Data settings');
+  else cloudNotice('');
+}
 async function connectLibrary(enroll = false) {
-  if (!cipher || !syncH() || cloudWorking) return;
+  if (!cipher || !syncH() || cloudWorking || $('#app').classList.contains('hidden')) return;
   cloudWorking = true;
   const active = cipher;
   try {
     const st = await syncStatus();
-    if (!st?.cloudAvailable || st.on || (!enroll && !st.cloudEnabled)) return;
-    if (enroll && !st.cloudEnabled) {
+    if (active !== cipher) return;
+    if (!st) {
+      nextCloudCheck = Date.now() + 30000;
+      cloudNotice('Sync status unavailable · Retrying');
+      return;
+    }
+    cloudState(st);
+    const automatic = !!st.cloudPending && !st.cloudEnabled;
+    if (!st.cloudAvailable || st.on || (!enroll && !st.cloudEnabled && !automatic)) return;
+    if (automatic) {
+      if (!navigator.onLine) return;
+      cloudNotice('Connecting to iCloud…');
+    }
+    if (enroll && !automatic && !st.cloudEnabled) {
       if (!await dialog({ title: 'Use iCloud?', text: 'Save encrypted notes and up to seven daily snapshots in iCloud Drive. Save a recovery key in iCloud Keychain. Enable both services on all your devices. Turning sync off leaves cloud copies in place.', ok: 'Use iCloud' })) return;
     }
     if (active !== cipher) return;
-    await flush();
+    if (!await flush()) throw Error('Waiting for local changes to save.');
     if (active !== cipher) return;
     if (!keyring.check) {
       const upgraded = { ...keyring, check: await C.makeKeyCheck(active) };
@@ -3211,10 +3334,19 @@ async function connectLibrary(enroll = false) {
     const raw = active.exportRaw();
     let key;
     try { key = C.b64e(raw); } finally { raw.fill(0); }
-    const result = await cloudCall(st.cloudEnabled ? 'cloudResume' : 'cloudEnroll', { key });
+    if (active !== cipher) return;
+    const result = await cloudCall(st.cloudEnabled ? 'cloudResume' : 'cloudEnroll', { key, automatic });
+    if (active !== cipher) return;
+    cloudState(result);
     if (result.error || result.skipped) throw Error(result.error || 'Some files could not be verified.');
     if (enroll) toast('iCloud sync enabled. Verify recovery on another device.');
-  } catch (e) { toast('iCloud paused. ' + (e.message || e)); }
+  } catch (e) {
+    if (active !== cipher) return;
+    const reason = String(e.message || e);
+    nextCloudCheck = Date.now() + 60000;
+    cloudNotice('iCloud paused · ' + reason);
+    if (enroll) toast(reason);
+  }
   finally { cloudWorking = false; }
 }
 
@@ -3282,6 +3414,7 @@ async function cloudHistory() {
   } catch (e) { toast('Unable to restore snapshot. ' + (e.message || e)); }
 }
 
+addEventListener('offline', () => connectLibrary());
 addEventListener('online', () => connectLibrary());
 addEventListener('focus', () => connectLibrary());
 function syncLine(st) {
@@ -3414,7 +3547,7 @@ async function syncJoinFromLock() {
   let info;
   try { info = await chooseSyncFolder(); } catch (e) { msg.textContent = e?.message || String(e); return; }
   if (!info) return;
-  if (info.state !== 'existing' || !info.keyring) { msg.textContent = 'That folder has no Alcove notes yet. Choose Start Writing, then turn on sync in Settings, under Data.'; return; }
+  if (info.state !== 'existing' || !info.keyring) { msg.textContent = 'That folder has no Alcove notes yet. Choose Get Started, then turn on sync in Settings, under Data.'; return; }
   busy(true, 'Getting your notes…');
   try {
     await syncCall('start');
@@ -3534,9 +3667,14 @@ function renderSyncBar() {
 }
 
 async function syncOff() {
-  const v = await dialog({ title: 'Turn Off iCloud Drive Sync?', text: `Your notes stay on this ${DEV} and in the folder. Changes stop going between your devices.`, ok: 'Turn Off' });
+  const v = await dialog({ title: 'Turn Off iCloud Drive Sync?', text: `Your notes stay on this ${DEV}. Any copies already in iCloud stay there. New changes won’t sync.`, ok: 'Turn Off' });
   if (!v) return false;
-  await syncCall('off'); return true;
+  if (cloudWorking) { toast('Wait for the current iCloud check to finish, then try again.'); return false; }
+  try {
+    await store.setMeta('cloud.pending', false);
+    cloudState(await syncCall('off'));
+    return true;
+  } catch (e) { toast('Could not turn off sync. ' + (e.message || e)); return false; }
 }
 
 // ---------- settings ----------
@@ -3636,9 +3774,10 @@ async function openSettings(pane) {
 `],
     ['data', 'Data', 'dl', `
   ${line('Keep Deleted Notes For', 'Then they are removed from Trash', opt('s_td', s.trashDays, [[1, '1 day'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'Never']]))}
-  ${sy?.cloudAvailable && !sy.on ? line('Automatic iCloud Sync', 'Encrypted notes, daily snapshots and Keychain recovery.', '<button type="button" class="btn" id="s_cloud">Connect</button>') : ''}
+  ${sy?.cloudAvailable && !sy.on && (sy.cloudPending || sy.cloudEnabled) ? line('Automatic iCloud Sync', 'Not syncing yet. Your notes stay on this device while Alcove retries.', '<button type="button" class="btn" id="s_cloud">Retry</button><button type="button" class="btn" id="s_syncoff">Turn Off</button>') :
+    sy?.cloudAvailable && !sy.on ? line('Automatic iCloud Sync', 'Encrypted notes, daily snapshots and Keychain recovery.', '<button type="button" class="btn" id="s_cloud">Connect</button>') : ''}
   ${sy?.cloudEnabled && sy.on ? line('Daily snapshots', 'Restore an unlocked note as a copy.', '<button type="button" class="btn" id="s_history">Browse</button>') : ''}
-  ${sy && (!sy.cloudEnabled || sy.on) ? line(sy.cloudEnabled ? 'iCloud Drive Sync' : 'Manual Folder Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
+  ${sy && ((!sy.cloudEnabled && !sy.cloudPending) || sy.on) ? line(sy.cloudEnabled ? 'iCloud Drive Sync' : 'Manual Folder Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
   ${line('Encrypted Backup', 'A copy of everything, still locked with your password', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_bk">Export</button><button type="button" class="btn" id="s_rs">Restore</button></span>')}
   ${line('All Notes as Markdown', 'Plain text, readable by anyone with the file', '<button type="button" class="btn" id="s_md">Export</button>')}
   ${line('Import Notes', 'From Day One, Journey, Diarium, Daylio, Evernote, Google Keep, Bear, Obsidian, Notesnook and more', '<button type="button" class="btn" id="s_nn">Import</button>')}
@@ -4644,7 +4783,7 @@ function commandList() {
   // Notes
   add('new', 'New Note', 'Notes', () => newNote(), { icon: 'newnote' });
   add('newtab', 'New Note in New Tab', 'Notes', () => newNote(true), { icon: 'newnote' });
-  add('newtpl', 'New Note from Template…', 'Notes', null, { icon: 'tpl', sub: () => ({ ph: 'Pick a template', items: tpls().map(x => ({ ...x, run: async () => { await newNote(); await insertTemplate(x.run.id); } })) }) });
+  add('newtpl', 'New Note from Template…', 'Notes', null, { icon: 'tpl', sub: () => ({ ph: 'Pick a template', items: tpls().map(x => ({ ...x, run: () => newFromTemplate(x.run.id) })) }) });
   add('instpl', 'Insert Template…', 'Note', null, { icon: 'tpl', when: ed, sub: () => ({ ph: 'Pick a template', items: tpls().map(x => ({ ...x, run: () => insertTemplate(x.run.id) })) }) });
   add('blocks', 'Move Blocks', 'Note', () => arrangeBlocks(), { icon: 'chev', when: ed });
   add('clearfmt', 'Clear Formatting', 'Note', () => { body.focus(); run('removeFormat'); }, { icon: 'x', when: ed });
@@ -4923,7 +5062,12 @@ addEventListener('pagehide', () => keepSettingsPlace());
 // ---------- iPhone ----------
 // The iPhone app calls folioWake when Alcove comes back to the screen: lock if it was away too long, or offer Face ID.
 window.folioWake = () => {
-  if (cipher) { const s = settings(); if (s?.autolock && Date.now() - lastActive > s.autolock * 60000) lock(true); else startNote(true); return true; }
+  if (cipher) {
+    const s = settings();
+    if (s?.autolock && Date.now() - lastActive > s.autolock * 60000) lock(true);
+    else { void connectLibrary(); startNote(true); }
+    return true;
+  }
   if (keyring && $('#bio') && !document.querySelector('#scrim')) bioUnlock();
   return true;
 };
@@ -5096,9 +5240,9 @@ if (PHONE) {
   $('#list').insertAdjacentHTML('beforeend', `<div id="fabs"><button class="fab" id="fabnew" aria-label="New note">${ic('plus', 'currentColor', 28)}</button></div>`);
   $('#fabnew').onclick = () => $('#tools #newnote, #tools #newrem, #tools #openshared')?.click();
   $('#listmore').onclick = e => {
-    const k = view.kind, notes = !['trash', 'reminders', 'leaflets', 'daily'].includes(k);
+    const k = view.kind, notes = !['trash', 'reminders', 'leaflets'].includes(k);
     menu(e.currentTarget, [
-      ...(notes ? [{ label: 'New Note from Template…', icon: ic('tpl', 'currentColor', 15), act: () => templateMenu($('#listmore'), async id => { await newNote(); await insertTemplate(id); }) }] : []),
+      ...(notes ? [{ label: 'New Note from Template…', icon: ic('tpl', 'currentColor', 15), act: () => templateMenu($('#listmore'), newFromTemplate) }] : []),
       { label: "Today's Note", icon: ic('today', 'currentColor', 15), act: () => openDaily(dayKey(new Date())) },
       { label: 'Find or Do Anything…', icon: ic('search', 'currentColor', 15), act: () => openPalette() },
       ...(k === 'trash' && $('#empty') ? [{ label: 'Empty Trash', danger: true, act: emptyTrash }] : []),
