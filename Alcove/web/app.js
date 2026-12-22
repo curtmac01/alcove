@@ -651,7 +651,7 @@ function enterApp(welcome = null) {
   setCal(!PHONE && innerWidth >= 1280 && settings().calOpen);
   view = homeView(); sel = null; tabs = []; act = -1; q = ''; $('#q').value = '';
   // Only a freshly seeded library opens the introduction. Keep the keyboard out of the way.
-  if (welcome) sel = welcome.id;
+  if (welcome) { view = noteView(welcome); sel = welcome.id; }
   const opened = !welcome && quickDaily();
   if (!store.persistent) $('#list').insertAdjacentHTML('afterbegin', '<div id="banner">Storage is blocked in this browser, so notes vanish when you reload. Export an encrypted backup from Settings to keep them.</div>');
   renderAll(); lastActive = Date.now();
@@ -897,10 +897,8 @@ const pad = d => 6 + Math.min(d, 6) * 14 + Math.max(0, d - 6) * 5;
 // Today is lit only while today's note is open from Today, not when it also shows in Notes or elsewhere.
 const todayOn = () => items.get(sel)?.daily === dayKey(new Date()) && (view.kind === 'daily' || (view.kind === 'notebook' && view.id === dailyNb()));
 function navRow({ kind, id, icon, label, count, depth = 0, chev, more, file, sc, drag, badge }) {
-  const on = file ? sel === id : view.kind === kind && (id == null || view.id === id || (sc && id === 'view:'+kind));
-  const active = kind === 'daily' && !sc ? todayOn() : on;
   const ch = chev === undefined ? '' : `<span class="chev${chev === 'open' ? ' open' : chev ? '' : ' none'}" data-chev>${ic('chev', 'currentColor', 12)}</span>`;
-  return `<button class="nav${file ? ' file' : ''}${active ? ' on' : ''}" data-kind="${kind}" ${id ? `data-id="${esc(id)}"` : ''}${sc ? ' data-sc' : ''} style="padding-left:${pad(depth)}px"${drag && !PHONE ? ' draggable="true"' : ''}>${ch}${icon ? `<span class="ico">${icon}</span>` : ''}<span class="lbl">${esc(label)}</span>${badge ? `<span class="badge" title="${esc(badge[1])}">${badge[0]}</span>` : ''}${count !== undefined && count !== '' ? `<span class="cnt">${count}</span>` : ''}${more ? `<span class="more" data-more role="button" aria-label="Options for ${esc(label)}">${ic('more', 'currentColor', 14)}</span>` : ''}</button>`;
+  return `<button class="nav${file ? ' file' : ''}" data-kind="${kind}" ${id ? `data-id="${esc(id)}"` : ''}${sc ? ' data-sc' : ''} style="padding-left:${pad(depth)}px"${drag && !PHONE ? ' draggable="true"' : ''}>${ch}${icon ? `<span class="ico">${icon}</span>` : ''}<span class="lbl">${esc(label)}</span>${badge ? `<span class="badge" title="${esc(badge[1])}">${badge[0]}</span>` : ''}${count !== undefined && count !== '' ? `<span class="cnt">${count}</span>` : ''}${more ? `<span class="more" data-more role="button" aria-label="Options for ${esc(label)}">${ic('more', 'currentColor', 14)}</span>` : ''}</button>`;
 }
 const head = (label, btns = '') => `<div class="spacehead"><span class="lbl">${label}</span>${btns}</div>`;
 const hb = (act, icon, label) => `<button class="ib" data-act="${act}" title="${label}" aria-label="${label}">${ic(icon, 'currentColor', 15)}</button>`;
@@ -1001,6 +999,7 @@ function renderSide() {
     h += used.map(c => navRow({ kind: 'color', id: c.id, icon: `<span class="dot" style="background:${c.hex}"></span>`, label: c.name, count: cnt(colC.get(c.id)) })).join('') || `<div class="muted">Give a note a color and it shows here.</div>`;
   }
   $('#sidescroll').innerHTML = h;
+  markNavigation();
   $('#sidescroll').querySelectorAll('[data-sc]').forEach(b => b.dataset.pin = b.dataset.id);
   renderCal();
 }
@@ -1024,7 +1023,7 @@ $('#sidescroll').addEventListener('click', e => {
   if (more && b.dataset.pin) return pinMenu(b);
   if (b.dataset.pin && id.startsWith('view:')) return go({kind});
   if (more) { e.stopPropagation(); return kind === 'notebook' ? notebookMenu(more, id) : tagMenu(more, id); }
-  if (kind === 'file') return openFromTree(id, b.closest('.kids')?.previousElementSibling?.dataset.id);
+  if (kind === 'file') return openNoteInNotebook(id);
   if (kind === 'notebook' && !('sc' in b.dataset) && e.target.closest('[data-chev]')) { setOpen(id, !isOpen(id)); return renderSide(); }
   go({ kind, id });
 });
@@ -1088,8 +1087,17 @@ $('#side').addEventListener('drop', async e => {
 });
 
 async function go(v) { await commitBody(); historyOrigin = null; dropBlankDaily(); view = v; q = ''; if (v.kind !== 'reminders' && !filtered().some(x => x.id === sel)) { sel = null; openLocked = null; } $('#q').value = ''; $('#app').classList.remove('sideopen'); renderAll(); }
-async function openFromTree(noteId, nbId) {
-  await commitBody(); dropBlankDaily(noteId); if (nbId) view = { kind: 'notebook', id: nbId };
+function noteView(note) {
+  const id = note.notebooks.find(nbExists);
+  return id ? { kind: 'notebook', id, shortcut: note.id } : { kind: 'notes', shortcut: note.id };
+}
+async function openNoteInNotebook(noteId) {
+  await commitBody();
+  const note = items.get(noteId);
+  if (!note || note.deletedAt) return;
+  historyOrigin = null;
+  dropBlankDaily(noteId);
+  view = noteView(note);
   q = ''; $('#q').value = ''; sel = noteId; openLocked = null;
   $('#app').classList.remove('sideopen'); renderAll(); $('#app').classList.add('editing');
 }
@@ -2116,12 +2124,18 @@ async function select(id) {
   markSide(); renderEditor(); $('#app').classList.add('editing');
 }
 // Opening a note changes only which sidebar rows are lit and the calendar's marks, so redraw just those.
-function markSide() {
-  for (const b of document.querySelectorAll('#sidescroll .nav')) {
+function markNavigation() {
+  const rows = [...document.querySelectorAll('#sidescroll .nav')];
+  const shortcut = view.shortcut === sel && rows.find(b => b.dataset.kind === 'file' && b.dataset.id === sel);
+  const today = todayOn() && rows.find(b => b.dataset.kind === 'daily' && !('sc' in b.dataset));
+  const active = shortcut || today || rows.find(b => {
     const { kind, id } = b.dataset;
-    if (kind === 'file') b.classList.toggle('on', id === sel);
-    else if (kind === 'daily' && !('sc' in b.dataset)) b.classList.toggle('on', todayOn());
-  }
+    return kind === view.kind && (id ? id === view.id || id === 'view:' + kind : kind !== 'daily');
+  });
+  for (const b of rows) b.classList.toggle('on', b === active);
+}
+function markSide() {
+  markNavigation();
   if ($('#app').classList.contains('calopen')) renderCal();
 }
 function purge(id) { removeItem(id); for (const r of all('reminder').filter(r => r.noteId === id)) { r.noteId = null; save(r); } for (const v of all('version').filter(v => v.noteId === id)) removeItem(v.id); scheduleGC(); }
@@ -2595,7 +2609,9 @@ body.addEventListener('click', e => {
     e.preventDefault(); const t = items.get(wl.dataset.note);
     if (t?.type !== 'note') return toast('That note was deleted.');
     if (t.deletedAt) return toast('That note is in the Trash. Restore it to open the link.');
-    return (e.metaKey || e.ctrlKey) ? openInNewTab(t.id) : select(t.id);
+    if (e.metaKey || e.ctrlKey) return openInNewTab(t.id);
+    if (view.kind === 'notebook' && !t.notebooks.includes(view.id) && !t.deletedAt) return openNoteInNotebook(t.id);
+    return select(t.id);
   }
   const at = e.target.closest('a.attach[data-file], img[data-file]');
   if (at) { e.preventDefault(); return attachmentMenu(at, at.dataset.file); }
