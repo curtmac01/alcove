@@ -38,8 +38,28 @@ with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get('CHROMIUM'))
     for phone in (False, True):
         t = page(phone)
+        t.wait_for_selector('#restore')
+        assert t.inner_text('#restore') == 'Restore from Backup'
+        # Reopen first launch with the native sync bridge available.
+        t.add_init_script("window.webkit={messageHandlers:{folioSync:{postMessage:async()=>({cloudAvailable:!window.offline})}}}")
+        t.reload()
+        t.click('#restore')
+        t.wait_for_selector('dialog button:has-text("Recover from iCloud")')
+        assert t.locator('.recovery-option:visible').count() == 3
+        t.keyboard.press('Escape')
+        t.wait_for_selector('.recovery-sheet', state='detached')
+        t.evaluate('window.offline=true')
+        t.click('#restore')
+        assert t.locator('.recovery-option:visible').count() == 2
+        with t.expect_file_chooser() as chooser:
+            t.click('dialog button:has-text("Restore a backup")')
+        chooser.value.set_files([])
+        t.wait_for_selector('.recovery-sheet', state='detached')
+        t = page(phone)
         t.click('#go')
         t.wait_for_selector('#app:not(.hidden)')
+        sizes = t.evaluate("['title','body'].map(id => getComputedStyle(document.getElementById(id)).fontSize)")
+        assert sizes == (['28px', '15px'] if phone else ['26px', '14px']), sizes
         assert t.evaluate("qa.dateLocale('%%%')==='en-US' && qa.dateLocale('fr_CA')==='fr-CA'")
         t.reload()
         t.wait_for_selector('#app:not(.hidden)')

@@ -298,6 +298,31 @@ function strength(pw) {
 let lockMode = '';
 const linkBtn = (id, label) => `<button type="button" class="btn lklink" id="${id}">${label}</button>`;
 const here = () => store?.native ? DEV : 'device';
+function showRecoveryOptions() {
+  const sheet = document.createElement('dialog');
+  sheet.className = 'recovery-sheet';
+  sheet.setAttribute('aria-labelledby', 'recovery-title');
+  sheet.innerHTML = `<button class="dismiss" aria-label="Close" autofocus>${ic('x', 'currentColor', 22)}</button>
+    <h2 id="recovery-title">Find your notes</h2><p>How did you save them?</p>`;
+  const option = (icon, title, detail, action) => {
+    const button = document.createElement('button');
+    button.className = 'recovery-option';
+    button.innerHTML = `${ic(icon, 'var(--blue)', 22)}<span>${title}<small>${detail}</small></span>${ic('chev', 'var(--ink3)', 15)}`;
+    button.onclick = () => { sheet.close(); action(); };
+    sheet.append(button);
+    return button;
+  };
+  const cloud = option('lock', 'Recover from iCloud', 'Use iCloud Keychain to unlock synced notes.', recoverLibrary);
+  cloud.hidden = true;
+  option('folder', 'Choose a sync folder', 'Open a folder you set up manually.', syncJoinFromLock);
+  option('restore', 'Restore a backup', 'Select an encrypted backup file.', restoreFromStart);
+  sheet.querySelector('.dismiss').onclick = () => sheet.close();
+  sheet.onclose = () => sheet.remove();
+  document.body.append(sheet);
+  sheet.showModal();
+  syncStatus().then(status => { cloud.hidden = !status?.cloudAvailable; });
+}
+
 function showLock(mode) {
   lockMode = mode;
   $('#app').classList.add('hidden'); $('#lock').classList.remove('hidden');
@@ -308,15 +333,8 @@ function showLock(mode) {
     $('#locktitle').textContent = 'Welcome to Alcove';
     $('#locktext').textContent = '';
     fields.innerHTML = `<button class="startbox" id="go"><span class="sbico">${ic('edit', 'currentColor', 20)}</span><span class="sbtxt"><b>Start Writing</b><small>Begin with today's page</small></span>${ic('chev', 'currentColor', 16)}</button>
-      <div class="lklinks">${syncH() ? linkBtn('joinsync', 'I Have Notes on Another Device') : ''}${linkBtn('restore', 'Restore a Backup')}</div>`;
-    if (syncH()) syncStatus().then(st => {
-      if (!st?.cloudAvailable || lockMode !== 'setup' || !$('#joinsync') || $('#cloudrecover')) return;
-      $('#joinsync').insertAdjacentHTML('beforebegin', linkBtn('cloudrecover', 'Recover from iCloud Keychain'));
-      $('#cloudrecover').onclick = recoverLibrary;
-      $('#joinsync').textContent = 'Choose an Existing Sync Folder';
-    });
-    if ($('#joinsync')) $('#joinsync').onclick = () => syncJoinFromLock();
-    $('#restore').onclick = () => restoreFromStart();
+      ${linkBtn('restore', 'Restore from Backup')}`;
+    $('#restore').onclick = syncH() ? showRecoveryOptions : restoreFromStart;
     f.onsubmit = e => { e.preventDefault(); startFresh(); };
     setTimeout(() => $('#go')?.focus(), 50);
     return;
