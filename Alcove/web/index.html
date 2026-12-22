@@ -288,6 +288,7 @@ body.dnd-nb .dropspace.drop{border-color:var(--blue);background:var(--sel);box-s
 .cseg:hover{color:var(--ink);background:var(--hover)}
 .cseg:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #edbar .crumb{flex:1;color:var(--ink3);font-size:12.5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:flex;align-items:center;gap:4px;padding-left:4px}
+#cloudNotice{background:var(--fill);color:var(--ink);font-size:13px;padding:9px 15px;flex:none}
 #edscroll{flex:1;overflow-y:auto}
 #edwrap{max-width:var(--nw,720px);margin:0 auto;padding:18px 56px 120px}
 #title{width:100%;border:0;outline:none;background:none;font-family:var(--nfont,inherit);font-size:calc(26px * var(--ns,1));line-height:1.25;font-weight:600;letter-spacing:-.015em;padding:0;margin:0 0 8px}
@@ -860,6 +861,7 @@ html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-
         <div class="crumb" id="crumb"></div>
         <span id="edicons" style="display:flex;gap:1px;align-items:center"></span><span class="vsep"></span><button class="ib" id="calbtn" title="Show or Hide Calendar" aria-label="Show or hide calendar"></button>
       </div>
+    <button type="button" id="cloudNotice" aria-live="polite" hidden></button>
     <div id="edempty"><div><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/></svg><b>No note selected</b><span class="kbd">⌥ N</span> new note &nbsp;·&nbsp; <span class="kbd">⌥ D</span> today's note</div></div>
     <div id="edmain" class="hidden" style="display:flex;flex-direction:column;flex:1;overflow:hidden">
       <div id="edscroll"><div id="edwrap">

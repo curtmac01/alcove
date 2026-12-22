@@ -323,19 +323,23 @@ function showRecoveryOptions() {
   syncStatus().then(status => { cloud.hidden = !status?.cloudAvailable; });
 }
 
-function showLock(mode) {
+function showLock(mode, automatic = false) {
   lockMode = mode;
   $('#app').classList.add('hidden'); $('#lock').classList.remove('hidden');
   const f = $('#lockform'), fields = $('#lockfields'), msg = $('#lockmsg');
   msg.textContent = ''; f.onsubmit = e => e.preventDefault();
-  $('#lockfoot').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted and kept on this ${here()}` + (store.persistent ? '' : '<br>This browser blocked storage, so notes last only until you reload.');
+  const footer = mode === 'setup' ? 'Encrypted by default. Sync with your own iCloud.' : `Encrypted and kept on this ${here()}`;
+  $('#lockfoot').innerHTML = `${ic('shield', 'currentColor', 12)} ${footer}` + (store.persistent ? '' : '<br>This browser blocked storage, so notes last only until you reload.');
   if (mode === 'setup') {
     $('#locktitle').textContent = 'Welcome to Alcove';
     $('#locktext').textContent = '';
-    fields.innerHTML = `<button class="startbox" id="go"><span class="sbico">${ic('edit', 'currentColor', 20)}</span><span class="sbtxt"><b>Start Writing</b><small>Take a quick look around</small></span>${ic('chev', 'currentColor', 16)}</button>
+    const protectedSetup = dev.available && dev.canPresence;
+    const icon = protectedSetup && dev.bio ? (BIO === 'Face ID' ? 'face' : 'fingerprint') : protectedSetup ? 'lock' : 'book';
+    const hint = protectedSetup ? `Use ${presenceWord()}` : dev.web ? 'A Private Place to Think' : 'Choose a password for your notes';
+    fields.innerHTML = `<button class="startbox" id="go"><span class="sbico">${ic(icon, 'currentColor', 22)}</span><span class="sbtxt"><b>Get Started</b><small>${esc(hint)}</small></span>${ic('chev', 'currentColor', 16)}</button>
       ${linkBtn('restore', 'Restore from Backup')}`;
     $('#restore').onclick = syncH() ? showRecoveryOptions : restoreFromStart;
-    f.onsubmit = e => { e.preventDefault(); startFresh(); };
+    f.onsubmit = e => { e.preventDefault(); startSetup(); };
     setTimeout(() => $('#go')?.focus(), 50);
     return;
   }
@@ -344,7 +348,7 @@ function showLock(mode) {
     $('#locktext').textContent = "It locks every note before it's saved. Nobody can reset it for you, so keep it somewhere safe.";
     fields.innerHTML = `<div class="pwwrap"><input class="field" id="pw1" type="password" placeholder="Password (8+ characters)" autocomplete="new-password" aria-label="Password"><button type="button" class="pweye" id="pweye" aria-label="Show password">Show</button></div>
       <div class="meter"><i id="meter"></i></div>
-      <button class="btn primary wide" id="go">Start Writing</button>${linkBtn('back', 'Back')}`;
+      <button class="btn primary wide" id="go">Continue</button>${linkBtn('back', 'Back')}`;
     $('#pweye').onclick = () => { const i = $('#pw1'), show = i.type === 'password'; i.type = show ? 'text' : 'password'; $('#pweye').textContent = show ? 'Hide' : 'Show'; $('#pweye').setAttribute('aria-label', show ? 'Hide password' : 'Show password'); i.focus(); };
     $('#back').onclick = () => showLock('setup');
     $('#pw1').oninput = e => { const s = strength(e.target.value); const m = $('#meter'); m.style.width = (s + 1) * 20 + '%'; m.style.background = ['#f2455f', '#ff8a3d', '#f5b80c', '#46b85a', '#2fb3a3'][s]; };
@@ -353,7 +357,7 @@ function showLock(mode) {
       const a = $('#pw1').value;
       if (a.length < 8) return msg.textContent = 'Use at least 8 characters.';
       busy(true, 'Setting up…');
-      try { const r = await C.createKeyring(a); await beginNew(r.keyring, r.cipher); setTimeout(offerBio, 900); }
+      try { const r = await C.createKeyring(a); await beginNew(r.keyring, r.cipher, automatic); setTimeout(offerBio, 900); }
       catch (err) { msg.textContent = err.message; } finally { busy(false); }
     };
     setTimeout(() => $('#pw1')?.focus(), 50);
@@ -406,10 +410,42 @@ async function saveProtectedDevice() {
   if (!dev.web && !dev.canPresence) return false;
   try { return await devSave(!dev.web); } catch { return false; }
 }
-async function startFresh() {
+// Only a new library opts in. Existing local libraries, manual folder users and
+// people who turned sync off must never be enrolled by an upgrade or unlock.
+let settingUp = false;
+async function startSetup() {
+  if (settingUp || cloudWorking || lockMode !== 'setup' || cipher || keyring) return;
+  settingUp = true;
+  const fields = $('#lockfields'), msg = $('#lockmsg');
+  fields.inert = true;
+  try {
+    const status = await syncStatus();
+    if (syncH() && !status) throw Error('Could not check for existing notes. Please try again.');
+    const automatic = !!(status?.cloudSetup && status.cloudAvailable && !status.on);
+    if (automatic) {
+      msg.textContent = 'Checking for your iCloud notes…';
+      const state = await cloudCall('cloudProbe');
+      if (state === 'conflict') throw Error('More than one iCloud library was found. Keep your original devices and back up each library.');
+      if (state === 'restore') {
+        if (!dev.canPresence) throw Error('Enable device authentication to recover your iCloud notes.');
+        return await recoverLibrary();
+      }
+      if (!['empty', 'unavailable'].includes(state) || status.cloudEnabled || dev.stored) {
+        throw Error('Unable to verify your existing library. Check iCloud Drive and Keychain, then try again.');
+      }
+    }
+    msg.textContent = '';
+    if (!dev.available || (!dev.web && !dev.canPresence)) {
+      showLock('pwsetup', automatic);
+      return;
+    }
+    await startFresh(automatic);
+  } catch (e) {
+    msg.textContent = String(e.message || e);
+  } finally { fields.inert = false; settingUp = false; }
+}
+async function startFresh(automatic) {
   const msg = $('#lockmsg');
-  await devStatus();
-  if (!dev.available || (!dev.web && !dev.canPresence)) return showLock('pwsetup');
   busy(true, 'Setting up…');
   let r = null, deviceSaved = false;
   try {
@@ -421,7 +457,7 @@ async function startFresh() {
       return;
     }
     deviceSaved = true;
-    await beginNew(r.keyring, r.cipher);
+    await beginNew(r.keyring, r.cipher, automatic);
   } catch (err) {
     // A later rendering error must never delete the only saved key.
     if (deviceSaved) {
@@ -435,10 +471,11 @@ async function startFresh() {
     msg.textContent = err?.message || String(err);
   } finally { busy(false); }
 }
-async function beginNew(kr, c) {
+async function beginNew(kr, c, automatic) {
   keyring = kr; cipher = c;
   await store.setMeta('keyring', keyring);
-  const welcome = seed(); await flush();
+  const welcome = seed(automatic); await flush();
+  if (automatic) await store.setMeta('cloud.pending', true);
   startInfo = {}; try { await store.setMeta('start', startInfo); } catch { /* storage may be blocked */ }
   enterApp(welcome);
 }
@@ -451,7 +488,7 @@ async function adoptDevice() {
 // A new install keeps its data key on the device instead of asking for a password. The Mac and iPhone apps seal it with
 // the Secure Enclave (see DeviceKey.swift), optionally behind Touch ID or Face ID with the device's own password as a
 // fallback. In a browser it is kept in this browser's local storage, which is weaker. A password can be added later
-// (Settings > Security); sync and backups need one, since the device key never leaves the device.
+// (Settings > Security) for manual folder sync and backup files.
 const devH = () => window.webkit?.messageHandlers?.folioDevice;
 const WEB_KEY = 'alcove.devicekey';
 const NO_DEV = { available: false, stored: false, presence: false, canPresence: false, bio: false };
@@ -597,7 +634,7 @@ async function loadAll() {
 }
 
 function enterApp(welcome = null) {
-  void connectLibrary();
+  cloudNotice('');
   bioAuto = false;
   $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#pw1') && ($('#pw1').value = ''); $('#pw2') && ($('#pw2').value = '');
@@ -618,6 +655,7 @@ function enterApp(welcome = null) {
   const opened = !welcome && quickDaily();
   if (!store.persistent) $('#list').insertAdjacentHTML('afterbegin', '<div id="banner">Storage is blocked in this browser, so notes vanish when you reload. Export an encrypted backup from Settings to keep them.</div>');
   renderAll(); lastActive = Date.now();
+  void connectLibrary();
   if (welcome || opened) $('#app').classList.add('editing');
   if (opened && !opened.n.locked) caretEnd(body);
   clearInterval(ticker); ticker = setInterval(tick, 10000); tick(); retireLeaflets();
@@ -659,6 +697,7 @@ function tick() {
   if (!cipher || !s) return;
   if (s.autolock && !noLock() && Date.now() - lastActive > s.autolock * 60000) return lock(true);
   keepStart();
+  if (Date.now() >= nextCloudCheck) void connectLibrary();
   const now = Date.now();
   for (const r of all('reminder')) {
     if (r.done || r.at > now || r.firedAt === r.at) continue;
@@ -728,15 +767,18 @@ function tourHTML(ids) {
 <p>What’s one small thing you want to remember?</p><p><br></p>
 <hr><p>Find ${exLink(ids.priv, 'A Private Place to Think')}, ${exLink(ids.read, 'Reading List')} and the other examples in <b>Getting Started</b>. This page is yours to edit.</p>`;
 }
-function privacyHTML() {
-  const open = dev.stored && dev.canPresence ? `Alcove can ask for ${presenceWord()} each time it opens. You choose in Settings, under Security.`
-    : dev.stored ? 'This device can unlock your notes without a password.'
-    : 'Alcove opens only with your password.';
+function privacyHTML(automatic = false) {
+  const open = dev.stored && dev.presence ? `Unlock your notes with ${esc(presenceWord())}. There’s no new password to remember.`
+    : dev.stored ? 'You can change how you unlock Alcove in Settings → Security.'
+    : 'Keep your Alcove password safe. Nobody can reset it for you.';
+  const sync = automatic
+    ? 'Alcove uses your own iCloud Drive to sync encrypted notes and iCloud Keychain to recover them. On your other device, sign in to the same Apple Account, enable both services and choose <b>Get Started</b>.'
+    : 'You can set up sync between your Mac and iPhone in <b>Settings → Data</b>.';
   return `<p><b>al·cove</b> <i>noun</i><br>A small, sheltered space set back from a larger room.</p>
-<p>Alcove is that kind of space for your notes.</p>
-<ul><li>Your notes stay on your own devices. There's no account, no ads and no tracking.</li><li>Every note is encrypted when it's saved.</li><li>iCloud sync moves your notes between your Mac and iPhone, still encrypted, so Apple can't read them.</li><li>The vault gives any note a second password.</li><li>${open}</li></ul>
-<p>If you add a password for sync or backups, keep it somewhere safe. Nobody can reset it for you.</p>
-<hr><p><i>Your thoughts should be safe, secure and yours alone. Welcome to your alcove.</i></p>`;
+<p>Think of this as a quiet corner for a thought you’re still working out, a list for the weekend, or something you don’t want to forget.</p>
+<h2>Private by default</h2><p>Alcove encrypts each note as you write. ${open}</p>
+<p>${sync}</p>
+${automatic ? '<p>Check sync status or turn it off in <b>Settings → Data</b>.</p>' : ''}`;
 }
 // The privacy note's wording before December 15 (interface 31), to update copies nobody has edited.
 function oldPrivacyWords() {
@@ -765,7 +807,7 @@ const MEET_HTML = d => `<p><b>Date:</b> ${d}</p><p><b>Attendees:</b> Sam, Priya,
 <h2>Decisions</h2><ul><li>Beta goes out next Tuesday</li></ul>
 <h2>Action Items</h2><ul class="checklist"><li data-checked="false">Sam: fix the two beta bugs</li><li data-checked="false">Priya: draft the announcement</li><li data-checked="false">Jordan: line up five beta testers</li></ul>
 <p><i>Made from the Meeting Notes template. Use Insert Template on any note to start from one.</i></p>`;
-function seed() {
+function seed(automatic) {
   const now = Date.now(), today = dayKey(new Date()), ex = { example: true };
   const nbj = { id: C.uid(), type: 'notebook', title: 'Daily Notes', parentId: null, createdAt: now };
   const nbd = { id: C.uid(), type: 'notebook', title: 'Daily', parentId: nbj.id, createdAt: now };
@@ -776,7 +818,7 @@ function seed() {
   const [travel, reading, work] = ['travel', 'reading', 'work'].map(tag);
   const note = (title, html, extra) => { const n = blankNote({ title, html, text: htmlText(html), notebooks: [nbg.id], ...ex, ...extra }); save(n); return n; };
   const firstDay = blankNote({ title: dailyTitle(today), daily: today, notebooks: [nbd.id], ...ex });
-  const intro = privacyHTML() + `<h2>Start with today</h2><p>Open ${exLink(firstDay.id, firstDay.title)} to write your first line and try a few things.</p>`;
+  const intro = privacyHTML(automatic) + `<h2>Start with today</h2><p>Open ${exLink(firstDay.id, firstDay.title)} and finish this thought.</p><blockquote>One thing on my mind today is…</blockquote>`;
   const priv = note('A Private Place to Think', intro, { pinned: true, favorite: true, color: 'blue' });
   const trip = note('Weekend Away', TRIP_HTML, { tags: [travel], color: 'green' });
   const read = note('Reading List', READ_HTML, { tags: [reading], color: 'purple' });
@@ -3215,26 +3257,56 @@ async function updCheck(btn, note) {
   else say(r.message || "Couldn't check for updates.");
 }
 
-// ---------- iCloud Drive sync (Mac app only) ----------
+// ---------- iCloud Drive sync ----------
 // The Mac app keeps a copy of every sealed record as its own small file in a folder you pick, and takes
 // in the files your other devices write there (see SyncEngine.swift). Notes stay encrypted in the folder.
 const syncH = () => window.webkit?.messageHandlers?.folioSync;
 async function syncCall(op) { const h = syncH(); if (!h) return null; return h.postMessage({ op }); }
 async function syncStatus() { try { return await syncCall('status'); } catch { return null; } }
 const cloudCall = (op, args = {}) => syncH().postMessage({ op, ...args });
-let cloudWorking = false;
+let cloudWorking = false, nextCloudCheck = Infinity;
+function cloudNotice(message) {
+  const banner = $('#cloudNotice');
+  banner.textContent = message;
+  banner.hidden = !message;
+  banner.onclick = () => openSettings('data');
+}
+function cloudState(st) {
+  if (!st?.cloudEnabled && !st?.cloudPending) {
+    nextCloudCheck = Infinity;
+    cloudNotice('');
+    return;
+  }
+  nextCloudCheck = Date.now() + 30000;
+  if (!navigator.onLine) cloudNotice('Offline · Changes stay on this device until you reconnect.');
+  else if (st.error) cloudNotice('iCloud paused · ' + st.error);
+  else if (st.skipped || !st.on) cloudNotice('iCloud sync paused · Open Data settings');
+  else cloudNotice('');
+}
 async function connectLibrary(enroll = false) {
-  if (!cipher || !syncH() || cloudWorking) return;
+  if (!cipher || !syncH() || cloudWorking || $('#app').classList.contains('hidden')) return;
   cloudWorking = true;
   const active = cipher;
   try {
     const st = await syncStatus();
-    if (!st?.cloudAvailable || st.on || (!enroll && !st.cloudEnabled)) return;
-    if (enroll && !st.cloudEnabled) {
+    if (active !== cipher) return;
+    if (!st) {
+      nextCloudCheck = Date.now() + 30000;
+      cloudNotice('Sync status unavailable · Retrying');
+      return;
+    }
+    cloudState(st);
+    const automatic = !!st.cloudPending && !st.cloudEnabled;
+    if (!st.cloudAvailable || st.on || (!enroll && !st.cloudEnabled && !automatic)) return;
+    if (automatic) {
+      if (!navigator.onLine) return;
+      cloudNotice('Connecting to iCloud…');
+    }
+    if (enroll && !automatic && !st.cloudEnabled) {
       if (!await dialog({ title: 'Use iCloud?', text: 'Save encrypted notes and up to seven daily snapshots in iCloud Drive. Save a recovery key in iCloud Keychain. Enable both services on all your devices. Turning sync off leaves cloud copies in place.', ok: 'Use iCloud' })) return;
     }
     if (active !== cipher) return;
-    await flush();
+    if (!await flush()) throw Error('Waiting for local changes to save.');
     if (active !== cipher) return;
     if (!keyring.check) {
       const upgraded = { ...keyring, check: await C.makeKeyCheck(active) };
@@ -3246,10 +3318,19 @@ async function connectLibrary(enroll = false) {
     const raw = active.exportRaw();
     let key;
     try { key = C.b64e(raw); } finally { raw.fill(0); }
-    const result = await cloudCall(st.cloudEnabled ? 'cloudResume' : 'cloudEnroll', { key });
+    if (active !== cipher) return;
+    const result = await cloudCall(st.cloudEnabled ? 'cloudResume' : 'cloudEnroll', { key, automatic });
+    if (active !== cipher) return;
+    cloudState(result);
     if (result.error || result.skipped) throw Error(result.error || 'Some files could not be verified.');
     if (enroll) toast('iCloud sync enabled. Verify recovery on another device.');
-  } catch (e) { toast('iCloud paused. ' + (e.message || e)); }
+  } catch (e) {
+    if (active !== cipher) return;
+    const reason = String(e.message || e);
+    nextCloudCheck = Date.now() + 60000;
+    cloudNotice('iCloud paused · ' + reason);
+    if (enroll) toast(reason);
+  }
   finally { cloudWorking = false; }
 }
 
@@ -3317,6 +3398,7 @@ async function cloudHistory() {
   } catch (e) { toast('Unable to restore snapshot. ' + (e.message || e)); }
 }
 
+addEventListener('offline', () => connectLibrary());
 addEventListener('online', () => connectLibrary());
 addEventListener('focus', () => connectLibrary());
 function syncLine(st) {
@@ -3449,7 +3531,7 @@ async function syncJoinFromLock() {
   let info;
   try { info = await chooseSyncFolder(); } catch (e) { msg.textContent = e?.message || String(e); return; }
   if (!info) return;
-  if (info.state !== 'existing' || !info.keyring) { msg.textContent = 'That folder has no Alcove notes yet. Choose Start Writing, then turn on sync in Settings, under Data.'; return; }
+  if (info.state !== 'existing' || !info.keyring) { msg.textContent = 'That folder has no Alcove notes yet. Choose Get Started, then turn on sync in Settings, under Data.'; return; }
   busy(true, 'Getting your notes…');
   try {
     await syncCall('start');
@@ -3569,9 +3651,14 @@ function renderSyncBar() {
 }
 
 async function syncOff() {
-  const v = await dialog({ title: 'Turn Off iCloud Drive Sync?', text: `Your notes stay on this ${DEV} and in the folder. Changes stop going between your devices.`, ok: 'Turn Off' });
+  const v = await dialog({ title: 'Turn Off iCloud Drive Sync?', text: `Your notes stay on this ${DEV}. Any copies already in iCloud stay there. New changes won’t sync.`, ok: 'Turn Off' });
   if (!v) return false;
-  await syncCall('off'); return true;
+  if (cloudWorking) { toast('Wait for the current iCloud check to finish, then try again.'); return false; }
+  try {
+    await store.setMeta('cloud.pending', false);
+    cloudState(await syncCall('off'));
+    return true;
+  } catch (e) { toast('Could not turn off sync. ' + (e.message || e)); return false; }
 }
 
 // ---------- settings ----------
@@ -3671,9 +3758,10 @@ async function openSettings(pane) {
 `],
     ['data', 'Data', 'dl', `
   ${line('Keep Deleted Notes For', 'Then they are removed from Trash', opt('s_td', s.trashDays, [[1, '1 day'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'Never']]))}
-  ${sy?.cloudAvailable && !sy.on ? line('Automatic iCloud Sync', 'Encrypted notes, daily snapshots and Keychain recovery.', '<button type="button" class="btn" id="s_cloud">Connect</button>') : ''}
+  ${sy?.cloudAvailable && !sy.on && (sy.cloudPending || sy.cloudEnabled) ? line('Automatic iCloud Sync', 'Not syncing yet. Your notes stay on this device while Alcove retries.', '<button type="button" class="btn" id="s_cloud">Retry</button><button type="button" class="btn" id="s_syncoff">Turn Off</button>') :
+    sy?.cloudAvailable && !sy.on ? line('Automatic iCloud Sync', 'Encrypted notes, daily snapshots and Keychain recovery.', '<button type="button" class="btn" id="s_cloud">Connect</button>') : ''}
   ${sy?.cloudEnabled && sy.on ? line('Daily snapshots', 'Restore an unlocked note as a copy.', '<button type="button" class="btn" id="s_history">Browse</button>') : ''}
-  ${sy && (!sy.cloudEnabled || sy.on) ? line(sy.cloudEnabled ? 'iCloud Drive Sync' : 'Manual Folder Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
+  ${sy && ((!sy.cloudEnabled && !sy.cloudPending) || sy.on) ? line(sy.cloudEnabled ? 'iCloud Drive Sync' : 'Manual Folder Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
   ${line('Encrypted Backup', 'A copy of everything, still locked with your password', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_bk">Export</button><button type="button" class="btn" id="s_rs">Restore</button></span>')}
   ${line('All Notes as Markdown', 'Plain text, readable by anyone with the file', '<button type="button" class="btn" id="s_md">Export</button>')}
   ${line('Import Notes', 'From Day One, Journey, Diarium, Daylio, Evernote, Google Keep, Bear, Obsidian, Notesnook and more', '<button type="button" class="btn" id="s_nn">Import</button>')}
@@ -4958,7 +5046,12 @@ addEventListener('pagehide', () => keepSettingsPlace());
 // ---------- iPhone ----------
 // The iPhone app calls folioWake when Alcove comes back to the screen: lock if it was away too long, or offer Face ID.
 window.folioWake = () => {
-  if (cipher) { const s = settings(); if (s?.autolock && Date.now() - lastActive > s.autolock * 60000) lock(true); else startNote(true); return true; }
+  if (cipher) {
+    const s = settings();
+    if (s?.autolock && Date.now() - lastActive > s.autolock * 60000) lock(true);
+    else { void connectLibrary(); startNote(true); }
+    return true;
+  }
   if (keyring && $('#bio') && !document.querySelector('#scrim')) bioUnlock();
   return true;
 };

@@ -304,6 +304,8 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         case "status":
             reply(sync.status(), nil)
         #if ALCOVE_CLOUD
+        case "cloudProbe":
+            sync.probeCloud(reply: reply)
         case "cloudCommit":
             sync.commitRecovery(body, reply: reply)
         case "cloudHistory":
