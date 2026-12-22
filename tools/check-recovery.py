@@ -58,12 +58,37 @@ with sync_playwright() as p:
         t = page(phone)
         t.click('#go')
         t.wait_for_selector('#app:not(.hidden)')
+        assert t.input_value('#title') == 'A Private Place to Think'
+        t.click('#body a.wikilink')
+        t.wait_for_selector('#body :text("Open the calendar.")')
+        today = t.input_value('#title')
+        tour = t.inner_text('#body')
+        assert 'Packing List' in tour
         sizes = t.evaluate("['title','body'].map(id => getComputedStyle(document.getElementById(id)).fontSize)")
         assert sizes == (['28px', '15px'] if phone else ['26px', '14px']), sizes
         assert t.evaluate("qa.dateLocale('%%%')==='en-US' && qa.dateLocale('fr_CA')==='fr-CA'")
         t.reload()
         t.wait_for_selector('#app:not(.hidden)')
-        print('Passwordless reopen passed', phone)
+        assert t.input_value('#title') == today
+        assert t.inner_text('#body') == tour
+        if phone:
+            t.tap('#back')
+            t.tap('#listmore')
+            t.tap('.pop :text("New Note from Template")')
+            t.tap('.pop :text("Packing List")')
+        else:
+            t.keyboard.press('Meta+k')
+            t.fill('.pal input', 'template')
+            t.click('.pallist :text("New Note from Template")')
+            t.click('.pallist :text-is("Packing List")')
+        t.wait_for_selector('#body :text("Wallet and ID")')
+        assert t.input_value('#title').startswith('Packing List ')
+        assert t.evaluate("qa.all('note').filter(n=>n.title.startsWith('Packing List')).length") == 2
+        t.evaluate('qa.flush()')
+        t.reload()
+        t.wait_for_selector('#app:not(.hidden)')
+        assert t.input_value('#title') == today and t.inner_text('#body') == tour
+        print('Welcome, daily note, template copy and reopen passed', phone)
     t = page(fail=True)
     t.click('#go')
     t.wait_for_selector('#lockmsg:has-text("interrupted")')

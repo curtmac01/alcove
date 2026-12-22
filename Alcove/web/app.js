@@ -332,7 +332,7 @@ function showLock(mode) {
   if (mode === 'setup') {
     $('#locktitle').textContent = 'Welcome to Alcove';
     $('#locktext').textContent = '';
-    fields.innerHTML = `<button class="startbox" id="go"><span class="sbico">${ic('edit', 'currentColor', 20)}</span><span class="sbtxt"><b>Start Writing</b><small>Begin with today's page</small></span>${ic('chev', 'currentColor', 16)}</button>
+    fields.innerHTML = `<button class="startbox" id="go"><span class="sbico">${ic('edit', 'currentColor', 20)}</span><span class="sbtxt"><b>Start Writing</b><small>Take a quick look around</small></span>${ic('chev', 'currentColor', 16)}</button>
       ${linkBtn('restore', 'Restore from Backup')}`;
     $('#restore').onclick = syncH() ? showRecoveryOptions : restoreFromStart;
     f.onsubmit = e => { e.preventDefault(); startFresh(); };
@@ -438,10 +438,9 @@ async function startFresh() {
 async function beginNew(kr, c) {
   keyring = kr; cipher = c;
   await store.setMeta('keyring', keyring);
-  seed(); await flush();
-  // The first time, Alcove opens on today's page, which shows you around.
+  const welcome = seed(); await flush();
   startInfo = {}; try { await store.setMeta('start', startInfo); } catch { /* storage may be blocked */ }
-  enterApp();
+  enterApp(welcome);
 }
 // After notes come from another device or a backup: keep Alcove's key on this device too, so it opens without the password.
 async function adoptDevice() {
@@ -597,7 +596,7 @@ async function loadAll() {
   if (bad) toast(`${bad} record${bad > 1 ? 's' : ''} failed integrity checks and were skipped.`);
 }
 
-function enterApp() {
+function enterApp(welcome = null) {
   void connectLibrary();
   bioAuto = false;
   $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
@@ -614,12 +613,15 @@ function enterApp() {
   if (settings().calOpen === undefined) settings().calOpen = innerWidth > 1000;
   setCal(!PHONE && innerWidth >= 1280 && settings().calOpen);
   view = homeView(); sel = null; tabs = []; act = -1; q = ''; $('#q').value = '';
-  const opened = quickDaily();
+  // Only a freshly seeded library opens the introduction. Keep the keyboard out of the way.
+  if (welcome) sel = welcome.id;
+  const opened = !welcome && quickDaily();
   if (!store.persistent) $('#list').insertAdjacentHTML('afterbegin', '<div id="banner">Storage is blocked in this browser, so notes vanish when you reload. Export an encrypted backup from Settings to keep them.</div>');
   renderAll(); lastActive = Date.now();
-  if (opened) { $('#app').classList.add('editing'); if (!opened.n.locked) caretEnd(body); }
+  if (welcome || opened) $('#app').classList.add('editing');
+  if (opened && !opened.n.locked) caretEnd(body);
   clearInterval(ticker); ticker = setInterval(tick, 10000); tick(); retireLeaflets();
-  startNote(false, !!opened).then(resumeSettings);
+  startNote(false, !!welcome || !!opened).then(resumeSettings);
   setTimeout(() => { if (cipher) gcFiles(); }, 5000);
 }
 
@@ -705,28 +707,30 @@ const PREV_WELCOME = `<p>Folio is a private place for your notes. Everything you
 const OLD_IDEAS = `<p>A few things I want to try this month:</p><ul class="checklist"><li data-checked="false">Kettlebell complex, three rounds</li><li data-checked="false">Read the FAIR book chapter on loss magnitude</li><li data-checked="false">Sketch the camper wiring diagram</li></ul><p>Sample note. Delete it whenever you like.</p>`;
 const OLD_DAILY = `<p>This is today's daily note. Click any day in the calendar to open or start that day's note.</p><ul class="checklist"><li data-checked="false">Write three things on my mind</li></ul>`;
 
-// A new install opens on today's page, which shows Alcove around: the calendar, a checklist, a link, tags and ⌘K.
+// New libraries open the privacy note with a link to the first daily page.
 // Beside it, Getting Started holds a note about privacy and three short examples, all marked example.
 // They're ordinary notes, so you delete them like any other. Daily Notes and Templates are made as usual.
 const exLink = (id, title) => `<a class="wikilink" data-note="${id}">${title}</a>`;
 function tourHTML(ids) {
-  const cal = PHONE
-    ? `<p>Swipe in from the right edge to see the calendar. It holds every day you write, so you can tap a date to look back or plan ahead. A small dot marks each day with a note, and the month and year at the top open pages of their own.</p>`
-    : `<p>The calendar beside this note holds every day you write. Click a date to look back or plan ahead. A small dot marks each day with a note, and the month and year at the top open pages of their own. Show or hide the calendar with the button at the top right.</p>`;
-  const find = PHONE
-    ? `<p>${tourFind()}, or to do almost anything: make a note, change the theme, open Settings. Start typing and Alcove finds it.</p>`
-    : `<p>Press <b>⌘K</b> to jump to any note, or to do almost anything: make a note, change the theme, open Settings. Start typing and Alcove finds it.</p>`;
-  return `<p>This is today's page. Each day begins with a clean one, ready for plans, passing thoughts and anything worth keeping. Tomorrow, a fresh page will be waiting.</p>
-<h2>Your days, side by side</h2>${cal}
-<h2>Things to do</h2><ul class="checklist"><li data-checked="true">Open Alcove</li><li data-checked="false">${PHONE ? 'Tap' : 'Click'} this box when it's done</li><li data-checked="false">Type <code>[]</code> and a space to start a checklist of your own</li></ul>
-<h2>Thoughts that connect</h2><p>Type <code>[[</code> to link one note to another. This one leads to ${exLink(ids.priv, 'A Private Place to Think')}, about how Alcove keeps your words yours.</p>
-<p>Tags gather related notes from any notebook. ${exLink(ids.trip, 'Weekend Away')} and ${exLink(ids.read, 'Reading List')} each carry one. Add your own in the tag field under a note's title, and find them all in the sidebar.</p>
-<h2>Anything, in a few keystrokes</h2>${find}
-<hr><p><i>That's all there is to it. Clear this page and make today yours. The examples live in Getting Started, and you can delete them whenever you like.</i></p>`;
+  const calendar = PHONE ? 'Swipe left from the right edge of the screen.' : 'Look on the right. If the calendar is hidden, click the calendar button at the top right.';
+  const templates = PHONE ? 'Go back to the note list and tap <b>⋮</b> at the top right.' : 'Press <b>⌘K</b> and type <b>template</b>.';
+  return `<p>Each day starts with a fresh page. Find past entries in the calendar.</p>
+<h2>One thing for today</h2>
+<p>What would make today a good day?</p><p><br></p>
+<h2>Try a few things</h2>
+<p>Check each box as you go.</p>
+<ul class="checklist">
+<li data-checked="false"><b>Open the calendar.</b> ${calendar} Write a plan on tomorrow’s page, then pick today’s date to return.</li>
+<li data-checked="false"><b>Make a packing list.</b> ${templates} Choose <b>New Note from Template</b>, then <b>Packing List</b>. Add one thing you always forget. Your template stays unchanged.</li>
+<li data-checked="false"><b>Link two notes.</b> On this page, type <code>[[</code> and choose your packing list. It’ll look like this link to ${exLink(ids.trip, 'Weekend Away')}.</li>
+</ul>
+<h2>Before you call it a day</h2>
+<p>What’s one small thing you want to remember?</p><p><br></p>
+<hr><p>Find ${exLink(ids.priv, 'A Private Place to Think')}, ${exLink(ids.read, 'Reading List')} and the other examples in <b>Getting Started</b>. This page is yours to edit.</p>`;
 }
 function privacyHTML() {
   const open = dev.stored && dev.canPresence ? `Alcove can ask for ${presenceWord()} each time it opens. You choose in Settings, under Security.`
-    : dev.stored ? 'The key that opens Alcove never leaves this device.'
+    : dev.stored ? 'This device can unlock your notes without a password.'
     : 'Alcove opens only with your password.';
   return `<p><b>al·cove</b> <i>noun</i><br>A small, sheltered space set back from a larger room.</p>
 <p>Alcove is that kind of space for your notes.</p>
@@ -771,14 +775,17 @@ function seed() {
   const tag = title => { const t = { id: C.uid(), type: 'tag', title, ...ex }; save(t); return t.id; };
   const [travel, reading, work] = ['travel', 'reading', 'work'].map(tag);
   const note = (title, html, extra) => { const n = blankNote({ title, html, text: htmlText(html), notebooks: [nbg.id], ...ex, ...extra }); save(n); return n; };
-  const priv = note('A Private Place to Think', privacyHTML(), { pinned: true, favorite: true, color: 'blue' });
+  const firstDay = blankNote({ title: dailyTitle(today), daily: today, notebooks: [nbd.id], ...ex });
+  const intro = privacyHTML() + `<h2>Start with today</h2><p>Open ${exLink(firstDay.id, firstDay.title)} to write your first line and try a few things.</p>`;
+  const priv = note('A Private Place to Think', intro, { pinned: true, favorite: true, color: 'blue' });
   const trip = note('Weekend Away', TRIP_HTML, { tags: [travel], color: 'green' });
   const read = note('Reading List', READ_HTML, { tags: [reading], color: 'purple' });
   note('Team Check-In', MEET_HTML(fmtDate(new Date(), appDateFmt())), { tags: [work], color: 'orange' });
   const fri = new Date(); fri.setDate(fri.getDate() + ((5 - fri.getDay() + 7) % 7 || 7)); fri.setHours(9, 0, 0, 0);
   save({ id: C.uid(), type: 'reminder', done: false, noteId: trip.id, createdAt: now, title: 'Pack for the weekend', at: fri.getTime(), repeat: 'none', ...ex });
   const tour = tourHTML({ priv: priv.id, trip: trip.id, read: read.id });
-  save(blankNote({ title: dailyTitle(today), daily: today, html: tour, text: htmlText(tour), notebooks: [nbd.id], seedWords: wordsOf(tour), ...ex }));
+  save({ ...firstDay, html: tour, text: htmlText(tour), seedWords: wordsOf(tour) });
+  return priv;
 }
 const wordsOf = h => htmlText(h || '').replace(/\s+/g, ' ').trim();
 
@@ -1180,7 +1187,7 @@ async function startNote(wake, opened) {
     // Only the First Time Each Day is off: then Alcove opens where Open on Start says, as on unlocking.
     if (wake && !first && (once || mode === 'home' || !awayLong)) return;
     m.day = today; try { await store.setMeta('start', m); } catch { /* storage may be blocked */ }
-    if (opened) return; // enterApp already opened today's note
+    if (opened) return; // enterApp already selected the initial note
     if (document.querySelector('#scrim, #palscrim')) return;
     const ok = id => { const n = id && items.get(id); return n && n.type === 'note' && !n.deletedAt ? n : null; };
     const show = async n => { view = homeView(); q = ''; $('#q').value = ''; await select(n.id); renderAll(); if (!n.locked) caretEnd(body); };
@@ -1555,6 +1562,10 @@ const PREV_STARTERS = [
 ];
 const H3 = t => `<h3>${t}</h3>`;
 const STARTER_TEMPLATES = [
+  ['Packing List', `<p><b>Destination</b> </p><p><b>Leaving</b> </p>
+<h2>Essentials</h2><ul class="checklist"><li data-checked="false">Wallet and ID</li><li data-checked="false">Phone charger</li><li data-checked="false">Medication</li></ul>
+<h2>Clothes and toiletries</h2><ul class="checklist"><li data-checked="false">A change of clothes</li><li data-checked="false">Comfortable shoes</li><li data-checked="false">Toothbrush and toothpaste</li></ul>
+<h2>Before I leave</h2><ul class="checklist"><li data-checked="false">Check the weather</li><li data-checked="false">Download tickets and directions</li></ul>`],
   ['Daily Note', `<p><b>{{date:dddd, MMMM D}}</b></p><h2>Plan</h2>${H3('Top 3')}<ul class="checklist">${B3}</ul>${H3('Notes')}<p><br></p><hr><h2>Review</h2>${H3('Grateful For')}<ul>${L1}</ul>${H3('End of Day')}<p><i>What went well? What would I change tomorrow?</i></p>`],
   ['Weekly Note', `<p><b>{{weekstart:MMM D}} to {{weekend:MMM D, YYYY}}</b></p><h2>Plan</h2>${H3('Top 3 This Week')}<ul class="checklist">${B3}</ul>${H3('Deadlines and Events')}<ul>${L1}</ul>${H3('Habits')}<ul class="checklist"><li data-checked="false">Workouts</li><li data-checked="false">Reading</li><li data-checked="false">Inbox zero on Friday</li></ul><hr><h2>Review</h2>${H3('Wins')}<ul>${L1}</ul>${H3("What Didn't Go to Plan")}<ul>${L1}</ul>${H3('Lessons')}<ul>${L1}</ul>${H3('Carry Over to Next Week')}<ul class="checklist">${B3}</ul>`],
   ['Monthly Note', `<p><b>{{date:MMMM YYYY}}</b></p><h2>Plan</h2>${H3('Focus for the Month')}<ul class="checklist">${B3}</ul>${H3('Goals to Move Forward')}<ul>${L1}</ul>${H3('Dates to Remember')}<ul>${L1}</ul><hr><h2>Review</h2>${H3('Highlights')}<ul>${L1}</ul>${H3('Progress on Goals')}<ul>${L1}</ul>${H3('Numbers Worth Tracking')}<ul><li>Workouts: </li><li>Books finished: </li><li>Savings: </li></ul>${H3('What to Change Next Month')}<ul>${L1}</ul>`],
@@ -1654,6 +1665,12 @@ function templateMenu(anchor, pick) {
 }
 let lastRange = null;
 document.addEventListener('selectionchange', () => { const s = getSelection(); if (s.rangeCount && body.contains(s.anchorNode)) lastRange = s.getRangeAt(0).cloneRange(); });
+async function newFromTemplate(id) {
+  // The regular + button in Daily Notes reopens today. A template needs its own note.
+  if (view.kind === 'daily') view = { kind: 'notes' };
+  await newNote();
+  await insertTemplate(id);
+}
 async function insertTemplate(id) {
   const n = items.get(sel); if (!n || n.deletedAt) return;
   if (n.locked && openLocked?.id !== n.id) return toast('Open the vault to edit this note.');
@@ -1900,7 +1917,7 @@ function renderList() {
       + (view.kind === 'daily' ? '' : `<button class="ib" id="tplnew" title="New Note from Template" aria-label="New note from a template">${ic('tpl', 'currentColor', 15)}</button>`))
       + `<button class="ib" id="newnote" title="${view.kind === 'daily' ? "Today's Note" : 'New Note'}" aria-label="${view.kind === 'daily' ? "Open today's note" : 'New note'}">${ic(view.kind === 'daily' ? 'today' : 'newnote', 'currentColor', 16)}</button>`;
   $('#newnote')?.addEventListener('click', () => newNote());
-  $('#tplnew')?.addEventListener('click', e => templateMenu(e.currentTarget, async id => { await newNote(); await insertTemplate(id); }));
+  $('#tplnew')?.addEventListener('click', e => templateMenu(e.currentTarget, newFromTemplate));
   $('#modeb')?.addEventListener('click', () => { settings().listMode = listMode() === 'list' ? 'cards' : 'list'; save(settings()); renderList(); });
   const sortOptions = () => {
     const s = settings(), byT = (s.sort || 'edited') === 'title';
@@ -1914,7 +1931,7 @@ function renderList() {
       ...['list', 'cards'].map(mode => ({ label: mode === 'list' ? 'List' : 'Cards', check: listMode() === mode,
         act: () => { settings().listMode = mode; save(settings()); renderList(); } })),
       ...(view.kind === 'daily' ? [] : ['-', ...sortOptions(), '-',
-        { label: 'New Note from Template…', act: () => templateMenu(anchor, async id => { await newNote(); await insertTemplate(id); }) }])
+        { label: 'New Note from Template…', act: () => templateMenu(anchor, newFromTemplate) }])
     ]);
   });
   $('#empty')?.addEventListener('click', emptyTrash);
@@ -4662,7 +4679,7 @@ function commandList() {
   // Notes
   add('new', 'New Note', 'Notes', () => newNote(), { icon: 'newnote' });
   add('newtab', 'New Note in New Tab', 'Notes', () => newNote(true), { icon: 'newnote' });
-  add('newtpl', 'New Note from Template…', 'Notes', null, { icon: 'tpl', sub: () => ({ ph: 'Pick a template', items: tpls().map(x => ({ ...x, run: async () => { await newNote(); await insertTemplate(x.run.id); } })) }) });
+  add('newtpl', 'New Note from Template…', 'Notes', null, { icon: 'tpl', sub: () => ({ ph: 'Pick a template', items: tpls().map(x => ({ ...x, run: () => newFromTemplate(x.run.id) })) }) });
   add('instpl', 'Insert Template…', 'Note', null, { icon: 'tpl', when: ed, sub: () => ({ ph: 'Pick a template', items: tpls().map(x => ({ ...x, run: () => insertTemplate(x.run.id) })) }) });
   add('blocks', 'Move Blocks', 'Note', () => arrangeBlocks(), { icon: 'chev', when: ed });
   add('clearfmt', 'Clear Formatting', 'Note', () => { body.focus(); run('removeFormat'); }, { icon: 'x', when: ed });
@@ -5114,9 +5131,9 @@ if (PHONE) {
   $('#list').insertAdjacentHTML('beforeend', `<div id="fabs"><button class="fab" id="fabnew" aria-label="New note">${ic('plus', 'currentColor', 28)}</button></div>`);
   $('#fabnew').onclick = () => $('#tools #newnote, #tools #newrem, #tools #openshared')?.click();
   $('#listmore').onclick = e => {
-    const k = view.kind, notes = !['trash', 'reminders', 'leaflets', 'daily'].includes(k);
+    const k = view.kind, notes = !['trash', 'reminders', 'leaflets'].includes(k);
     menu(e.currentTarget, [
-      ...(notes ? [{ label: 'New Note from Template…', icon: ic('tpl', 'currentColor', 15), act: () => templateMenu($('#listmore'), async id => { await newNote(); await insertTemplate(id); }) }] : []),
+      ...(notes ? [{ label: 'New Note from Template…', icon: ic('tpl', 'currentColor', 15), act: () => templateMenu($('#listmore'), newFromTemplate) }] : []),
       { label: "Today's Note", icon: ic('today', 'currentColor', 15), act: () => openDaily(dayKey(new Date())) },
       { label: 'Find or Do Anything…', icon: ic('search', 'currentColor', 15), act: () => openPalette() },
       ...(k === 'trash' && $('#empty') ? [{ label: 'Empty Trash', danger: true, act: emptyTrash }] : []),

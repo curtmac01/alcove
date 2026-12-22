@@ -97,6 +97,9 @@ def caltest():
 
 def run():
     page()
+    expect(t.input_value("#title") == "A Private Place to Think", "first-launch introduction")
+    c("#cal .cday.today")
+    t.wait_for_selector('#body :text("Open the calendar.")')
     seed()
     verify()
     t.hover('.memory:has-text("Snow at the cabin")')
@@ -189,6 +192,8 @@ def run():
         )
         expect(width >= 380, "editor at " + str(w) + " = " + str(width))
     page(390, 844, True)
+    c("#body a.wikilink")
+    t.wait_for_selector('#body :text("Open the calendar.")')
     seed()
     expect(t.is_visible("#phcrumb") and "Daily" in t.inner_text("#phcrumb"), "daily notebook path")
     expect(not t.is_visible("#phedpal") and not t.is_visible("#periodBar"), "quiet phone draft")
