@@ -122,6 +122,7 @@ export async function rewrapKeyring(keyring, cipher, newPw) {
 // A keyring with no password yet: a new install keeps its DEK on the device instead (the Mac and iPhone apps seal it
 // with the Secure Enclave, see DeviceKey.swift). check is 'ok' sealed with the DEK, so a key can be tested before use.
 // A password can be added later with rewrapKeyring.
+export function makeKeyCheck(cipher) { return cipher.seal(te.encode('ok'), CHECK_AD); }
 export async function createDeviceKeyring() {
   const { suite } = preferred();
   const dek = rand(32);

@@ -5,6 +5,16 @@
 	};
 	objectVersion = 56;
 	objects = {
+		A7110C0E1010101010101010 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.xml;
+			path = Alcove/PrivacyInfo.xcprivacy;
+			sourceTree = SOURCE_ROOT;
+		};
+		A7110C0E1010101010101011 = {
+			isa = PBXBuildFile;
+			fileRef = A7110C0E1010101010101010;
+		};
 
 /* Begin PBXBuildFile section */
 		045A4252F4844C620A0162A8 = {
@@ -169,6 +179,7 @@
 				7E3B9D1F2A4C6E8F0A1B3C5D,
 				8F4C0E2A3B5D7F9A1C2E4B6D,
 				B2E1D3F5A7C9E1B3D5F7A9C1,
+				A7110C0E1010101010101010,
 				56DFB285ABDF95CBF581AA32,
 				DF22E0F9440BE1E8C5E195BE,
 				3EEE24F5B5F86ECFD40C8C9E,
@@ -257,6 +268,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A7110C0E1010101010101011,
 				1083C1A9CC5031CDC620C19C,
 				A73AED888B8D27EA093CC17B,
 			);

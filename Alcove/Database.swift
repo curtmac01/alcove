@@ -268,3 +268,26 @@ final class Database {
         return String(cString: chars)
     }
 }
+
+#if ALCOVE_CLOUD
+extension Database {
+    // Only called after native authentication and verification of every sealed item by the editor.
+    func restoreCloud(_ batch: SyncEngine.RecoveryBatch) throws {
+        lock.lock(); defer { lock.unlock() }
+        try exec("BEGIN IMMEDIATE")
+        do {
+            guard try getMeta("keyring") == nil, try count() == 0, !batch.records.isEmpty else {
+                throw Failure(message: "Recovery requires an empty library.")
+            }
+            try setSyncedKeyring(batch.ring, time: batch.time)
+            for row in batch.records {
+                try run("INSERT INTO items (id, rec, t) VALUES (?, ?, ?)", [row.id, row.record, String(row.time)])
+            }
+            try exec("COMMIT")
+        } catch {
+            try? exec("ROLLBACK")
+            throw error
+        }
+    }
+}
+#endif
