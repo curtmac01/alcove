@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import UIKit
 import WebKit
 
@@ -288,6 +289,16 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             sync.turnOff()
             reply(sync.status(), nil)
         case "reveal":
+            #if ALCOVE_CLOUD
+            if let folder = sync.driveDocuments, let presenter = presenter {
+                let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+                picker.directoryURL = folder
+                picker.allowsMultipleSelection = false
+                presenter.present(picker, animated: true)
+                reply(true, nil)
+                return
+            }
+            #endif
             reply(false, nil)
         default:
             reply(nil, "Unknown sync call")
@@ -465,6 +476,9 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             return
         }
         let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+        #if ALCOVE_CLOUD
+        if let directory = sync.exportDirectory { picker.directoryURL = directory }
+        #endif
         Picker.present(picker, from: presenter) { urls in
             try? fm.removeItem(at: folder)
             reply(urls?.isEmpty == false, nil)

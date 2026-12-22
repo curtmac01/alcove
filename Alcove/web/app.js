@@ -1967,7 +1967,7 @@ function renderList() {
   if (view.kind === 'reminders') return renderReminders();
   $('#q').closest('.search').classList.remove('hidden');
   const l = filtered();
-  $('#listsub').textContent = q ? `${l.length} result${l.length === 1 ? '' : 's'} for “${q}”` : `${l.length} note${l.length === 1 ? '' : 's'}`;
+  $('#listsub').textContent = q ? `${l.length} result${l.length === 1 ? '' : 's'}` : `${l.length} note${l.length === 1 ? '' : 's'}`;
   const sortName = { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[settings()?.sort || 'edited'] + (settings()?.sortRev ? ((settings()?.sort === 'title') ? ', Z to A' : ', Oldest First') : '');
   tools.innerHTML = view.kind === 'trash'
     ? `<button class="ib" id="modeb" title="${listMode() === 'list' ? 'Show as Cards' : 'Show as List'}" aria-label="Switch card or list view">${ic(listMode() === 'list' ? 'cards' : 'listv', 'currentColor', 15)}</button>` + (l.length ? `<button class="pill red" id="empty">Empty</button>` : '')
@@ -2722,7 +2722,7 @@ function applyAutoTitle(n, text) {
   if (n.daily || n.period || n.deletedAt || (n.title && !n.autoTitle) || !text.replace(/\u200b/g, '').trim()) return;
   const t = autoTitle(n, text); if (!t || t === n.title) return;
   n.title = t; n.autoTitle = true;
-  if (sel === n.id) $('#title').value = t;
+  if (sel === n.id) { $('#title').value = t; fitTitle(); }
   renderCrumb(); relinkTitles(n); renderTabs();
 }
 // A background flush and a note switch can arrive during an encrypted save.
@@ -2748,9 +2748,28 @@ async function commitBody() {
   applyAutoTitle(n, text);
   touch(n); renderFoot();
 }
-$('#title').addEventListener('input', e => { const n = items.get(sel); if (!n || n.deletedAt) return; if (!n.locked && Date.now() - (n.updatedAt || 0) > VERSION_GAP) snapshot(n); n.title = e.target.value; delete n.autoTitle; touch(n); renderCrumb(); relinkTitles(n); clearTimeout(blT); blT = setTimeout(renderBacklinks, 700); });
+function fitTitle() {
+  const field = $('#title');
+  if (!field.clientWidth) return;
+  field.style.height = 'auto';
+  field.style.height = field.scrollHeight + 'px';
+}
+let titleWidth;
+new ResizeObserver(([entry]) => {
+  if (entry.contentRect.width !== titleWidth) {
+    titleWidth = entry.contentRect.width;
+    fitTitle();
+  }
+}).observe($('#title'));
+$('#title').addEventListener('input', e => {
+  if (/[\r\n]/.test(e.target.value)) e.target.value = e.target.value.replace(/[\r\n]+/g, ' ');
+  fitTitle();
+  const n = items.get(sel); if (!n || n.deletedAt) return; if (!n.locked && Date.now() - (n.updatedAt || 0) > VERSION_GAP) snapshot(n); n.title = e.target.value; delete n.autoTitle; touch(n); renderCrumb(); renderTabs(); relinkTitles(n); clearTimeout(blT); blT = setTimeout(renderBacklinks, 700); });
 let blT = null;
-$('#title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); body.focus(); } });
+$('#title').addEventListener('beforeinput', e => {
+  if (!e.isComposing && ['insertLineBreak', 'insertParagraph'].includes(e.inputType)) { e.preventDefault(); body.focus(); }
+});
+$('#title').addEventListener('keydown', e => { if (!e.isComposing && e.key === 'Enter') { e.preventDefault(); body.focus(); } });
 
 function setSaving(on) { const el = $('#savestate'); if (!el) return; if (saveFails && on !== 'failed' && dirty.size) on = 'failed'; el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : 'Saved'; el.classList.toggle('unsaved', on === 'failed'); }
 function renderCrumb() {
@@ -2823,6 +2842,7 @@ function renderEditor() {
   const ro = !!n.deletedAt;
   $('#title').value = n.title; $('#title').readOnly = ro;
   $('#title').placeholder = (!n.daily && !n.period && autoTitle(n, '')) || 'Title';
+  fitTitle();
   renderCrumb(); renderEditorIcons(); renderMeta();
   const ln = $('#lockednote'), content = $('#edcontent');
   if (n.locked && !(openLocked?.id === n.id && vaultC)) {
@@ -3412,7 +3432,7 @@ async function cloudHistory() {
     const days = await cloudCall('cloudHistory');
     if (!days.length || !active || active !== cipher) return toast('No snapshots available.');
     const options = days.map(d => ({ value: String(d), label: new Date(d * 86400000).toISOString().slice(0, 10) }));
-    const choice = await dialog({ title: 'Daily snapshots', fields: [{ id: 'day', type: 'select', label: 'Date (UTC)', options }], ok: 'Browse' });
+    const choice = await dialog({ title: 'Daily backups', fields: [{ id: 'day', type: 'select', label: 'Date (UTC)', options }], ok: 'Browse' });
     if (!choice || active !== cipher) return;
     const backup = await cloudCall('cloudHistory', { day: Number(choice.day) });
     const records = await verifiedBackupItems(backup, active);
@@ -3432,10 +3452,12 @@ addEventListener('online', () => connectLibrary());
 addEventListener('focus', () => connectLibrary());
 function syncLine(st) {
   if (st?.cloudEnabled && !st.on) return 'iCloud paused. Unlock and retry to reconnect.';
-  if (st?.cloudEnabled && st.on && !st.error && !st.skipped) return 'Sync enabled. Recovery is unconfirmed until tested on another device.';
+
   if (!st?.on) return 'Keep your notes the same on your Mac and iPhone. Notes stay encrypted in iCloud.';
   if (st.error) return `Couldn't sync: ${st.error}`;
   const when = st.last ? (Date.now() - st.last < 60000 ? 'just now' : rel(st.last).toLowerCase()) : '';
+  if (st.cloudEnabled) return (st.busy ? 'Syncing…' : when ? `Last synced ${when}` : 'Waiting for first sync') +
+    (st.skipped ? '. ' + skippedLine(st.skipped) : '');
   return `On, in ${st.folder}${when ? `. Last synced ${when}` : ''}${st.skipped ? `. ${skippedLine(st.skipped)}` : ''}`;
 }
 const skippedLine = k => `${k === 1 ? '1 note' : `${k} notes`} in the sync folder couldn’t be read, so ${k === 1 ? 'it isn’t' : 'they aren’t'} syncing. Update Alcove on your other devices, or turn sync off and on again.`;
@@ -3786,15 +3808,16 @@ async function openSettings(pane) {
   ${line('Keep Vault Open For', 'After this, locked notes close again', opt('s_vt', s.vaultTimeout, [[1, '1 minute'], [5, '5 minutes'], [10, '10 minutes'], [30, '30 minutes'], [0, 'Until Alcove locks']]))}
 `],
     ['data', 'Data', 'dl', `
-  ${line('Keep Deleted Notes For', 'Then they are removed from Trash', opt('s_td', s.trashDays, [[1, '1 day'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'Never']]))}
   ${sy?.cloudAvailable && !sy.on && (sy.cloudPending || sy.cloudEnabled) ? line('Automatic iCloud Sync', 'Not syncing yet. Your notes stay on this device while Alcove retries.', '<button type="button" class="btn" id="s_cloud">Retry</button><button type="button" class="btn" id="s_syncoff">Turn Off</button>') :
     sy?.cloudAvailable && !sy.on ? line('Automatic iCloud Sync', 'Encrypted notes, daily snapshots and Keychain recovery.', '<button type="button" class="btn" id="s_cloud">Connect</button>') : ''}
-  ${sy?.cloudEnabled && sy.on ? line('Daily snapshots', 'Restore an unlocked note as a copy.', '<button type="button" class="btn" id="s_history">Browse</button>') : ''}
-  ${sy && ((!sy.cloudEnabled && !sy.cloudPending) || sy.on) ? line(sy.cloudEnabled ? 'iCloud Drive Sync' : 'Manual Folder Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
-  ${line('Encrypted Backup', 'A copy of everything, still locked with your password', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_bk">Export</button><button type="button" class="btn" id="s_rs">Restore</button></span>')}
-  ${line('All Notes as Markdown', 'Plain text, readable by anyone with the file', '<button type="button" class="btn" id="s_md">Export</button>')}
+  ${sy && ((!sy.cloudEnabled && !sy.cloudPending) || sy.on) ? line(sy.cloudEnabled ? 'iCloud Sync' : 'Manual Folder Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
+  ${sy?.cloudEnabled && sy.on ? line('Location', 'iCloud Drive / Alcove', `<button type="button" class="btn" id="s_drive">${PHONE ? 'Browse in Files' : 'Show in Finder'}</button>`) : ''}
+  ${sy?.cloudEnabled && sy.on ? line('Daily backups', 'Restore a copy from the last 7 snapshots.', '<button type="button" class="btn" id="s_history">Browse</button>') : ''}
+  ${line('Encrypted Backup', 'Save a separate encrypted copy.', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_bk">Export</button><button type="button" class="btn" id="s_rs">Restore</button></span>')}
+  ${line('All Notes as Markdown', 'Anyone with the files can read them.', '<button type="button" class="btn" id="s_md">Export</button>')}
   ${line('Import Notes', 'From Day One, Journey, Diarium, Daylio, Evernote, Google Keep, Bear, Obsidian, Notesnook and more', '<button type="button" class="btn" id="s_nn">Import</button>')}
-  ${line('Storage', store.native ? `Encrypted records in one database file on this ${DEV}` : store.persistent ? 'Encrypted records in this browser (IndexedDB)' : 'Memory only. Notes vanish on reload.', store.native && !PHONE ? '<button type="button" class="btn" id="s_reveal">Show in Finder</button>' : '')}
+  ${line('Keep Deleted Notes For', 'Then they are removed from Trash', opt('s_td', s.trashDays, [[1, '1 day'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'Never']]))}
+  ${line('Local storage', store.native ? `Encrypted records in one database file on this ${DEV}` : store.persistent ? 'Encrypted records in this browser (IndexedDB)' : 'Memory only. Notes vanish on reload.', store.native && !PHONE ? '<button type="button" class="btn" id="s_reveal">Show in Finder</button>' : '')}
   <h3>Danger Zone</h3>
   ${line('Erase Everything', store.native ? `Deletes all Alcove data on this ${DEV}` : 'Deletes all Alcove data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`],
     ['advanced', 'Advanced', 'more', `<p class="pintro">Extra controls for dates, new note titles and the sidebar. Alcove works fine if you leave these as they are.</p>
@@ -3985,6 +4008,10 @@ async function openSettings(pane) {
     $f('#s_td').onchange = e => { s.trashDays = +e.target.value; save(s); };
     $f('#s_bk').onclick = exportBackup;
     if ($f('#s_cloud')) $f('#s_cloud').onclick = async () => { f.close(); await connectLibrary(true); openSettings('data'); };
+    if ($f('#s_drive')) $f('#s_drive').onclick = async () => {
+      try { if (await syncCall('reveal')) return; } catch {}
+      toast('Open iCloud Drive and look for the Alcove folder.');
+    };
     if ($f('#s_history')) $f('#s_history').onclick = () => { f.close(); cloudHistory(); };
     if ($f('#s_syncon')) $f('#s_syncon').onclick = async () => { f.close(); if (await syncSetup()) openSettings('data'); };
     if ($f('#s_syncoff')) $f('#s_syncoff').onclick = async () => { f.close(); await syncOff(); openSettings('data'); };

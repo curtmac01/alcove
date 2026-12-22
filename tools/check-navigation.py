@@ -257,6 +257,20 @@ def run():
     c("#phoneCalendar")
     t.wait_for_timeout(300)
     expect(t.is_visible("#cal"), "light phone calendar")
+    for phone in (True, False):
+        page(375 if phone else 1050, 667, phone)
+        if phone:
+            c("#back")
+        c("#fabnew" if phone else "#newnote")
+        title = "A long note title about a weekend in the mountains with friends"
+        t.fill("#title", title)
+        expect(t.eval_on_selector("#title", "e=>e.scrollWidth<=e.clientWidth+1 && e.scrollHeight<=e.clientHeight+1"), "title wraps")
+        t.press("#title", "Enter")
+        expect(t.evaluate("document.activeElement.id==='body'") and t.input_value("#title")==title, "Return edits body")
+        if phone:
+            c("#back")
+        t.fill("#q", "no such result here")
+        expect(t.inner_text("#listsub") == "0 results", "compact result count")
     expect(not errors, "no page errors")
 
 

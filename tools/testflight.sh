@@ -66,6 +66,16 @@ for target in ios macos; do
   [[ $(plutil -extract CFBundleIdentifier raw "$info") == com.curtmac.alcove.phone ]]
   [[ $(plutil -extract CFBundleShortVersionString raw "$info") == 1.0 ]]
   [[ $(plutil -extract CFBundleVersion raw "$info") == "$build" ]]
+  python3 - "$info" <<'PYCODE'
+import plistlib, sys
+with open(sys.argv[1], 'rb') as stream:
+    drive = plistlib.load(stream)['NSUbiquitousContainers']['iCloud.com.curtmac.alcove.phone']
+if (drive.get('NSUbiquitousContainerName') != 'Alcove' or
+        drive.get('NSUbiquitousContainerIsDocumentScopePublic') is not True or
+        drive.get('NSUbiquitousContainerSupportedFolderLevels') != 'Any'):
+    raise SystemExit('Missing Alcove iCloud Drive folder metadata')
+print('Verified Alcove iCloud Drive folder metadata')
+PYCODE
   if [[ "$target" == macos ]]; then
     test -f "$app/Contents/Resources/web/app.js"
   else

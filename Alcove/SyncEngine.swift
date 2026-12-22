@@ -35,7 +35,7 @@ final class SyncEngine {
     private var cloudAccount: Data?
     #if ALCOVE_CLOUD
     private var cloudBusy = false
-    private var pendingBatch: (RecoveryBatch, Data, String)?
+    private var pendingBatch: (RecoveryBatch, Data, String, Bool)?
     #endif
     /// A folder picked in the Open panel that sync hasn't started with yet.
     private var candidate: URL?
@@ -96,6 +96,9 @@ final class SyncEngine {
         out["cloudPending"] = (try? db.getMeta("cloud.pending")) == "true"
         #endif
         if let root = root { out["folder"] = SyncEngine.displayPath(SyncEngine.syncFolder(in: root)) }
+        #if ALCOVE_CLOUD
+        if driveDocuments != nil { out["folder"] = "iCloud Drive / Alcove" }
+        #endif
         if let d = lastSync { out["last"] = Int64(d.timeIntervalSince1970 * 1000) }
         if let e = lastError { out["error"] = e }
         if skipped > 0 { out["skipped"] = skipped }
@@ -209,6 +212,7 @@ final class SyncEngine {
         pendingBatch = nil
         defaults.removeObject(forKey: Self.restorePending)
         defaults.removeObject(forKey: Self.libraryKey)
+        defaults.removeObject(forKey: Self.layoutKey)
         try? db.setMeta("cloud.pending", "false")
         cloudAccount = nil
         #endif
@@ -319,7 +323,7 @@ final class SyncEngine {
         let scoped = picked.startAccessingSecurityScopedResource()
         defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
         let fm = FileManager.default
-        let folder = SyncEngine.syncFolder(in: picked)
+        let folder = identity == nil ? SyncEngine.syncFolder(in: picked) : picked
         let records = folder.appendingPathComponent("records", isDirectory: true)
         try fm.createDirectory(at: records, withIntermediateDirectories: true)
         let marker = folder.appendingPathComponent("alcove-sync.json")
