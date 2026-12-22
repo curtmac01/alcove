@@ -5,6 +5,16 @@
 	};
 	objectVersion = 56;
 	objects = {
+		A7110C0E1010101010101010 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.xml;
+			path = Alcove/PrivacyInfo.xcprivacy;
+			sourceTree = SOURCE_ROOT;
+		};
+		A7110C0E1010101010101011 = {
+			isa = PBXBuildFile;
+			fileRef = A7110C0E1010101010101010;
+		};
 
 		36056DE0BA9F49FD3700B378 = {
 			isa = PBXFileReference;
@@ -139,6 +149,7 @@
 			children = (
 				4FB4AAB4DC5CD04DAE91ED07,
 				DE719CE803CA7C96DD542AAA,
+				A7110C0E1010101010101010,
 				2D8F923CF8C759B34A7F7415,
 			);
 			name = "Shared with the Mac app";
@@ -188,6 +199,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A7110C0E1010101010101011,
 				C9E89CD477CB31F8AFB642F1,
 				B942A3DE16FF8766AF930108,
 			);
