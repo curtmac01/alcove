@@ -13,12 +13,22 @@ if [[ "$mode" != check ]]; then
 else
   build=1
 fi
+if [[ "$mode" == upload-internal ]]; then
+  [[ "$platform" == both ]] || { echo "Release both platforms together"; exit 2; }
+  [[ "$(git symbolic-ref --short HEAD)" == main ]] || { echo "Upload only from main"; exit 2; }
+  remote=$(git ls-remote --exit-code origin refs/heads/main)
+  [[ "${remote%%[[:space:]]*}" == "$(git rev-parse HEAD)" ]] || { echo "Use the current origin/main"; exit 2; }
+fi
 command -v xcodebuild >/dev/null || { echo 'Install Xcode on macOS first'; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # Never include local untracked files in the release.
 mkdir "$tmp/src"
-git archive HEAD Alcove AlcovePhone Alcove.xcodeproj AlcovePhone.xcodeproj tools/store-stage.py | tar xf - -C "$tmp/src"
+git archive HEAD Alcove AlcovePhone Alcove.xcodeproj AlcovePhone.xcodeproj tools/store-stage.py tools/cloud-check.mjs tools/check-protection.mjs | tar xf - -C "$tmp/src"
+if [[ "$mode" != check ]]; then
+  node "$tmp/src/tools/check-protection.mjs"
+  node "$tmp/src/tools/cloud-check.mjs"
+fi
 python3 "$tmp/src/tools/store-stage.py" "$tmp/store"
 cd "$tmp/store"
 python3 - <<'PY'
@@ -35,6 +45,7 @@ if [[ "$mode" != check ]]; then
     auth+=(-authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "${ASC_KEY_ID:?}" -authenticationKeyIssuerID "${ASC_ISSUER_ID:?}")
   fi
 fi
+archives=()
 for target in ios macos; do
   [[ "$platform" == both || "$platform" == "$target" ]] || continue
   scheme=AlcovePhone; destination='generic/platform=iOS'; contents=''
@@ -63,9 +74,28 @@ for target in ios macos; do
   [[ -z "$(find "$app" -iname '*sparkle*' -print)" ]]
   if [[ "$mode" != check ]]; then
     codesign --verify --deep --strict "$app"
+    codesign -d --entitlements :- "$app" > "$tmp/$target.plist"
+    python3 - "$tmp/$target.plist" <<'PYCODE'
+import plistlib, sys
+with open(sys.argv[1], "rb") as handle:
+    ent = plistlib.load(handle)
+for field in ("icloud-container-identifiers", "ubiquity-container-identifiers"):
+    if "iCloud.com.curtmac.alcove.phone" not in ent.get("com.apple.developer." + field, []):
+        raise SystemExit("Missing signed entitlement " + field)
+if "CloudDocuments" not in ent.get("com.apple.developer.icloud-services", []):
+    raise SystemExit("Missing signed iCloud Documents entitlement")
+if ent.get("com.apple.developer.team-identifier") != "NH75LP9N7T":
+    raise SystemExit("Unexpected signing team")
+PYCODE
+    archives+=("$archive")
     echo "Signed archive saved at $archive"
   fi
-  if [[ "$mode" == upload-internal ]]; then
-    xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist Export.plist -exportPath "$tmp/export-$target" "${auth[@]}"
-  fi
 done
+
+# No export until every requested archive has passed. Apple processes uploads independently.
+if [[ "$mode" == upload-internal ]]; then
+  [[ ${#archives[@]} == 2 ]]
+  for index in 0 1; do
+    xcodebuild -exportArchive -archivePath "${archives[$index]}" -exportOptionsPlist Export.plist -exportPath "$tmp/export-$index" "${auth[@]}"
+  done
+fi

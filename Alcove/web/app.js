@@ -3212,7 +3212,7 @@ async function connectLibrary(enroll = false) {
     let key;
     try { key = C.b64e(raw); } finally { raw.fill(0); }
     const result = await cloudCall(st.cloudEnabled ? 'cloudResume' : 'cloudEnroll', { key });
-    if (result.error) throw Error(result.error);
+    if (result.error || result.skipped) throw Error(result.error || 'Some files could not be verified.');
     if (enroll) toast('iCloud sync enabled. Verify recovery on another device.');
   } catch (e) { toast('iCloud paused. ' + (e.message || e)); }
   finally { cloudWorking = false; }
@@ -3232,18 +3232,26 @@ async function recoverLibrary() {
     try { c = await C.makeCipher(ring.suite, raw); } finally { raw.fill(0); }
     if (!(await C.keyFits(ring, c))) throw Error('The iCloud key does not match these notes.');
     if (keyring || cipher || await store.getMeta('keyring') || (await store.all()).length) throw Error('This device already has notes.');
-    if (!await devH().postMessage({ op: 'save', key: response.key, presence: true })) throw Error('Device protection unavailable.');
-    try { await store.setMeta('keyring', ring); }
-    catch (e) {
-      if (!await store.getMeta('keyring')) await devForget();
-      throw e;
+    if (!response.token || !Array.isArray(response.records) || response.count !== response.records.length) {
+      throw Error('iCloud has not finished downloading this library.');
     }
+    $('#lockmsg').textContent = 'Verifying encrypted notes…';
+    const sealed = response.records.map(row => {
+      const rec = JSON.parse(row.record);
+      if (rec.id !== row.id) throw Error('Mismatched iCloud record.');
+      return rec;
+    });
+    await verifiedBackupItems({ v: 1, items: sealed }, c);
+    if (keyring || cipher || lockMode !== 'setup' || await store.getMeta('keyring') || (await store.all()).length) {
+      throw Error('Library changed. Recovery stopped.');
+    }
+    if (!await devH().postMessage({ op: 'save', key: response.key, presence: true })) throw Error('Device protection unavailable.');
+    if (!await cloudCall('cloudCommit', { token: response.token })) throw Error('Recovery was interrupted. Retry.');
     keyring = ring;
     cipher = c;
     await devStatus();
-    const st = await cloudCall('cloudEnroll', { key: response.key });
-    if (st.error || st.skipped || !(await store.all()).length) throw Error(st.error || 'Still downloading notes. Reopen Alcove to retry.');
     await loadAll();
+    cloudWorking = false;
     enterApp();
   } catch (e) {
     c?.wipe();
@@ -3278,7 +3286,7 @@ addEventListener('online', () => connectLibrary());
 addEventListener('focus', () => connectLibrary());
 function syncLine(st) {
   if (st?.cloudEnabled && !st.on) return 'iCloud paused. Unlock and retry to reconnect.';
-  if (st?.cloudEnabled && st.on && !st.error && !st.skipped) return 'Encrypted iCloud Drive sync on. Check recovery on another device.';
+  if (st?.cloudEnabled && st.on && !st.error && !st.skipped) return 'Sync enabled. Recovery is unconfirmed until tested on another device.';
   if (!st?.on) return 'Keep your notes the same on your Mac and iPhone. Notes stay encrypted in iCloud.';
   if (st.error) return `Couldn't sync: ${st.error}`;
   const when = st.last ? (Date.now() - st.last < 60000 ? 'just now' : rel(st.last).toLowerCase()) : '';

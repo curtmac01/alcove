@@ -17,19 +17,33 @@ assert.deepEqual(await verify({v:1,items:[rec]}, library.cipher), [note]);
 for (const items of [[], [rec,rec], [{...rec,id:'changed'}], [{...rec,c:'AAAA'}]]) {
   await assert.rejects(verify({v:1,items},library.cipher));
 }
-const run = Function('C','response','existing',`
+const packet = {key,ring,token:'once',count:1,records:[{id:rec.id,record:JSON.stringify(rec)}]};
+const run = Function('C','response','existing','verifiedBackupItems','fault',`
   let keyring, cipher, saved = false, entered = false, calls = [], lockMode = 'setup';
   const field = {}, $ = () => field;
-  const store = {getMeta: async () => existing, all: async () => saved ? [{}] : [],
-    setMeta: async (_, kr) => { saved = !!kr; }};
-  const syncH = () => ({postMessage: async ({op}) => { calls.push(op); return op === 'cloudRestore' ? response : {}; }});
-  const devH = () => ({postMessage: async msg => { calls.push(msg.op); return msg.presence; }});
+  const store = {getMeta: async () => existing, all: async () => []};
+  const syncH = () => ({postMessage: async ({op,token}) => {
+    calls.push(op);
+    if (op === 'cloudRestore') return response;
+    if (op !== 'cloudCommit' || token !== 'once' || fault === 'commit') throw Error('interrupted');
+    saved = true; return true;
+  }});
+  const devH = () => ({postMessage: async msg => { calls.push(msg.op); return msg.presence && fault !== 'device'; }});
   const devStatus = async () => {}, loadAll = async () => {}, enterApp = () => {entered = true;};
   ${section('const cloudCall =', 'async function cloudHistory')}
   return recoverLibrary().then(() => ({calls, saved, entered}));
 `);
-assert.deepEqual(await run(C,{key,ring}), {calls:['cloudRestore','save','cloudEnroll'],saved:true,entered:true});
-for (const [response, existing] of [[{key,ring},true],[{key,ring:'{}'}],[{key,ring:JSON.stringify(other.keyring)}],[{key,ring:'bad'}]]) {
-  assert.deepEqual(await run(C,response,existing), {calls:['cloudRestore'],saved:false,entered:false});
+const success = {calls:['cloudRestore','save','cloudCommit'],saved:true,entered:true};
+assert.deepEqual(await run(C,packet,false,verify),success);
+for (const patch of [{count:2},{ring:'{}'},{ring:JSON.stringify(other.keyring)},{ring:'bad'},
+  {count:0,records:[]},{token:null},{records:[{id:'other',record:JSON.stringify(rec)}]},
+  {records:[{id:rec.id,record:JSON.stringify({...rec,c:'AAAA'})}]},
+  {count:2,records:[...packet.records,...packet.records]}]) {
+  assert.deepEqual(await run(C,{...packet,...patch},false,verify), {calls:['cloudRestore'],saved:false,entered:false});
 }
-console.log('Cloud recovery, wrong keys, occupied device, corrupt snapshots and duplicate record checks passed.');
+assert.deepEqual(await run(C,packet,true,verify),{calls:['cloudRestore'],saved:false,entered:false});
+for (const fault of ['device','commit']) {
+  const result = await run(C,packet,false,verify,fault);
+  assert(!result.entered && !result.saved);
+}
+console.log('Recovery rejects incomplete, damaged, duplicate, mismatched and interrupted imports.');

@@ -35,6 +35,7 @@ final class SyncEngine {
     private var cloudAccount: Data?
     #if ALCOVE_CLOUD
     private var cloudBusy = false
+    private var pendingBatch: (RecoveryBatch, Data, String)?
     #endif
     /// A folder picked in the Open panel that sync hasn't started with yet.
     private var candidate: URL?
@@ -203,6 +204,8 @@ final class SyncEngine {
     /// Stops syncing. Notes stay on this Mac and in the folder.
     func turnOff() {
         #if ALCOVE_CLOUD
+        pendingBatch = nil
+        defaults.removeObject(forKey: Self.restorePending)
         defaults.removeObject(forKey: Self.libraryKey)
         cloudAccount = nil
         #endif
@@ -273,7 +276,19 @@ final class SyncEngine {
                 #if ALCOVE_CLOUD
                 if let identity = identity, unreadable == 0 {
                     try self.checkAccount(identity)
-                    try self.snapshot(picked)
+                    let auth = try self.cloudAuth(picked, identity)
+                    let times = try self.db.remoteStamps().mapValues { $0.t }
+                    let index = picked.appendingPathComponent("inventory.json")
+                    if !times.isEmpty {
+                        let prior: [String: Int64] = Self.exists(index) ? try self.inventory(picked, auth: auth) : [:]
+                        guard prior.allSatisfy({ (times[$0.key] ?? -1) >= $0.value }) else {
+                            throw self.cloudError("Waiting for remaining iCloud records.")
+                        }
+                        if prior != times {
+                            try self.writeJSON(auth.seal(["times": times], scope: "inventory"), to: index)
+                        }
+                        try self.snapshot(picked, auth: auth)
+                    }
                 }
                 #endif
             } catch {
@@ -305,14 +320,47 @@ final class SyncEngine {
         let records = folder.appendingPathComponent("records", isDirectory: true)
         try fm.createDirectory(at: records, withIntermediateDirectories: true)
         let marker = folder.appendingPathComponent("alcove-sync.json")
-        if !SyncEngine.exists(marker) { try writeJSON(["app": "Alcove", "format": SyncEngine.format], to: marker) }
+        if !SyncEngine.exists(marker) {
+            try writeJSON(["app": "Alcove", "format": identity == nil ? SyncEngine.format : 2], to: marker)
+        } else if identity == nil, let version = try readJSON(marker)["format"] as? NSNumber, version.intValue > Self.format {
+            throw Failure(message: "Use automatic recovery for this iCloud library.")
+        }
 
         // 1. The keyring: the newer copy wins. It changes only when the password changes, and the data key inside stays the same.
         let keyURL = folder.appendingPathComponent("keyring.json")
+        #if ALCOVE_CLOUD
+        let auth = try identity.map { try cloudAuth(folder, $0) }
+        var expected: [String: Int64] = [:]
+        if let auth = auth, Self.exists(folder.appendingPathComponent("inventory.json")) {
+            expected = try inventory(folder, auth: auth)
+        }
+        #endif
+        func checkedRead(_ url: URL, _ scope: String) throws -> [String: Any] {
+            let obj = try readJSON(url)
+            #if ALCOVE_CLOUD
+            if let auth = auth { return try auth.open(obj, scope: scope) }
+            #endif
+            return obj
+        }
+        func checkedWrite(_ value: [String: Any], _ url: URL, _ scope: String) throws {
+            #if ALCOVE_CLOUD
+            if let auth = auth, let identity = identity {
+                try checkAccount(identity)
+                try writeJSON(auth.seal(value, scope: scope), to: url)
+                return
+            }
+            #endif
+            try writeJSON(value, to: url)
+        }
         let localKey = try db.getMeta("keyring")
+        #if ALCOVE_CLOUD
+        if auth != nil && !expected.isEmpty && !Self.exists(keyURL) {
+            throw cloudError("Waiting for the iCloud keyring.")
+        }
+        #endif
         let localT = Int64(try db.getMeta("sync.keyring.t") ?? "0") ?? 0
         if SyncEngine.exists(keyURL) {
-            let remote = try readJSON(keyURL)
+            let remote = try checkedRead(keyURL, "keyring")
             if let v = remote["v"] as? String, let t = (remote["t"] as? NSNumber)?.int64Value {
                 #if ALCOVE_CLOUD
                 if identity != nil, let local = localKey,
@@ -322,11 +370,11 @@ final class SyncEngine {
                     if localKey != v { keyringChanged = true }
                     try db.setSyncedKeyring(v, time: t)
                 } else if t < localT, let k = localKey {
-                    try writeJSON(["t": localT, "v": k], to: keyURL)
+                    try checkedWrite(["t": localT, "v": k], keyURL, "keyring")
                 }
             }
         } else if let k = localKey {
-            try writeJSON(["t": max(localT, 1), "v": k], to: keyURL)
+            try checkedWrite(["t": max(localT, 1), "v": k], keyURL, "keyring")
         }
 
         // 2. Records from the folder that changed since the last pass.
@@ -337,11 +385,25 @@ final class SyncEngine {
             guard let id = SyncEngine.id(fromFileName: url.lastPathComponent) else { continue }
             seen.insert(id)
             let stamp = SyncEngine.stamp(url)
-            if let k = known[id], k.stamp == stamp { continue }
-            guard let obj = try? readJSON(url), (obj["id"] as? String) == id, let t = (obj["t"] as? NSNumber)?.int64Value else {
+            if let k = known[id], k.stamp == stamp {
+                #if ALCOVE_CLOUD
+                if identity == nil || k.t >= (expected[id] ?? 0) { continue }
+                #else
+                continue
+                #endif
+            }
+            guard let obj = try? checkedRead(url, "record/" + id), (obj["id"] as? String) == id, let t = (obj["t"] as? NSNumber)?.int64Value else {
                 unreadable.insert(id)
                 continue
             }
+            #if ALCOVE_CLOUD
+            if let identity = identity {
+                try checkAccount(identity)
+                guard t >= max(known[id]?.t ?? 0, expected[id] ?? 0) else {
+                    throw cloudError("Older cloud record detected. Sync paused.")
+                }
+            }
+            #endif
             let rec = obj["rec"] as? String
             if rec == nil && (obj["del"] as? Bool) != true { unreadable.insert(id); continue }
             let result = try db.applyRemote(id: id, record: rec, time: t, lastSeen: known[id]?.t)
@@ -350,7 +412,17 @@ final class SyncEngine {
             try db.setRemote(id: id, time: t, stamp: SyncEngine.stamp(url))
         }
         // A record file that disappeared from the folder is sent again from this Mac, if it still has the record.
+        #if ALCOVE_CLOUD
+        if identity != nil {
+            guard unreadable.isEmpty, Set(expected.keys).isSubset(of: seen), Set(known.keys).isSubset(of: seen) else {
+                throw cloudError("Waiting for complete, verified iCloud files. Uploads paused.")
+            }
+        } else {
+            for id in known.keys where !seen.contains(id) { try db.forgetRemote(id: id) }
+        }
+        #else
         for id in known.keys where !seen.contains(id) { try db.forgetRemote(id: id) }
+        #endif
         unreadableCount = unreadable.count
 
         // 3. This Mac's changes. A file that couldn't be read is left alone, so a newer copy there is never overwritten.
@@ -361,7 +433,7 @@ final class SyncEngine {
             let url = records.appendingPathComponent(SyncEngine.fileName(for: up.id))
             var obj: [String: Any] = ["id": up.id, "t": up.t]
             if let rec = up.record { obj["rec"] = rec } else { obj["del"] = true }
-            try writeJSON(obj, to: url)
+            try checkedWrite(obj, url, "record/" + up.id)
             try db.setRemote(id: up.id, time: up.t, stamp: SyncEngine.stamp(url))
         }
     }
