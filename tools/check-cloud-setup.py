@@ -30,7 +30,10 @@ window.webkit = {messageHandlers:{
                      cloudEnabled:!!local.enabled,on:!!local.on});
     if(op==='status') return status();
     calls.push(op);
-    if(op==='cloudProbe') return scenario;
+    if(op==='cloudProbe') {
+      window.probeAlert = document.querySelector('#lockmsg').textContent;
+      return scenario;
+    }
     if(op==='cloudEnroll') {
       if(!automatic || !online || local.key!==key || !status().cloudPending) throw Error('Unexpected upload');
       if(window.collision) throw Error('Another iCloud library was found.');
@@ -86,6 +89,7 @@ with sync_playwright() as p:
     second.evaluate('data=>{window.remote=data}', library)
     second.click('#go')
     second.wait_for_function('local.on')
+    assert second.evaluate('probeAlert') == ''
     assert second.evaluate('calls') == ['cloudProbe','cloudRestore','cloudCommit','cloudResume']
     assert set(second.evaluate('Object.keys(local.records)')) == set(library['records'])
     assert second.is_visible('#app')

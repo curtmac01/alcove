@@ -20,7 +20,9 @@ for (const items of [[], [rec,rec], [{...rec,id:'changed'}], [{...rec,c:'AAAA'}]
 const packet = {key,ring,token:'once',count:1,records:[{id:rec.id,record:JSON.stringify(rec)}]};
 const run = Function('C','response','existing','verifiedBackupItems','fault',`
   let keyring, cipher, saved = false, entered = false, calls = [], lockMode = 'setup';
-  const field = {}, $ = () => field;
+  const field = {}, button = {dataset:{}, innerHTML:'Get Started'};
+  const $ = selector => selector === '#go' ? button : field;
+  ${section('function busy(on, label)', 'async function loadAll')}
   const store = {getMeta: async () => existing, all: async () => []};
   const syncH = () => ({postMessage: async ({op,token}) => {
     calls.push(op);

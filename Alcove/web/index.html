@@ -516,12 +516,14 @@ html.phone #body>:is(h1,h2,h3)[data-folded=true]::before{opacity:.9}
 .keys{display:flex;flex-direction:column;gap:2px;margin:4px 0 8px}.keys div{display:flex;justify-content:space-between;align-items:center;padding:6px 2px;border-bottom:1px solid var(--line);font-size:13.5px}
 #bio{display:flex;align-items:center;justify-content:center;gap:6px}
 /* Mac app window: room for the traffic-light buttons in the title bar */
-html.native #side,html.native #list,html.native #ed,html.native #rside{padding-top:28px}
+html.native:where(:not(.phone)) #side,html.native:where(:not(.phone)) #list,html.native:where(:not(.phone)) #ed,html.native:where(:not(.phone)) #rside{padding-top:28px}
 html.native.fullscreen #side,html.native.fullscreen #list,html.native.fullscreen #ed,html.native.fullscreen #rside{padding-top:0}
 html.native body{-webkit-user-select:none}
 html.native #body,html.native input,html.native textarea,html.native [contenteditable]{-webkit-user-select:text}
 /* iPhone app (html.phone is set by app.js when the iPhone app hosts the page) */
 html.phone{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none}
+/* Follow the native web view as UIKit moves its bottom edge with the keyboard. */
+html.phone #app{height:100%;grid-template-rows:minmax(0,1fr)}
 html.phone body{-webkit-user-select:none;overscroll-behavior:none;font-size:15px}
 html.phone #body,html.phone input,html.phone textarea,html.phone [contenteditable]{-webkit-user-select:text;-webkit-touch-callout:default}
 html.phone #lock{padding:calc(env(safe-area-inset-top) + 20px) 20px calc(env(safe-area-inset-bottom) + 20px)}
@@ -580,7 +582,7 @@ html.phone #tabbar{display:none!important}
 html.phone #edbar{padding:calc(env(safe-area-inset-top) + 4px) calc(env(safe-area-inset-right) + 8px) 6px calc(env(safe-area-inset-left) + 6px);min-height:50px}
 html.phone #edbar .crumb{font-size:13.5px}
 html.phone #edwrap{padding:16px calc(env(safe-area-inset-right) + 18px) calc(env(safe-area-inset-bottom) + 120px) calc(env(safe-area-inset-left) + 18px)}
-html.phone #title{display:block;font-size:calc(28px * var(--ns,1));margin-bottom:10px}
+html.phone #title{display:block;font-size:calc(min(28px, 8vw) * var(--ns,1));margin-bottom:10px}
 html.phone #body{font-size:calc(15px * var(--ns,1));line-height:var(--nlh,1.6)}
 html.phone #body h1{font-size:calc(26px * var(--ns,1))}html.phone #body h2{font-size:calc(22px * var(--ns,1))}html.phone #body h3{font-size:calc(19px * var(--ns,1))}
 html.phone #body ul.checklist li{padding-left:28px}
@@ -649,7 +651,8 @@ html.phone .row.compact .rmore{top:5px}
 html.phone .row .t{padding-right:34px}
 html.phone .row.compact{padding:12px}
 html.phone .row.compact time{margin-right:4px}
-html.phone #fabs{position:fixed;right:calc(env(safe-area-inset-right) + 20px);bottom:calc(env(safe-area-inset-bottom) + 24px);display:flex;flex-direction:column;align-items:center;gap:14px;z-index:30}
+html.phone #list{position:relative}
+html.phone #fabs{position:absolute;right:calc(env(safe-area-inset-right) + 20px);bottom:calc(env(safe-area-inset-bottom) + 24px);display:flex;flex-direction:column;align-items:center;gap:14px;z-index:30}
 html.phone .fab{width:52px;height:52px;border-radius:50%;background:var(--blue);color:var(--onacc);display:grid;place-items:center;box-shadow:0 4px 12px color-mix(in srgb,var(--blue) 32%,rgba(0,0,0,.2))}
 html.phone .fab svg{width:24px;height:24px}
 html.phone .fab:active{transform:scale(.94)}
@@ -812,7 +815,7 @@ html.phone #rbody .memories{padding-bottom:18px}
 /* Keep the writing surface quiet on phones. */
 html.phone #meta:not(.adding):has(#tagin:only-child),
 html.phone #edfoot span:not(#savestate):not(.ok),
-html.phone #edmain:has(#body:focus) #edfoot:not(:has(.unsaved)),
+html.phone #edmain:focus-within #edfoot:not(:has(.unsaved)),
 html.phone #edmain:not(:focus-within) #tb {display:none}
 html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
 </style>

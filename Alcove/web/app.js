@@ -8,7 +8,11 @@ const PHONE = window.folioPlatform === 'ios';
 const DEV = PHONE ? 'iPhone' : 'Mac';
 const BIO = window.folioBioName || 'Touch ID';
 const OTHER = PHONE ? 'Mac or iPhone' : 'Mac';
-if (PHONE) document.documentElement.classList.add('phone');
+if (PHONE) {
+  document.documentElement.classList.add('phone');
+  // Keep WKWebView at the same scale when focus moves from the title to 15px text.
+  $('meta[name="viewport"]').content += ',maximum-scale=1';
+}
 
 // ---------- icons ----------
 const P = {
@@ -418,13 +422,16 @@ async function startSetup() {
   settingUp = true;
   const fields = $('#lockfields'), msg = $('#lockmsg');
   fields.inert = true;
+  msg.textContent = '';
   try {
     const status = await syncStatus();
     if (syncH() && !status) throw Error('Could not check for existing notes. Please try again.');
     const automatic = !!(status?.cloudSetup && status.cloudAvailable && !status.on);
     if (automatic) {
-      msg.textContent = 'Checking for your iCloud notes…';
-      const state = await cloudCall('cloudProbe');
+      busy(true, 'Checking iCloud…');
+      let state;
+      try { state = await cloudCall('cloudProbe'); }
+      finally { busy(false); }
       if (state === 'conflict') throw Error('More than one iCloud library was found. Keep your original devices and back up each library.');
       if (state === 'restore') {
         if (!dev.canPresence) throw Error('Enable device authentication to recover your iCloud notes.');
@@ -1952,7 +1959,9 @@ function rowHTML(n) {
 function renderList() {
   listEdits.clear();
   $('#listtitle').textContent = viewTitle();
-  $('#q').placeholder = view.kind === 'notes' ? 'Search all notes' : 'Search in ' + viewTitle();
+  const searchLabel = view.kind === 'notes' ? 'Search all notes' : 'Search in ' + viewTitle();
+  $('#q').setAttribute('aria-label', searchLabel);
+  $('#q').placeholder = view.kind === 'notebook' ? 'Search notebook' : searchLabel.length > 22 ? 'Search' : searchLabel;
   if (PHONE) queueMicrotask(phoneList);
   const tools = $('#tools');
   if (view.kind === 'reminders') return renderReminders();
@@ -2326,7 +2335,7 @@ function renderTB() {
 renderTB();
 document.execCommand('defaultParagraphSeparator', false, 'p');
 $('#tb').addEventListener('mousedown', e => e.preventDefault());
-$('#tb').addEventListener('click', e => { if (e.target.closest('[data-kb]')) return $('#body').blur(); const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd); });
+$('#tb').addEventListener('click', e => { if (e.target.closest('[data-kb]')) return document.activeElement?.blur(); const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd); });
 
 function curBlock() {
   const s = getSelection(); if (!s.rangeCount) return null;
@@ -2578,9 +2587,11 @@ body.addEventListener('beforeinput', e => {
   if (e.inputType === 'insertText' && e.data === ' ') toggleBlockShortcut(e);
 });
 // Tapping an arrow folds without moving the caret there.
-body.addEventListener('mousedown', e => { if (foldHit(e)) e.preventDefault(); });
+body.addEventListener('mousedown', e => { if (foldHit(e) || (PHONE && e.target.closest('a.wikilink[data-note]'))) e.preventDefault(); });
 if (PHONE) {
   quickTap(body, (target, t) => foldHit({ target, clientX: t.clientX, clientY: t.clientY }), flip);
+  // Consume a link tap before WebKit synthesizes a click that focuses the editable body.
+  quickTap(body, 'a.wikilink[data-note]', link => link.click());
   quickTap($('#tb'), 'button[data-cmd]', b => run(b.dataset.cmd));
 }
 body.addEventListener('paste', e => {
@@ -2609,6 +2620,7 @@ body.addEventListener('click', e => {
     e.preventDefault(); const t = items.get(wl.dataset.note);
     if (t?.type !== 'note') return toast('That note was deleted.');
     if (t.deletedAt) return toast('That note is in the Trash. Restore it to open the link.');
+    if (PHONE) body.blur();
     if (e.metaKey || e.ctrlKey) return openInNewTab(t.id);
     if (view.kind === 'notebook' && !t.notebooks.includes(view.id) && !t.deletedAt) return openNoteInNotebook(t.id);
     return select(t.id);
@@ -3355,7 +3367,8 @@ async function recoverLibrary() {
   cloudWorking = true;
   const fields = $('#lockfields');
   fields.inert = true;
-  $('#lockmsg').textContent = 'Checking iCloud…';
+  $('#lockmsg').textContent = '';
+  busy(true, 'Checking iCloud…');
   let c;
   try {
     const response = await cloudCall('cloudRestore');
@@ -3367,7 +3380,7 @@ async function recoverLibrary() {
     if (!response.token || !Array.isArray(response.records) || response.count !== response.records.length) {
       throw Error('iCloud has not finished downloading this library.');
     }
-    $('#lockmsg').textContent = 'Verifying encrypted notes…';
+    $('#go').textContent = 'Verifying encrypted notes…';
     const sealed = response.records.map(row => {
       const rec = JSON.parse(row.record);
       if (rec.id !== row.id) throw Error('Mismatched iCloud record.');
@@ -3390,7 +3403,7 @@ async function recoverLibrary() {
     cipher = null;
     if (keyring) showLock('device');
     $('#lockmsg').textContent = String(e.message || e);
-  } finally { fields.inert = false; cloudWorking = false; }
+  } finally { busy(false); fields.inert = false; cloudWorking = false; }
 }
 
 async function cloudHistory() {
