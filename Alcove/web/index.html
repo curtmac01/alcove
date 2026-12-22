@@ -317,8 +317,11 @@ html.phone #syncbar .btn{height:36px;font-size:15px;padding:0 14px}
 .sharepeek img{max-width:100%}
 #tagin{border:0;background:none;outline:none;font-size:12.5px;height:22px;width:100px;color:var(--ink2)}
 #tagin::placeholder{color:var(--ink3)}
-#tb{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;padding:4px 0;margin:0 0 12px;background:var(--bg);border-bottom:1px solid var(--line)}
-#tb button{height:26px;min-width:26px;padding:0 4px;border-radius:6px;color:var(--ink3);font-size:12.5px;font-weight:500;display:grid;place-items:center}
+#tb{position:sticky;top:0;z-index:5;display:flex;flex-wrap:nowrap;padding:4px 0;margin:0 0 12px;background:var(--bg);border-bottom:1px solid var(--line)}
+#tb>*{flex:none}
+#tb [data-overflow]{margin-left:auto}
+.pop .formatIcon{display:grid;place-items:center;width:20px;font-size:13px;color:inherit}
+#tb button{height:28px;min-width:29px;padding:0 4px;border-radius:6px;color:var(--ink3);font-size:12.5px;font-weight:500;display:grid;place-items:center}
 #tb button:hover{background:var(--hover);color:var(--ink)}
 #tb .sep{width:1px;background:var(--line);margin:4px 4px}
 #tb button svg{width:16px;height:16px}
@@ -444,9 +447,9 @@ html.phone #body>:is(h1,h2,h3)[data-folded=true]::before{opacity:.9}
 .switch input:focus-visible+span{box-shadow:0 0 0 3px var(--sel)}
 .spec{font-size:12.5px;color:var(--ink2);margin:0;padding-left:16px}
 .spec li{margin:4px 0}
-#toasts{position:fixed;right:16px;bottom:16px;z-index:80;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+#toasts{pointer-events:none;position:fixed;right:16px;bottom:16px;z-index:80;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
 .toast{background:light-dark(rgba(30,30,32,.94),rgba(236,236,238,.96));color:light-dark(#fff,#1d1d1f);padding:8px 12px;border-radius:10px;box-shadow:var(--shadow);font-size:12.5px;max-width:320px;display:flex;gap:10px;align-items:center}
-.toast button{color:light-dark(#aab3ff,#4c56d0);font-weight:600}
+.toast button{pointer-events:auto;color:light-dark(#aab3ff,#4c56d0);font-weight:600}
 #banner{background:light-dark(#fff6dc,#3a3000);color:var(--ink);font-size:12.5px;padding:6px 12px;text-align:center}
 
 /* responsive */
@@ -587,7 +590,7 @@ html.phone #body{font-size:calc(15px * var(--ns,1));line-height:var(--nlh,1.6)}
 html.phone #body h1{font-size:calc(26px * var(--ns,1))}html.phone #body h2{font-size:calc(22px * var(--ns,1))}html.phone #body h3{font-size:calc(19px * var(--ns,1))}
 html.phone #body ul.checklist li{padding-left:28px}
 html.phone #body ul.checklist li::before{width:18px;height:18px;top:.2em}
-html.phone #tb{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -18px 12px;padding:4px 14px}
+html.phone #tb{overflow:hidden;margin:0 -18px 12px;padding:4px 14px}
 html.phone #tb::-webkit-scrollbar{display:none}
 html.phone #tb button{height:36px;min-width:36px;font-size:15px;flex:none}
 html.phone #edfoot{padding:6px 16px calc(env(safe-area-inset-bottom) + 6px);font-size:12.5px}
@@ -596,9 +599,12 @@ html.phone #rbody{width:auto}
 html.phone #rhead{min-height:50px}
 html.phone .rt{width:42px;height:34px}
 html.phone #toasts{left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);align-items:center}
+html.phone body:has(#edmain:focus-within) #toasts{bottom:calc(env(safe-area-inset-bottom) + 64px)}
+html.phone .pop.formatMenu{z-index:81}
 html.phone .toast{font-size:15px;max-width:100%;padding:10px 14px;border-radius:14px}
 /* menus come up from the bottom, like an iPhone action sheet */
 html.phone .pop{left:calc(env(safe-area-inset-left) + 8px)!important;right:calc(env(safe-area-inset-right) + 8px)!important;top:auto!important;bottom:calc(env(safe-area-inset-bottom) + 8px)!important;max-width:none;max-height:70vh;border-radius:14px;padding:6px;z-index:75}
+html.phone .pop.formatMenu{bottom:calc(58px + env(safe-area-inset-bottom))!important;max-height:min(70vh,calc(100% - 74px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))}
 html.phone .pop button{height:46px;font-size:17px;padding:0 12px;border-radius:10px}
 html.phone .pop button:hover{background:none;color:inherit}
 html.phone .pop button.danger:hover{color:var(--red)}
@@ -670,7 +676,7 @@ html.phone #tb{position:static;margin:0;flex:none;border-top:1px solid var(--lin
 html.phone #tb.hidden{display:none}
 html.phone #tb button{height:44px;min-width:44px;font-size:15px;touch-action:manipulation}
 html.phone #tb button svg{width:20px;height:20px}
-html.phone #tb .kbdone{position:sticky;right:-8px;margin-left:auto;background:var(--side);box-shadow:-10px 0 10px -6px var(--side);color:var(--ink2)}
+html.phone #tb .kbdone{color:var(--ink2)}
 html.phone .setdlg .acts [data-x]{min-width:64px;min-height:44px;touch-action:manipulation}
 html.phone #edfoot{padding:4px 16px}
 html.phone #phcrumb{display:block;color:var(--ink3);font-size:11.5px;line-height:18px;margin:0 0 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -757,11 +763,18 @@ html:not(.phone) [data-tip]:hover::after{content:attr(data-tip);position:absolut
 html:not(.phone) #sidetop [data-tip]:hover::after{bottom:auto;top:calc(100% + 6px)}
 html:not(.phone) #setbtn[data-tip]:hover::after,html:not(.phone) #sidesearch[data-tip]:hover::after{left:auto;right:0;transform:none}
 @keyframes tipin{from{opacity:0}to{opacity:1}}
-.firstNote{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:75%;padding:26px 6px;gap:8px;color:var(--ink2)}
-.firstNote strong{font-size:13.5px;font-weight:600}
-#createFirst{color:var(--blue);padding:4px 6px;font-size:12.5px}
-#createFirst:hover{text-decoration:underline}
-#createFirst kbd{font:inherit;color:var(--ink2);margin-left:4px}
+.listPrompt{display:flex;flex-direction:column;align-items:center;text-align:center;padding:clamp(22px,8vh,72px) 10px 12px;overflow-wrap:anywhere}
+.promptIcon{display:grid;place-items:center;width:48px;height:48px;border-radius:15px;color:var(--blue);background:var(--sel);margin-bottom:12px}
+.listPrompt strong,.listPrompt p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.listPrompt strong{font-size:15px;letter-spacing:-.18px;font-weight:600;max-width:100%}
+.listPrompt p{font-size:12.5px;line-height:1.5;color:var(--ink2);max-width:min(227px,100%);margin:4px 0 14px}
+.listPrompt .primary{display:flex;align-items:center;gap:5px;font-weight:600;min-height:32px;border-radius:8px}
+.promptLink{color:var(--blue);font-size:12.5px;font-weight:500;padding:10px}
+.promptLink:hover{text-decoration:underline}
+html.phone .listPrompt strong,.listPrompt p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.listPrompt strong{font-size:18px}
+html.phone .listPrompt p,html.phone .promptLink{font-size:15px}
+html.phone .listPrompt button{min-height:44px}
 
 #periodBar{display:flex;gap:4px;align-items:center;margin-bottom:12px;color:var(--ink2);flex-wrap:wrap}
 #periodBar:empty{display:none}

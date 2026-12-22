@@ -271,6 +271,42 @@ def run():
             c("#back")
         t.fill("#q", "no such result here")
         expect(t.inner_text("#listsub") == "0 results", "compact result count")
+        c("#searchAll")
+        expect(t.input_value("#q") == "no such result here" and t.inner_text("#listtitle") == "Notes", "widen search without losing query")
+        c("#clearResults")
+        expect(t.input_value("#q") == "" and t.locator("#listbody .row").count(), "clear search restores notes")
+        js("""save({id:'emptyTravel',type:'notebook',title:'Travel'});
+              await qa.go({kind:'notebook',id:'emptyTravel'})""")
+        expect(t.inner_text(".listPrompt strong") == "Start something here", "guided notebook")
+        c("#chooseFirst")
+        c('.pop :text-is("Packing List")')
+        t.wait_for_selector('#body :text("Destination")')
+        expect(t.inner_text("#listtitle") == "Travel", "template in selected notebook")
+        t.focus("#body")
+        if phone:
+            t.set_viewport_size(dict(width=375, height=480))
+        for width in ([320, 390, 430] if phone else [280, 340, 475]):
+            if phone:
+                t.set_viewport_size(dict(width=width, height=480))
+            else:
+                t.eval_on_selector("#tb", "(e,w)=>e.style.width=w+'px'", width)
+            t.wait_for_function("""() => {
+                const bar=document.querySelector('#tb');
+                return bar.scrollWidth <= bar.clientWidth && bar.clientWidth > 0;
+            }""")
+            t.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))")
+            expect(t.eval_on_selector("#tb", """e=>e.scrollWidth<=e.clientWidth &&
+              new Set([...e.querySelectorAll('button:not([hidden])')].map(x=>x.offsetTop)).size===1"""), f"one toolbar row at {width}")
+            if width in [280, 475]:
+                expect(t.is_visible('[data-cmd="strikeThrough"]') == (width == 475), "overflow reverses on resize")
+        t.evaluate("""() => {
+            const range = document.createRange();
+            range.selectNodeContents(document.querySelector('#body b'));
+            getSelection().removeAllRanges(); getSelection().addRange(range);
+        }""")
+        c("#tb [data-overflow]")
+        c('.pop :text-is("Heading 3")')
+        expect(t.is_visible('#body h3:has-text("Destination")'), "overflow acts on selected text")
     expect(not errors, "no page errors")
 
 

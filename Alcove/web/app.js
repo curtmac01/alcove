@@ -230,7 +230,11 @@ function menu(anchor, entries) {
   const r = anchor.getBoundingClientRect(); const mw = m.offsetWidth, mh = m.offsetHeight;
   m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.left)) + 'px';
   m.style.top = (r.bottom + mh + 8 > innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + 'px';
-  m.querySelector('button')?.focus();
+  if (PHONE && anchor.matches?.('[data-overflow]')) {
+    // Keep the keyboard and caret in place while choosing a formatting action.
+    m.classList.add('formatMenu');
+    m.addEventListener('mousedown', e => e.preventDefault());
+  } else m.querySelector('button')?.focus();
 }
 document.addEventListener('pointerdown', e => { if (popEl && !popEl.contains(e.target)) closePop(); }, true);
 
@@ -1093,7 +1097,7 @@ $('#side').addEventListener('drop', async e => {
   if (t.kind === 'trash') { if (sel !== n.id) await select(n.id); trashNote(n); }
 });
 
-async function go(v) { await commitBody(); historyOrigin = null; dropBlankDaily(); view = v; q = ''; if (v.kind !== 'reminders' && !filtered().some(x => x.id === sel)) { sel = null; openLocked = null; } $('#q').value = ''; $('#app').classList.remove('sideopen'); renderAll(); }
+async function go(v, query = '') { await commitBody(); historyOrigin = null; dropBlankDaily(); view = v; q = query; if (v.kind !== 'reminders' && !filtered().some(x => x.id === sel)) { sel = null; openLocked = null; } $('#q').value = q; $('#app').classList.remove('sideopen'); renderAll(); }
 function noteView(note) {
   const id = note.notebooks.find(nbExists);
   return id ? { kind: 'notebook', id, shortcut: note.id } : { kind: 'notes', shortcut: note.id };
@@ -1740,7 +1744,7 @@ async function insertTemplate(id) {
     if (!ok) body.insertAdjacentHTML('beforeend', html);
   }
   if (!n.title && !n.daily && !n.period) { const t = items.get(id); if (t && !['Daily Note', 'Weekly Note', 'Monthly Note', 'Quarterly Note', 'Yearly Note', 'Weekly Review', 'Monthly Review', 'Quarterly Goals', 'Yearly Review'].includes(t.title)) { n.title = `${t.title} ${dailyTitle(dayKey(new Date()))}`; $('#title').value = n.title; } }
-  await commitBody(); touch(n); renderList(); renderCrumb(); toast('Template added');
+  await commitBody(); touch(n); fitTitle(); renderTabs(); renderList(); renderCrumb(); toast('Template added');
 }
 
 // ---------- themes ----------
@@ -1995,12 +1999,26 @@ function renderList() {
   });
   $('#empty')?.addEventListener('click', emptyTrash);
   if (!l.length) {
-    if (!PHONE && !q && ['notes','notebook','favorites','color','tag'].includes(view.kind)) {
-      $('#listbody').innerHTML = `<div class="empty firstNote">${ic('notes','currentColor',36)}<strong>No notes yet</strong><button id="createFirst">Create your first note <kbd>${isMac ? '⌘N' : 'Alt+N'}</kbd></button></div>`;
-      $('#createFirst').onclick = () => newNote();
+    if (q || ['notes','notebook','favorites','color','tag'].includes(view.kind)) {
+      const scoped = q && view.kind !== 'notes';
+      const heading = !q ? 'Start something here' : scoped ? 'No matches in ' + viewTitle() : 'No matching notes';
+      const hint = !q ? 'Write a note or start with a template.' : scoped
+        ? 'Look for “' + q + '” in all notes.' : 'Try a different word or check the spelling.';
+      $('#listbody').innerHTML = `<div class="listPrompt">
+        <span class="promptIcon">${ic(q ? 'search' : 'book', 'currentColor', 25)}</span>
+        <strong>${esc(heading)}</strong><p>${esc(hint)}</p>
+        ${!q ? `<button class="btn primary" id="createFirst">${ic('plus')}New Note</button>
+          <button class="promptLink" id="chooseFirst">Choose a Template</button>` :
+          `${scoped ? '<button class="btn primary" id="searchAll">Search all notes</button>' : ''}
+          <button class="${scoped ? 'promptLink' : 'btn primary'}" id="clearResults">Clear search</button>`}
+      </div>`;
+      $('#createFirst')?.addEventListener('click', () => newNote());
+      $('#chooseFirst')?.addEventListener('click', e => templateMenu(e.currentTarget, newFromTemplate));
+      $('#searchAll')?.addEventListener('click', () => go({ kind: 'notes' }, q));
+      $('#clearResults')?.addEventListener('click', () => { q = ''; $('#q').value = ''; renderList(); $('#q').focus(); });
       return;
     }
-    $('#listbody').innerHTML = `<div class="empty">${ic(view.kind === 'trash' ? 'trash' : q ? 'search' : view.kind === 'daily' ? 'cal' : 'notes', 'currentColor', 36)}<div>${q ? 'No notes match your search.' : view.kind === 'trash' ? 'Trash is empty.' : view.kind === 'daily' ? 'No daily notes yet. Pick a day in the calendar.' : 'No notes here yet.'}</div></div>`;
+    $('#listbody').innerHTML = `<div class="empty">${ic(view.kind === 'trash' ? 'trash' : view.kind === 'daily' ? 'cal' : 'notes', 'currentColor', 36)}<div>${view.kind === 'trash' ? 'Trash is empty.' : view.kind === 'daily' ? 'No daily notes yet. Pick a day in the calendar.' : 'No notes here yet.'}</div></div>`;
     return;
   }
   const groups = [];
@@ -2309,9 +2327,10 @@ const TB = [
   ['outdent', ic('indentL'), 'Outdent'], ['indent', ic('indentR'), 'Indent'], '|',
   ['blockquote', ic('quote'), 'Quote'], ['pre', ic('code'), 'Code Block'], ['link', ic('globe'), 'Web Link'], ['wikilink', ic('link'), 'Link to Note ([[)'], ['attach', ic('clip'), 'Attach File'], ['insertHorizontalRule', ic('rule'), 'Divider'], ['removeFormat', ic('clearfmt'), 'Clear Formatting']
 ];
-// Buttons can be hidden in Settings > Toolbar. Move blocks and clear formatting start hidden; Command-K still has them.
-const TB_HIDDEN = ['blocks', 'removeFormat'];
-const tbHidden = () => new Set(settings()?.toolbarHidden ?? TB_HIDDEN);
+// Display order follows the toolbar. Priority only determines which tools survive a resize.
+const essentials = ['bold', 'italic', 'checklist', 'insertUnorderedList', 'underline', 'wikilink',
+  'attach', 'h1', 'h2', 'insertOrderedList', 'strikeThrough'];
+const tbHidden = () => new Set(settings()?.toolbarHidden ?? [...TB_BY.keys()].filter(id => !essentials.includes(id)));
 const TB_BY = new Map(TB.filter(t => t !== '|').map(t => [t[0], t]));
 // The buttons in the order chosen in Settings > Toolbar, with '|' for a divider. A button added in a later version goes at the end.
 function tbOrder() {
@@ -2329,13 +2348,80 @@ function renderTB() {
   }
   while (out.at(-1) === '|') out.pop();
   $('#tb').innerHTML = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
-  // iPhone: this bar ends with Hide Keyboard, so the keyboard can be lowered without reaching for the system's bar.
+  $('#tb').insertAdjacentHTML('beforeend', `<button type="button" data-overflow title="More formatting" aria-label="More formatting" aria-haspopup="menu">${ic('more', 'currentColor', 18)}</button>`);
   if (PHONE) $('#tb').insertAdjacentHTML('beforeend', `<button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('kbdown', 'currentColor', 20)}</button>`);
+  fitToolbar();
+}
+const toolbar = $('#tb');
+function fitToolbar() {
+  if (!toolbar.clientWidth) return;
+  const css = getComputedStyle(toolbar);
+  const width = toolbar.getBoundingClientRect().width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+  const more = toolbar.querySelector('[data-overflow]');
+  const tools = [...toolbar.querySelectorAll('[data-cmd],.sep')];
+  for (const el of tools) el.hidden = false;
+  more.hidden = false;
+  const buttons = tools.filter(el => el.dataset.cmd);
+  const order = settings()?.toolbarOrder || settings()?.toolbarHidden ? [...buttons] :
+    [...buttons].sort((a,b) => essentials.indexOf(a.dataset.cmd) - essentials.indexOf(b.dataset.cmd));
+  const sizes = tools.map(el => {
+    const style = getComputedStyle(el);
+    return el.getBoundingClientRect().width + parseFloat(style.marginLeft) + parseFloat(style.marginRight);
+  });
+  const available = width - (toolbar.querySelector('[data-kb]')?.offsetWidth || 0);
+  const moreWidth = more.offsetWidth;
+  const visible = new Set(buttons);
+  // Keep one separator between groups, even when a whole group moves into More.
+  while (true) {
+    let used = 0, divider = null;
+    const shown = new Set();
+    tools.forEach((el,i) => {
+      if (!el.dataset.cmd) { if (shown.size) divider = i; return; }
+      if (!visible.has(el)) return;
+      if (divider !== null) { shown.add(tools[divider]); used += sizes[divider]; divider = null; }
+      shown.add(el); used += sizes[i];
+    });
+    const overflow = visible.size < TB_BY.size;
+    if (used + (overflow ? moreWidth : 0) <= available || !visible.size) {
+      for (const el of tools) el.hidden = !shown.has(el);
+      more.hidden = !overflow;
+      break;
+    }
+    visible.delete(order.pop());
+  }
+}
+function moreFormatting(anchor) {
+  const visible = new Set([...toolbar.querySelectorAll('[data-cmd]:not([hidden])')].map(b => b.dataset.cmd));
+  const selection = getSelection();
+  const range = selection.rangeCount && body.contains(selection.anchorNode) ? selection.getRangeAt(0).cloneRange() : null;
+  const note = sel;
+  const hidden = tbHidden();
+  const remaining = tbOrder().filter(id => id !== '|' && !visible.has(id));
+  // Show displaced toolbar actions first, then other formatting, then block management.
+  const rank = id => !hidden.has(id) ? 0 : id === 'blocks' ? 2 : 1;
+  remaining.sort((a, b) => rank(a) - rank(b));
+  menu(anchor, remaining.map(id => {
+    const [, icon, label] = TB_BY.get(id);
+    return { label, icon: `<span class="formatIcon">${icon}</span>`, act: () => {
+      if (sel !== note || !body.isContentEditable) return;
+      body.focus();
+      if (range && body.contains(range.startContainer)) {
+        const s = getSelection(); s.removeAllRanges(); s.addRange(range);
+      }
+      run(id);
+    }};
+  }));
 }
 renderTB();
+new ResizeObserver(fitToolbar).observe(toolbar);
 document.execCommand('defaultParagraphSeparator', false, 'p');
-$('#tb').addEventListener('mousedown', e => e.preventDefault());
-$('#tb').addEventListener('click', e => { if (e.target.closest('[data-kb]')) return document.activeElement?.blur(); const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd); });
+toolbar.addEventListener('mousedown', e => e.preventDefault());
+toolbar.addEventListener('click', e => {
+  if (e.target.closest('[data-kb]')) return document.activeElement?.blur();
+  const more = e.target.closest('[data-overflow]');
+  if (more) return moreFormatting(more);
+  const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd);
+});
 
 function curBlock() {
   const s = getSelection(); if (!s.rangeCount) return null;
@@ -2592,7 +2678,8 @@ if (PHONE) {
   quickTap(body, (target, t) => foldHit({ target, clientX: t.clientX, clientY: t.clientY }), flip);
   // Consume a link tap before WebKit synthesizes a click that focuses the editable body.
   quickTap(body, 'a.wikilink[data-note]', link => link.click());
-  quickTap($('#tb'), 'button[data-cmd]', b => run(b.dataset.cmd));
+  quickTap(toolbar, 'button[data-overflow]', moreFormatting);
+  quickTap(toolbar, 'button[data-cmd]', b => run(b.dataset.cmd));
 }
 body.addEventListener('paste', e => {
   e.preventDefault();
@@ -3774,7 +3861,7 @@ async function openSettings(pane) {
   ${line('Text Size', 'Headings grow and shrink with it', opt('s_nsize', s.noteSize || 'default', Object.entries(NOTE_SIZES).map(([v, [l]]) => [v, l])))}
   ${line('Line Spacing', 'Room between lines of text', opt('s_nlead', s.noteLeading || 'default', Object.entries(NOTE_LEADING).map(([v, [l]]) => [v, l])))}
   ${PHONE ? '' : line('Line Width', 'How wide a note can get on a big window', opt('s_nwidth', s.noteWidth || 'default', Object.entries(NOTE_WIDTHS).map(([v, [l]]) => [v, l])))}`],
-    ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose which buttons show above your notes.</p>
+    ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose which buttons appear first. Other tools are always available under •••.</p>
   <div class="phead"><span>Buttons</span><button type="button" class="btn" id="s_tbreset">Reset</button></div><div class="pbody" id="s_tblist"></div>
   <p class="pintro">Drag a button to move it, or use its arrows.</p>`],
     ['daily', 'Daily Notes', 'cal', `<p class="pintro">Open these from the calendar: a day, the week number, the month name, the year or the quarter label. They live together in the Daily Notes notebook at the top of your notebooks.</p>
@@ -5261,7 +5348,7 @@ function phoneBars() {
 function phoneList() {
   const k = view.kind, fab = $('#tools #newnote, #tools #newrem, #tools #openshared');
   $('#phoneCalendar').classList.toggle('hidden', k === 'notebook');
-  $('#fabnew').hidden = !fab;
+  $('#fabnew').hidden = !fab || !!$('#listbody .listPrompt');
   $('#fabnew').setAttribute('aria-label', k === 'daily' ? 'Today' : k === 'reminders' ? 'New reminder' : 'New note');
   const icon = VIEWS[k]?.icon || (k === 'notebook' ? 'folder' : k === 'tag' ? 'hash' : null);
   $('#phico').innerHTML = k === 'color' ? `<span class="dot" style="background:${colorHex(view.id)};width:16px;height:16px"></span>` : icon ? ic(icon, 'currentColor', 22) : '';
