@@ -207,7 +207,14 @@ function clean(html) {
 // ---------- small UI helpers ----------
 function toast(msg, action) {
   const t = document.createElement('div'); t.className = 'toast'; t.innerHTML = `<span>${esc(msg)}</span>`;
-  if (action) { const b = document.createElement('button'); b.textContent = action.label; b.onclick = () => { action.run(); t.remove(); }; t.append(b); }
+  if (action) {
+    const b = document.createElement('button');
+    b.textContent = action.label;
+    // Blurring the editor moves the toast down before the tap can finish.
+    if (PHONE) b.onmousedown = e => e.preventDefault();
+    b.onclick = () => { action.run(); t.remove(); };
+    t.append(b);
+  }
   $('#toasts').append(t); setTimeout(() => t.remove(), action ? 9000 : 3500);
 }
 let popEl = null;

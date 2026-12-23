@@ -37,7 +37,7 @@ def page(w=1440, h=875, phone=False, theme="dark"):
         lambda r: r.fulfill(
             content_type="text/javascript",
             body=open("Alcove/web/app.js").read()
-            + "\nwindow.qa={newNote,slashTime,items,settings,all,save,renderAll,openDaily,blankNote,dayKey,flashbackGroups,shiftBack,fbBase,toggleShortcut,pins,flush,lock,go};",
+            + "\nwindow.qa={curNote,trashNote,newNote,slashTime,items,settings,all,save,renderAll,openDaily,blankNote,dayKey,flashbackGroups,shiftBack,fbBase,toggleShortcut,pins,flush,lock,go};",
         ),
     )
     t.goto(f"http://127.0.0.1:{server.server_port}")
@@ -93,6 +93,26 @@ def caltest():
     c('#periodBar button:has-text("Return")')
     t.wait_for_timeout(130)
     expect(t.input_value("#title") == old, "return to original note")
+
+
+def undo_checks():
+    for width in (320, 375, 430):
+        page(width, 520, True)
+        t.evaluate("qa.newNote()")
+        t.fill("#body", "Last words 🦉")
+        note_id = t.evaluate("qa.curNote().id")
+        # Exercise the path where no menu moves focus away from the keyboard.
+        t.evaluate("qa.trashNote(qa.curNote())")
+        expect(t.evaluate("document.activeElement.id === 'body'"), "editor retains focus")
+        c(".toast button:has-text('Undo')")
+        t.evaluate("qa.flush()")
+        t.reload()
+        t.wait_for_selector("#app:not(.hidden)")
+        expect(t.evaluate("""id => {
+            const note = qa.items.get(id);
+            return note && !note.deletedAt && note.text === 'Last words 🦉';
+        }""", note_id), f"Undo restores the complete note after reload at {width}px")
+        t.close()
 
 
 def writing_checks():
@@ -378,6 +398,7 @@ def run():
         c(".setdlg .acts [data-x]")
         expect(not t.is_visible(".setdlg"), "Done dismisses settings")
     writing_checks()
+    undo_checks()
     expect(not errors, "no page errors")
 
 
