@@ -86,6 +86,14 @@ def stage(out):
         entry.write_text(swift)
         container = "iCloud." + APP
         entitlement = folder / ("Alcove.entitlements" if mac else "Cloud.entitlements")
+        info = folder / "Info.plist"
+        metadata = plistlib.loads(info.read_bytes())
+        metadata["NSUbiquitousContainers"] = {container: {
+            "NSUbiquitousContainerIsDocumentScopePublic": True,
+            "NSUbiquitousContainerName": "Alcove",
+            "NSUbiquitousContainerSupportedFolderLevels": "Any",
+        }}
+        info.write_bytes(plistlib.dumps(metadata))
         ent = plistlib.loads(entitlement.read_bytes()) if mac else {}
         ent.update({
             "com.apple.developer.icloud-container-identifiers": [container],

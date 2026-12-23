@@ -39,3 +39,7 @@ BUILD_NUMBER=3 bash tools/testflight.sh both upload-internal
 ```
 
 This runs the checks and builds both signed archives before beginning the first upload. Uploads are sequential. If the second fails, check App Store Connect before retrying with a fresh number. Verify processing and both internal tester builds. This does not submit for public App Review. The direct Mac release and signed interface feed remain separate channels.
+
+## Visible iCloud Drive folder
+
+Run `python3 tools/check-drive-layout.py` on macOS. The archive check verifies both targets publish the same Alcove folder metadata. In a fresh test account confirm Finder and Files show iCloud Drive → Alcove after the first successful sync. New libraries use Library/<identifier> and Backups/<identifier>/YYYY-MM-DD.json (UTC). Confirm Browse restores a copy, export dialogs suggest Exports, and canceling an export writes nothing there. Markdown exports contain plaintext. Older libraries keep their original paths. Verify a build 5 installation resumes without seeding a second library. Do not mix builds on a newly created library. Test manual folder selection separately outside the automatic container.

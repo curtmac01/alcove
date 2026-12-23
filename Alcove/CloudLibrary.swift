@@ -3,7 +3,85 @@ import CryptoKit
 import Security
 import LocalAuthentication
 
+// The container's Documents directory is presented by Apple as iCloud Drive / Alcove.
+// Keep separate identifiers for offline creations, even inside the friendly folders.
+struct DriveLayout {
+    let documents: URL
+    let id: String
+    let legacy: Bool
+
+    var library: URL {
+        documents.appendingPathComponent(legacy ? "\(id)/Alcove" : "Library/\(id)", isDirectory: true)
+    }
+    var backups: URL {
+        legacy ? library.appendingPathComponent("Snapshots", isDirectory: true)
+               : documents.appendingPathComponent("Backups/\(id)", isDirectory: true)
+    }
+    var exports: URL { documents.appendingPathComponent("Exports", isDirectory: true) }
+
+    private static let dateFormat: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.timeZone = TimeZone(secondsFromGMT: 0)
+        fmt.dateFormat = "yyyy-MM-dd"
+        return fmt
+    }()
+
+    func snapshotURL(_ day: Int) -> URL {
+        let name = legacy ? String(day) : Self.dateFormat.string(from: Date(timeIntervalSince1970: Double(day) * 86400))
+        return backups.appendingPathComponent(name + ".json")
+    }
+
+    func snapshotDays() throws -> [Int] {
+        let entries = try FileManager.default.contentsOfDirectory(atPath: backups.path)
+        let days = entries.compactMap { name -> Int? in
+            let clean = name.hasPrefix(".") && name.hasSuffix(".icloud") ? String(name.dropFirst().dropLast(7)) : name
+            guard clean.hasSuffix(".json") else { return nil }
+            let stem = String(clean.dropLast(5))
+            let value = legacy ? Int(stem) : Self.dateFormat.date(from: stem).map { Int($0.timeIntervalSince1970 / 86400) }
+            guard let day = value, snapshotURL(day).lastPathComponent == clean else { return nil }
+            return day
+        }
+        return Set(days).sorted(by: >)
+    }
+
+    init(library url: URL) {
+        legacy = url.lastPathComponent == "Alcove"
+        let parent = url.deletingLastPathComponent()
+        documents = parent.deletingLastPathComponent()
+        id = legacy ? parent.lastPathComponent : url.lastPathComponent
+    }
+
+    static func identifiers(in directory: URL) throws -> Set<String> {
+        do {
+            let entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            return Set(entries.compactMap { entry -> String? in
+                let name = entry.hasPrefix(".") && entry.hasSuffix(".icloud") ? String(entry.dropFirst().dropLast(7)) : entry
+                return name.count == 64 && name.allSatisfy({ $0.isHexDigit }) ? name : nil
+            })
+        } catch CocoaError.fileReadNoSuchFile { return [] }
+    }
+
+    init(documents: URL, id: String, pinnedLegacy: Bool?) throws {
+        self.documents = documents
+        self.id = id
+        let old = try Self.identifiers(in: documents).contains(id)
+        let current = try Self.identifiers(in: documents.appendingPathComponent("Library")).contains(id)
+        guard !(old && current), !(old && pinnedLegacy == false), !(current && pinnedLegacy == true) else {
+            throw NSError(domain: "Alcove", code: 1, userInfo: [NSLocalizedDescriptionKey: "Conflicting iCloud folders. Sync paused to protect both copies."])
+        }
+        legacy = pinnedLegacy ?? old
+    }
+}
+
 extension SyncEngine {
+    private static let layoutKey = "cloud.organizedLayout"
+    var driveDocuments: URL? {
+        guard cloudAccount != nil, let root = root else { return nil }
+        return DriveLayout(library: root).documents
+    }
+    var exportDirectory: URL? { driveDocuments?.appendingPathComponent("Exports", isDirectory: true) }
+
     private static let containerID = "iCloud.com.curtmac.alcove.phone"
     private static let accountKey = "cloud.account.v1"
     private static let libraryKey = "cloud.library.v1"
@@ -55,14 +133,8 @@ extension SyncEngine {
             }
         }
         let documents = base.appendingPathComponent("Documents", isDirectory: true)
-        do {
-            for entry in try FileManager.default.contentsOfDirectory(atPath: documents.path) {
-                let id = entry.hasPrefix(".") && entry.hasSuffix(".icloud") ? String(entry.dropFirst().dropLast(7)) : entry
-                if id.count == 64 && id.allSatisfy({ $0.isHexDigit }) { ids.insert(id) }
-            }
-        } catch CocoaError.fileReadNoSuchFile {
-            // iCloud creates Documents lazily for a new container.
-        }
+        ids.formUnion(try DriveLayout.identifiers(in: documents))
+        ids.formUnion(try DriveLayout.identifiers(in: documents.appendingPathComponent("Library")))
         return ids
     }
 
@@ -190,7 +262,9 @@ extension SyncEngine {
                     if !restoring && (key != supplied || (resume && self.defaults.string(forKey: Self.libraryKey) != id)) {
                         throw self.cloudError("This device and iCloud have different keys. Sync paused.")
                     }
-                    let url = base.appendingPathComponent("Documents/\(id)/Alcove", isDirectory: true)
+                    let layout = try DriveLayout(documents: base.appendingPathComponent("Documents", isDirectory: true),
+                                                 id: id, pinnedLegacy: resume ? !self.defaults.bool(forKey: Self.layoutKey) : nil)
+                    let url = layout.library
                     let ringURL = url.appendingPathComponent("keyring.json")
                     let auth = CloudAuth(key)
                     try self.checkAccount(saved)
@@ -199,7 +273,7 @@ extension SyncEngine {
                         try self.checkAccount(saved)
                         DispatchQueue.main.async {
                             self.defaults.set(true, forKey: Self.restorePending)
-                            self.pendingBatch = (batch, saved, id)
+                            self.pendingBatch = (batch, saved, id, layout.legacy)
                             finish(["key": key.base64EncodedString(), "ring": batch.ring,
                                     "token": batch.token, "count": batch.records.count,
                                     "records": batch.records.map { ["id": $0.id, "record": $0.record] }], nil)
@@ -226,6 +300,7 @@ extension SyncEngine {
                             }
                             if !resume { try self.db.forgetRemote() }
                             self.defaults.set(saved, forKey: Self.accountKey)
+                            self.defaults.set(!layout.legacy, forKey: Self.layoutKey)
                             self.defaults.set(id, forKey: Self.libraryKey)
                             if automatic { try self.db.setMeta("cloud.pending", "false") }
                             self.candidate = nil
@@ -257,40 +332,34 @@ extension SyncEngine {
 
     private func snapshot(_ folder: URL, auth: CloudAuth) throws {
         let day = Int(Date().timeIntervalSince1970 / 86400)
-        let dir = folder.appendingPathComponent("Snapshots", isDirectory: true)
+        let layout = DriveLayout(library: folder)
+        let dir = layout.backups
+        try FileManager.default.createDirectory(at: layout.exports, withIntermediateDirectories: true)
         let fm = FileManager.default
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent("\(day).json")
+        let url = layout.snapshotURL(day)
         guard !Self.exists(url) else { return }
         let records = try db.allRecords()
         guard !records.isEmpty else { return }
         let payload: [String: Any] = ["v": 1, "items": try records.map { try JSONSerialization.jsonObject(with: Data($0.utf8)) }]
         try writeJSON(auth.seal(payload, scope: "snapshot/\(day)"), to: url)
-        for old in Set(try snapshotDays(dir)).sorted(by: >).dropFirst(7) where old < day {
-            try fm.removeItem(at: dir.appendingPathComponent("\(old).json"))
+        for old in try layout.snapshotDays().dropFirst(7) where old < day {
+            try fm.removeItem(at: layout.snapshotURL(old))
         }
     }
 }
 
 extension SyncEngine {
-    private func snapshotDays(_ dir: URL) throws -> [Int] {
-        try FileManager.default.contentsOfDirectory(atPath: dir.path).compactMap { name -> Int? in
-            let clean = name.hasPrefix(".") && name.hasSuffix(".icloud") ? String(name.dropFirst().dropLast(7)) : name
-            guard clean.hasSuffix(".json"), let day = Int(clean.dropLast(5)), clean == "\(day).json" else { return nil }
-            return day
-        }.sorted(by: >)
-    }
-
     func cloudHistory(_ body: [String: Any], reply: @escaping (Any?, String?) -> Void) {
         guard let url = root, let saved = cloudAccount else { reply(nil, "Connect iCloud first."); return }
         queue.async {
             do {
                 try self.checkAccount(saved)
-                let dir = url.appendingPathComponent("Snapshots", isDirectory: true)
-                let days = try self.snapshotDays(dir)
+                let layout = DriveLayout(library: url)
+                let days = try layout.snapshotDays()
                 if let day = body["day"] as? Int, days.contains(day) {
                     let auth = try self.cloudAuth(url, saved)
-                    let snapshot = try auth.open(self.readJSON(dir.appendingPathComponent("\(day).json")), scope: "snapshot/\(day)")
+                    let snapshot = try auth.open(self.readJSON(layout.snapshotURL(day)), scope: "snapshot/\(day)")
                     DispatchQueue.main.async { reply(snapshot, nil) }
                 } else {
                     DispatchQueue.main.async { reply(days, nil) }
@@ -335,12 +404,14 @@ extension SyncEngine {
     }
     private func cloudAuth(_ folder: URL, _ identity: Data) throws -> CloudAuth {
         try checkAccount(identity)
-        let id = folder.deletingLastPathComponent().lastPathComponent
+        let layout = DriveLayout(library: folder)
+        let id = layout.id
+        _ = try DriveLayout(documents: layout.documents, id: id, pinnedLegacy: layout.legacy)
         let key = try recoveryKey(enroll: nil, expected: id)
         guard id == libraryID(key) else { throw cloudError("Library changed. Sync paused.") }
         // Two offline devices can each have seen an empty container. Pause both
         // once the other identifier arrives instead of silently diverging.
-        let container = folder.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let container = layout.documents.deletingLastPathComponent()
         guard try visibleLibraries(container).isSubset(of: [id]) else {
             throw cloudError("Multiple iCloud libraries detected. Back up each device separately.")
         }
@@ -381,7 +452,7 @@ extension SyncEngine {
     }
 
     func commitRecovery(_ body: [String: Any], reply: @escaping (Any?, String?) -> Void) {
-        guard let (batch, saved, id) = pendingBatch, body["token"] as? String == batch.token,
+        guard let (batch, saved, id, legacy) = pendingBatch, body["token"] as? String == batch.token,
               root == nil, !cloudBusy, !running, DeviceKey().isStored else {
             reply(nil, "Recovery expired. Try again."); return
         }
@@ -391,6 +462,7 @@ extension SyncEngine {
             _ = try recoveryKey(enroll: nil, expected: id)
             try db.restoreCloud(batch)
             defaults.set(saved, forKey: Self.accountKey)
+            defaults.set(!legacy, forKey: Self.layoutKey)
             defaults.set(id, forKey: Self.libraryKey)
             defaults.removeObject(forKey: Self.restorePending)
             reply(true, nil)

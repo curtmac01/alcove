@@ -120,14 +120,21 @@ final class PhoneViewController: UIViewController, UIScrollViewDelegate {
         let webView = web.webView
         webView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(webView)
-        let bottom = webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        // Track the keyboard through dismissal, QuickType changes and rotation.
+        let bottom: NSLayoutConstraint
+        if #available(iOS 17.0, *) {
+            view.keyboardLayoutGuide.usesBottomSafeArea = false
+            bottom = webView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+        } else {
+            bottom = webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            self.bottom = bottom
+        }
         NSLayoutConstraint.activate([
             webView.topAnchor.constraint(equalTo: view.topAnchor),
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bottom,
         ])
-        self.bottom = bottom
         // The page scrolls its own lists and notes; the web view itself stays put.
         let scroll = webView.scrollView
         scroll.contentInsetAdjustmentBehavior = .never
@@ -135,8 +142,10 @@ final class PhoneViewController: UIViewController, UIScrollViewDelegate {
         scroll.bounces = false
         scroll.delegate = self
         web.presenter = self
-        NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        if self.bottom != nil {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        }
         web.load()
     }
 

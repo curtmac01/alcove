@@ -54,6 +54,9 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsMagnification = false
+        sync.onStatusChange = { [weak self] in
+            self?.webView.evaluateJavaScript("void window.folioSyncStatusChanged?.()", completionHandler: nil)
+        }
         sync.onRemoteChange = { [weak self] ids, keyringChanged, conflicts in
             guard let self = self else { return }
             // Passed as arguments, never pasted into the script, so record text can't change what runs.
@@ -338,6 +341,12 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             sync.turnOff()
             reply(sync.status(), nil)
         case "reveal":
+            #if ALCOVE_CLOUD
+            if let directory = sync.driveDocuments {
+                reply(NSWorkspace.shared.open(directory), nil)
+                return
+            }
+            #endif
             sync.reveal()
             reply(true, nil)
         default:
@@ -501,6 +510,9 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             .replacingOccurrences(of: ":", with: "-")
 
         let panel = NSSavePanel()
+        #if ALCOVE_CLOUD
+        if let directory = sync.exportDirectory { panel.directoryURL = directory }
+        #endif
         panel.nameFieldStringValue = name
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false

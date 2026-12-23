@@ -26,11 +26,14 @@ window.webkit = {messageHandlers:{
     throw Error('Unexpected database request: '+op);
   }},
   folioSync:{postMessage: async ({op,key,automatic,token})=>{
-    const status=()=>({cloudSetup:true,cloudAvailable:true,cloudPending:local.meta['cloud.pending']==='true',
+    const status=()=>({last:local.on?Date.now():null,cloudSetup:true,cloudAvailable:true,cloudPending:local.meta['cloud.pending']==='true',
                      cloudEnabled:!!local.enabled,on:!!local.on});
     if(op==='status') return status();
     calls.push(op);
-    if(op==='cloudProbe') return scenario;
+    if(op==='cloudProbe') {
+      window.probeAlert = document.querySelector('#lockmsg').textContent;
+      return scenario;
+    }
     if(op==='cloudEnroll') {
       if(!automatic || !online || local.key!==key || !status().cloudPending) throw Error('Unexpected upload');
       if(window.collision) throw Error('Another iCloud library was found.');
@@ -86,10 +89,23 @@ with sync_playwright() as p:
     second.evaluate('data=>{window.remote=data}', library)
     second.click('#go')
     second.wait_for_function('local.on')
+    assert second.evaluate('probeAlert') == ''
     assert second.evaluate('calls') == ['cloudProbe','cloudRestore','cloudCommit','cloudResume']
     assert set(second.evaluate('Object.keys(local.records)')) == set(library['records'])
     assert second.is_visible('#app')
     print('New device enrolled, second recovered the same inventory without seeding.')
+
+    for device, label in [(first, 'Show in Finder'), (second, 'Browse in Files')]:
+        if device is second:
+            device.click('#back')
+            device.click('#menu')
+        device.click('#setbtn')
+        device.click('.setnav [data-pane=data]')
+        device.wait_for_selector('#s_drive')
+        assert device.inner_text('#s_drive') == label
+        assert 'iCloud Drive / Alcove' in device.inner_text('.setdlg')
+        assert device.inner_text('#s_synctext') == 'Last synced just now'
+    print('Both Data panes show the drive location and last successful sync.')
 
     for state in ['conflict','restore']:
         t = setup(state)

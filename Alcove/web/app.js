@@ -8,10 +8,20 @@ const PHONE = window.folioPlatform === 'ios';
 const DEV = PHONE ? 'iPhone' : 'Mac';
 const BIO = window.folioBioName || 'Touch ID';
 const OTHER = PHONE ? 'Mac or iPhone' : 'Mac';
-if (PHONE) document.documentElement.classList.add('phone');
+if (PHONE) {
+  document.documentElement.classList.add('phone');
+  // Keep WKWebView at the same scale when focus moves from the title to 15px text.
+  $('meta[name="viewport"]').content += ',maximum-scale=1';
+}
 
 // ---------- icons ----------
+const cloudOutline = 'M6 19a5 5 0 0 1-1-10 7 7 0 0 1 13.6 1A4.5 4.5 0 0 1 18 19Z';
 const P = {
+  cloudidle: cloudOutline, clouddone: cloudOutline + 'M9 12l2 2 4-4',
+  cloudwarning: cloudOutline + 'M12 8v4m0 3h.01', cloudoffline: cloudOutline + 'M2 2l20 20',
+  cloudbusy: cloudOutline + 'M8 13l3-3v6m5-5-3 3V8',
+  expand: 'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',
+  contract: 'M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5',
   tray: 'M3 13h5l1.5 2.5h5L16 13h5M5.5 5h13l2.5 8v6H3v-6z',
   star: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z',
   cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
@@ -197,7 +207,14 @@ function clean(html) {
 // ---------- small UI helpers ----------
 function toast(msg, action) {
   const t = document.createElement('div'); t.className = 'toast'; t.innerHTML = `<span>${esc(msg)}</span>`;
-  if (action) { const b = document.createElement('button'); b.textContent = action.label; b.onclick = () => { action.run(); t.remove(); }; t.append(b); }
+  if (action) {
+    const b = document.createElement('button');
+    b.textContent = action.label;
+    // Blurring the editor moves the toast down before the tap can finish.
+    if (PHONE) b.onmousedown = e => e.preventDefault();
+    b.onclick = () => { action.run(); t.remove(); };
+    t.append(b);
+  }
   $('#toasts').append(t); setTimeout(() => t.remove(), action ? 9000 : 3500);
 }
 let popEl = null;
@@ -226,7 +243,11 @@ function menu(anchor, entries) {
   const r = anchor.getBoundingClientRect(); const mw = m.offsetWidth, mh = m.offsetHeight;
   m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.left)) + 'px';
   m.style.top = (r.bottom + mh + 8 > innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + 'px';
-  m.querySelector('button')?.focus();
+  if (PHONE && anchor.matches?.('[data-overflow]')) {
+    // Keep the keyboard and caret in place while choosing a formatting action.
+    m.classList.add('formatMenu');
+    m.addEventListener('mousedown', e => e.preventDefault());
+  } else m.querySelector('button')?.focus();
 }
 document.addEventListener('pointerdown', e => { if (popEl && !popEl.contains(e.target)) closePop(); }, true);
 
@@ -418,13 +439,16 @@ async function startSetup() {
   settingUp = true;
   const fields = $('#lockfields'), msg = $('#lockmsg');
   fields.inert = true;
+  msg.textContent = '';
   try {
     const status = await syncStatus();
     if (syncH() && !status) throw Error('Could not check for existing notes. Please try again.');
     const automatic = !!(status?.cloudSetup && status.cloudAvailable && !status.on);
     if (automatic) {
-      msg.textContent = 'Checking for your iCloud notes…';
-      const state = await cloudCall('cloudProbe');
+      busy(true, 'Checking iCloud…');
+      let state;
+      try { state = await cloudCall('cloudProbe'); }
+      finally { busy(false); }
       if (state === 'conflict') throw Error('More than one iCloud library was found. Keep your original devices and back up each library.');
       if (state === 'restore') {
         if (!dev.canPresence) throw Error('Enable device authentication to recover your iCloud notes.');
@@ -686,6 +710,7 @@ async function lock(auto) {
   if (!cipher) return;
   await keepStart(); await keepSettingsPlace(); setPlace = null;
   lockVault(true);
+  closeSlash(); writingMode(false); latestSync = null; statusVersion++;
   cipher.wipe(); cipher = null; items.clear(); sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
   $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; $('#periodBar').replaceChildren(); historyOrigin = null; calMonth = null;
   $('#banner')?.remove(); closePop(); document.querySelectorAll('#scrim').forEach(s => s.remove());
@@ -693,6 +718,7 @@ async function lock(auto) {
 }
 
 function tick() {
+  void refreshSyncBadge();
   const s = settings();
   if (!cipher || !s) return;
   if (s.autolock && !noLock() && Date.now() - lastActive > s.autolock * 60000) return lock(true);
@@ -1086,7 +1112,7 @@ $('#side').addEventListener('drop', async e => {
   if (t.kind === 'trash') { if (sel !== n.id) await select(n.id); trashNote(n); }
 });
 
-async function go(v) { await commitBody(); historyOrigin = null; dropBlankDaily(); view = v; q = ''; if (v.kind !== 'reminders' && !filtered().some(x => x.id === sel)) { sel = null; openLocked = null; } $('#q').value = ''; $('#app').classList.remove('sideopen'); renderAll(); }
+async function go(v, query = '') { await commitBody(); historyOrigin = null; dropBlankDaily(); view = v; q = query; if (v.kind !== 'reminders' && !filtered().some(x => x.id === sel)) { sel = null; openLocked = null; } $('#q').value = q; $('#app').classList.remove('sideopen'); renderAll(); }
 function noteView(note) {
   const id = note.notebooks.find(nbExists);
   return id ? { kind: 'notebook', id, shortcut: note.id } : { kind: 'notes', shortcut: note.id };
@@ -1729,11 +1755,11 @@ async function insertTemplate(id) {
   if (!body.innerText.replace(/​/g, '').trim()) body.innerHTML = html;
   else {
     body.focus(); let ok = false;
-    if (lastRange && body.contains(lastRange.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(lastRange); ok = document.execCommand('insertHTML', false, html) && body.innerHTML.includes(html.slice(0, 20)); }
+    if (lastRange && body.contains(lastRange.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(lastRange); ok = document.execCommand('insertHTML', false, html); }
     if (!ok) body.insertAdjacentHTML('beforeend', html);
   }
   if (!n.title && !n.daily && !n.period) { const t = items.get(id); if (t && !['Daily Note', 'Weekly Note', 'Monthly Note', 'Quarterly Note', 'Yearly Note', 'Weekly Review', 'Monthly Review', 'Quarterly Goals', 'Yearly Review'].includes(t.title)) { n.title = `${t.title} ${dailyTitle(dayKey(new Date()))}`; $('#title').value = n.title; } }
-  await commitBody(); touch(n); renderList(); renderCrumb(); toast('Template added');
+  await commitBody(); touch(n); fitTitle(); renderTabs(); renderList(); renderCrumb(); toast('Template added');
 }
 
 // ---------- themes ----------
@@ -1952,13 +1978,15 @@ function rowHTML(n) {
 function renderList() {
   listEdits.clear();
   $('#listtitle').textContent = viewTitle();
-  $('#q').placeholder = view.kind === 'notes' ? 'Search all notes' : 'Search in ' + viewTitle();
+  const searchLabel = view.kind === 'notes' ? 'Search all notes' : 'Search in ' + viewTitle();
+  $('#q').setAttribute('aria-label', searchLabel);
+  $('#q').placeholder = view.kind === 'notebook' ? 'Search notebook' : searchLabel.length > 22 ? 'Search' : searchLabel;
   if (PHONE) queueMicrotask(phoneList);
   const tools = $('#tools');
   if (view.kind === 'reminders') return renderReminders();
   $('#q').closest('.search').classList.remove('hidden');
   const l = filtered();
-  $('#listsub').textContent = q ? `${l.length} result${l.length === 1 ? '' : 's'} for “${q}”` : `${l.length} note${l.length === 1 ? '' : 's'}`;
+  $('#listsub').textContent = q ? `${l.length} result${l.length === 1 ? '' : 's'}` : `${l.length} note${l.length === 1 ? '' : 's'}`;
   const sortName = { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[settings()?.sort || 'edited'] + (settings()?.sortRev ? ((settings()?.sort === 'title') ? ', Z to A' : ', Oldest First') : '');
   tools.innerHTML = view.kind === 'trash'
     ? `<button class="ib" id="modeb" title="${listMode() === 'list' ? 'Show as Cards' : 'Show as List'}" aria-label="Switch card or list view">${ic(listMode() === 'list' ? 'cards' : 'listv', 'currentColor', 15)}</button>` + (l.length ? `<button class="pill red" id="empty">Empty</button>` : '')
@@ -1986,12 +2014,26 @@ function renderList() {
   });
   $('#empty')?.addEventListener('click', emptyTrash);
   if (!l.length) {
-    if (!PHONE && !q && ['notes','notebook','favorites','color','tag'].includes(view.kind)) {
-      $('#listbody').innerHTML = `<div class="empty firstNote">${ic('notes','currentColor',36)}<strong>No notes yet</strong><button id="createFirst">Create your first note <kbd>${isMac ? '⌘N' : 'Alt+N'}</kbd></button></div>`;
-      $('#createFirst').onclick = () => newNote();
+    if (q || ['notes','notebook','favorites','color','tag'].includes(view.kind)) {
+      const scoped = q && view.kind !== 'notes';
+      const heading = !q ? 'Start something here' : scoped ? 'No matches in ' + viewTitle() : 'No matching notes';
+      const hint = !q ? 'Write a note or start with a template.' : scoped
+        ? 'Look for “' + q + '” in all notes.' : 'Try a different word or check the spelling.';
+      $('#listbody').innerHTML = `<div class="listPrompt">
+        <span class="promptIcon">${ic(q ? 'search' : 'book', 'currentColor', 25)}</span>
+        <strong>${esc(heading)}</strong><p>${esc(hint)}</p>
+        ${!q ? `<button class="btn primary" id="createFirst">${ic('plus')}New Note</button>
+          <button class="promptLink" id="chooseFirst">Choose a Template</button>` :
+          `${scoped ? '<button class="btn primary" id="searchAll">Search all notes</button>' : ''}
+          <button class="${scoped ? 'promptLink' : 'btn primary'}" id="clearResults">Clear search</button>`}
+      </div>`;
+      $('#createFirst')?.addEventListener('click', () => newNote());
+      $('#chooseFirst')?.addEventListener('click', e => templateMenu(e.currentTarget, newFromTemplate));
+      $('#searchAll')?.addEventListener('click', () => go({ kind: 'notes' }, q));
+      $('#clearResults')?.addEventListener('click', () => { q = ''; $('#q').value = ''; renderList(); $('#q').focus(); });
       return;
     }
-    $('#listbody').innerHTML = `<div class="empty">${ic(view.kind === 'trash' ? 'trash' : q ? 'search' : view.kind === 'daily' ? 'cal' : 'notes', 'currentColor', 36)}<div>${q ? 'No notes match your search.' : view.kind === 'trash' ? 'Trash is empty.' : view.kind === 'daily' ? 'No daily notes yet. Pick a day in the calendar.' : 'No notes here yet.'}</div></div>`;
+    $('#listbody').innerHTML = `<div class="empty">${ic(view.kind === 'trash' ? 'trash' : view.kind === 'daily' ? 'cal' : 'notes', 'currentColor', 36)}<div>${view.kind === 'trash' ? 'Trash is empty.' : view.kind === 'daily' ? 'No daily notes yet. Pick a day in the calendar.' : 'No notes here yet.'}</div></div>`;
     return;
   }
   const groups = [];
@@ -2300,9 +2342,10 @@ const TB = [
   ['outdent', ic('indentL'), 'Outdent'], ['indent', ic('indentR'), 'Indent'], '|',
   ['blockquote', ic('quote'), 'Quote'], ['pre', ic('code'), 'Code Block'], ['link', ic('globe'), 'Web Link'], ['wikilink', ic('link'), 'Link to Note ([[)'], ['attach', ic('clip'), 'Attach File'], ['insertHorizontalRule', ic('rule'), 'Divider'], ['removeFormat', ic('clearfmt'), 'Clear Formatting']
 ];
-// Buttons can be hidden in Settings > Toolbar. Move blocks and clear formatting start hidden; Command-K still has them.
-const TB_HIDDEN = ['blocks', 'removeFormat'];
-const tbHidden = () => new Set(settings()?.toolbarHidden ?? TB_HIDDEN);
+// Display order follows the toolbar. Priority only determines which tools survive a resize.
+const essentials = ['bold', 'italic', 'checklist', 'insertUnorderedList', 'underline', 'wikilink',
+  'attach', 'h1', 'h2', 'insertOrderedList', 'strikeThrough'];
+const tbHidden = () => new Set(settings()?.toolbarHidden ?? [...TB_BY.keys()].filter(id => !essentials.includes(id)));
 const TB_BY = new Map(TB.filter(t => t !== '|').map(t => [t[0], t]));
 // The buttons in the order chosen in Settings > Toolbar, with '|' for a divider. A button added in a later version goes at the end.
 function tbOrder() {
@@ -2320,13 +2363,80 @@ function renderTB() {
   }
   while (out.at(-1) === '|') out.pop();
   $('#tb').innerHTML = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
-  // iPhone: this bar ends with Hide Keyboard, so the keyboard can be lowered without reaching for the system's bar.
+  $('#tb').insertAdjacentHTML('beforeend', `<button type="button" data-overflow title="More formatting" aria-label="More formatting" aria-haspopup="menu">${ic('more', 'currentColor', 18)}</button>`);
   if (PHONE) $('#tb').insertAdjacentHTML('beforeend', `<button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('kbdown', 'currentColor', 20)}</button>`);
+  fitToolbar();
+}
+const toolbar = $('#tb');
+function fitToolbar() {
+  if (!toolbar.clientWidth) return;
+  const css = getComputedStyle(toolbar);
+  const width = toolbar.getBoundingClientRect().width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+  const more = toolbar.querySelector('[data-overflow]');
+  const tools = [...toolbar.querySelectorAll('[data-cmd],.sep')];
+  for (const el of tools) el.hidden = false;
+  more.hidden = false;
+  const buttons = tools.filter(el => el.dataset.cmd);
+  const order = settings()?.toolbarOrder || settings()?.toolbarHidden ? [...buttons] :
+    [...buttons].sort((a,b) => essentials.indexOf(a.dataset.cmd) - essentials.indexOf(b.dataset.cmd));
+  const sizes = tools.map(el => {
+    const style = getComputedStyle(el);
+    return el.getBoundingClientRect().width + parseFloat(style.marginLeft) + parseFloat(style.marginRight);
+  });
+  const available = width - (toolbar.querySelector('[data-kb]')?.offsetWidth || 0);
+  const moreWidth = more.offsetWidth;
+  const visible = new Set(buttons);
+  // Keep one separator between groups, even when a whole group moves into More.
+  while (true) {
+    let used = 0, divider = null;
+    const shown = new Set();
+    tools.forEach((el,i) => {
+      if (!el.dataset.cmd) { if (shown.size) divider = i; return; }
+      if (!visible.has(el)) return;
+      if (divider !== null) { shown.add(tools[divider]); used += sizes[divider]; divider = null; }
+      shown.add(el); used += sizes[i];
+    });
+    const overflow = visible.size < TB_BY.size;
+    if (used + (overflow ? moreWidth : 0) <= available || !visible.size) {
+      for (const el of tools) el.hidden = !shown.has(el);
+      more.hidden = !overflow;
+      break;
+    }
+    visible.delete(order.pop());
+  }
+}
+function moreFormatting(anchor) {
+  const visible = new Set([...toolbar.querySelectorAll('[data-cmd]:not([hidden])')].map(b => b.dataset.cmd));
+  const selection = getSelection();
+  const range = selection.rangeCount && body.contains(selection.anchorNode) ? selection.getRangeAt(0).cloneRange() : null;
+  const note = sel;
+  const hidden = tbHidden();
+  const remaining = tbOrder().filter(id => id !== '|' && !visible.has(id));
+  // Show displaced toolbar actions first, then other formatting, then block management.
+  const rank = id => !hidden.has(id) ? 0 : id === 'blocks' ? 2 : 1;
+  remaining.sort((a, b) => rank(a) - rank(b));
+  menu(anchor, remaining.map(id => {
+    const [, icon, label] = TB_BY.get(id);
+    return { label, icon: `<span class="formatIcon">${icon}</span>`, act: () => {
+      if (sel !== note || !body.isContentEditable) return;
+      body.focus();
+      if (range && body.contains(range.startContainer)) {
+        const s = getSelection(); s.removeAllRanges(); s.addRange(range);
+      }
+      run(id);
+    }};
+  }));
 }
 renderTB();
+new ResizeObserver(fitToolbar).observe(toolbar);
 document.execCommand('defaultParagraphSeparator', false, 'p');
-$('#tb').addEventListener('mousedown', e => e.preventDefault());
-$('#tb').addEventListener('click', e => { if (e.target.closest('[data-kb]')) return $('#body').blur(); const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd); });
+toolbar.addEventListener('mousedown', e => e.preventDefault());
+toolbar.addEventListener('click', e => {
+  if (e.target.closest('[data-kb]')) return document.activeElement?.blur();
+  const more = e.target.closest('[data-overflow]');
+  if (more) return moreFormatting(more);
+  const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd);
+});
 
 function curBlock() {
   const s = getSelection(); if (!s.rangeCount) return null;
@@ -2571,6 +2681,120 @@ function changeIndent(cmd) {
 }
 
 const body = $('#body');
+// Keep the caret in the editor while the command list is open.
+const slashCommands = ['Checklist', 'Heading', 'Template', 'Divider', 'Time'];
+let slash = null;
+function closeSlash() {
+  slash?.menu.remove();
+  slash = null;
+  body.removeAttribute('aria-activedescendant');
+  body.removeAttribute('aria-controls');
+}
+function positionSlash() {
+  if (!slash) return;
+  const { menu } = slash, box = caretBox();
+  const top = $('#edscroll').getBoundingClientRect().top + 6;
+  const bottom = Math.min($('#edscroll').getBoundingClientRect().bottom, visualViewport?.height || innerHeight) - 6;
+  const above = box.top - top - 5, below = bottom - box.bottom - 5;
+  const up = below < menu.scrollHeight && above > below;
+  menu.style.maxHeight = Math.max(48, up ? above : below) + 'px';
+  menu.style.left = Math.max(6, Math.min(box.left, innerWidth - menu.offsetWidth - 6)) + 'px';
+  menu.style.top = Math.max(top, up ? box.top - menu.offsetHeight - 5 : box.bottom + 5) + 'px';
+}
+function highlightSlash(index) {
+  const { menu, choices } = slash;
+  slash.index = (index + choices.length) % choices.length;
+  [...menu.children].forEach((el, i) => el.setAttribute('aria-selected', String(i === slash.index)));
+  const row = menu.children[slash.index];
+  body.setAttribute('aria-activedescendant', row.id);
+  if (row.offsetTop < menu.scrollTop) menu.scrollTop = row.offsetTop;
+  if (row.offsetTop + row.offsetHeight > menu.scrollTop + menu.clientHeight)
+    menu.scrollTop = row.offsetTop + row.offsetHeight - menu.clientHeight;
+}
+function showSlash(range, choices, templates = false) {
+  closeSlash();
+  if (!choices.length) return;
+  const menu = document.createElement('div');
+  menu.id = 'slashMenu';
+  menu.setAttribute('role', 'listbox');
+  menu.setAttribute('aria-label', templates ? 'Templates' : 'Writing commands');
+  menu.innerHTML = choices.map((item,i) => '<button role="option" tabindex="-1" id="slashRow' + i + '" data-index="' + i + '">' +
+    (templates ? esc(item.title || 'Untitled') : item + '<small>/' + item.toLowerCase() + '</small>') + '</button>').join('');
+  slash = { range, choices, menu, index: 0, templates, token: range.toString() };
+  document.body.append(menu);
+  body.setAttribute('aria-controls', menu.id);
+  menu.onmousedown = e => e.preventDefault();
+  menu.onclick = e => { const row = e.target.closest('button'); if (row) applySlash(+row.dataset.index); };
+  quickTap(menu, 'button', row => applySlash(+row.dataset.index));
+  positionSlash(); highlightSlash(0);
+}
+function slashTime(now) {
+  const hour = now.getHours();
+  return (hour % 12 || 12) + ':' + p2(now.getMinutes()) + (hour < 12 ? ' AM' : ' PM');
+}
+function applySlash(index) {
+  if (!slash) return;
+  const { range, token, choices, templates } = slash, choice = choices[index];
+  closeSlash();
+  if (!body.isContentEditable || !body.contains(range.startContainer) || range.toString() !== token) return;
+  if (choice === 'Template') {
+    const options = templateList().filter(t => t.id !== sel);
+    if (!options.length) return toast('No templates available');
+    return showSlash(range, options, true);
+  }
+  body.focus();
+  const s = getSelection();
+  s.removeAllRanges(); s.addRange(range);
+  if (choice === 'Time') {
+    document.execCommand('insertText', false, slashTime(new Date()));
+  } else {
+    document.execCommand('delete');
+    if (templates) {
+      lastRange = s.getRangeAt(0).cloneRange();
+      return insertTemplate(choice.id);
+    }
+    if (choice === 'Heading') document.execCommand('formatBlock', false, 'h2');
+    if (choice === 'Divider') document.execCommand('insertHorizontalRule');
+    if (choice === 'Checklist' && !curBlock()?.closest('ul.checklist')) run('checklist');
+  }
+  bodyChanged();
+}
+body.addEventListener('input', e => {
+  closeSlash();
+  const s = getSelection(), node = s.anchorNode;
+  if (e.isComposing || !s.isCollapsed || node?.nodeType !== 3 || !body.contains(node) ||
+      !['insertText','deleteContentBackward'].includes(e.inputType) || node.parentElement.closest('a,pre,code')) return;
+  const match = node.data.slice(0, s.anchorOffset).match(/(?:^|\s)\/([a-z]*)$/i);
+  if (!match) return;
+  const query = match[1].toLowerCase(), r = s.getRangeAt(0).cloneRange();
+  r.setStart(node, s.anchorOffset - query.length - 1);
+  showSlash(r, slashCommands.filter(name => name.toLowerCase().startsWith(query)));
+});
+body.addEventListener('keydown', e => {
+  if (!slash || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  if (!['ArrowDown','ArrowUp','Enter','Escape','Tab'].includes(e.key)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (e.key === 'Escape') return closeSlash();
+  if (e.key.startsWith('Arrow')) return highlightSlash(slash.index + (e.key === 'ArrowDown' ? 1 : -1));
+  applySlash(slash.index);
+});
+body.addEventListener('beforeinput', e => {
+  if (!slash || e.isComposing || !e.cancelable) return;
+  if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak' ||
+      (e.inputType === 'insertText' && e.data === ' ' && slash.token.toLowerCase() === '/time' && !slash.templates)) {
+    e.preventDefault(); e.stopImmediatePropagation(); applySlash(slash.index);
+  }
+});
+document.addEventListener('selectionchange', () => {
+  if (!slash) return;
+  const s = getSelection(), r = slash.range;
+  if (!s.isCollapsed || s.anchorNode !== r.endContainer || s.anchorOffset !== r.endOffset) closeSlash();
+});
+document.addEventListener('pointerdown', e => { if (slash && !slash.menu.contains(e.target)) closeSlash(); }, true);
+body.addEventListener('blur', closeSlash);
+$('#edscroll').addEventListener('scroll', positionSlash);
+window.addEventListener('resize', positionSlash);
+window.visualViewport?.addEventListener('resize', positionSlash);
 body.addEventListener('input', bodyChanged);
 // iOS virtual keyboards may send only beforeinput, without a usable keydown.
 body.addEventListener('beforeinput', e => {
@@ -2578,10 +2802,13 @@ body.addEventListener('beforeinput', e => {
   if (e.inputType === 'insertText' && e.data === ' ') toggleBlockShortcut(e);
 });
 // Tapping an arrow folds without moving the caret there.
-body.addEventListener('mousedown', e => { if (foldHit(e)) e.preventDefault(); });
+body.addEventListener('mousedown', e => { if (foldHit(e) || (PHONE && e.target.closest('a.wikilink[data-note]'))) e.preventDefault(); });
 if (PHONE) {
   quickTap(body, (target, t) => foldHit({ target, clientX: t.clientX, clientY: t.clientY }), flip);
-  quickTap($('#tb'), 'button[data-cmd]', b => run(b.dataset.cmd));
+  // Consume a link tap before WebKit synthesizes a click that focuses the editable body.
+  quickTap(body, 'a.wikilink[data-note]', link => link.click());
+  quickTap(toolbar, 'button[data-overflow]', moreFormatting);
+  quickTap(toolbar, 'button[data-cmd]', b => run(b.dataset.cmd));
 }
 body.addEventListener('paste', e => {
   e.preventDefault();
@@ -2609,6 +2836,7 @@ body.addEventListener('click', e => {
     e.preventDefault(); const t = items.get(wl.dataset.note);
     if (t?.type !== 'note') return toast('That note was deleted.');
     if (t.deletedAt) return toast('That note is in the Trash. Restore it to open the link.');
+    if (PHONE) body.blur();
     if (e.metaKey || e.ctrlKey) return openInNewTab(t.id);
     if (view.kind === 'notebook' && !t.notebooks.includes(view.id) && !t.deletedAt) return openNoteInNotebook(t.id);
     return select(t.id);
@@ -2688,7 +2916,7 @@ function mdInline(e) {
   return false;
 }
 body.addEventListener('input', e => { if (mdInline(e)) bodyChanged(); });
-function bodyChanged() { setSaving(true); clearTimeout(bodyTimer); bodyTimer = setTimeout(commitBody, 400); }
+function bodyChanged() { clearTimeout(bodyTimer); bodyTimer = setTimeout(commitBody, 400); setSaving(true); }
 // A note you leave untitled gets a title from Settings > Advanced > Title Format once you type in it.
 // $date$ and $time$ come from when the note was made, so they don't change; $headline$ follows the
 // first line until you type a title yourself. Locked notes never use their first line, since titles
@@ -2710,7 +2938,7 @@ function applyAutoTitle(n, text) {
   if (n.daily || n.period || n.deletedAt || (n.title && !n.autoTitle) || !text.replace(/\u200b/g, '').trim()) return;
   const t = autoTitle(n, text); if (!t || t === n.title) return;
   n.title = t; n.autoTitle = true;
-  if (sel === n.id) $('#title').value = t;
+  if (sel === n.id) { $('#title').value = t; fitTitle(); }
   renderCrumb(); relinkTitles(n); renderTabs();
 }
 // A background flush and a note switch can arrive during an encrypted save.
@@ -2736,11 +2964,36 @@ async function commitBody() {
   applyAutoTitle(n, text);
   touch(n); renderFoot();
 }
-$('#title').addEventListener('input', e => { const n = items.get(sel); if (!n || n.deletedAt) return; if (!n.locked && Date.now() - (n.updatedAt || 0) > VERSION_GAP) snapshot(n); n.title = e.target.value; delete n.autoTitle; touch(n); renderCrumb(); relinkTitles(n); clearTimeout(blT); blT = setTimeout(renderBacklinks, 700); });
+function fitTitle() {
+  const field = $('#title');
+  if (!field.clientWidth) return;
+  field.style.height = 'auto';
+  field.style.height = field.scrollHeight + 'px';
+}
+let titleWidth;
+new ResizeObserver(([entry]) => {
+  if (entry.contentRect.width !== titleWidth) {
+    titleWidth = entry.contentRect.width;
+    fitTitle();
+  }
+}).observe($('#title'));
+$('#title').addEventListener('input', e => {
+  if (/[\r\n]/.test(e.target.value)) e.target.value = e.target.value.replace(/[\r\n]+/g, ' ');
+  fitTitle();
+  const n = items.get(sel); if (!n || n.deletedAt) return; if (!n.locked && Date.now() - (n.updatedAt || 0) > VERSION_GAP) snapshot(n); n.title = e.target.value; delete n.autoTitle; touch(n); renderCrumb(); renderTabs(); relinkTitles(n); clearTimeout(blT); blT = setTimeout(renderBacklinks, 700); });
 let blT = null;
-$('#title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); body.focus(); } });
+$('#title').addEventListener('beforeinput', e => {
+  if (!e.isComposing && ['insertLineBreak', 'insertParagraph'].includes(e.inputType)) { e.preventDefault(); body.focus(); }
+});
+$('#title').addEventListener('keydown', e => { if (!e.isComposing && e.key === 'Enter') { e.preventDefault(); body.focus(); } });
 
-function setSaving(on) { const el = $('#savestate'); if (!el) return; if (saveFails && on !== 'failed' && dirty.size) on = 'failed'; el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : 'Saved'; el.classList.toggle('unsaved', on === 'failed'); }
+function setSaving(on) {
+  if (on) paintSync(latestSync); else void refreshSyncBadge();
+  const el = $('#savestate'); if (!el) return;
+  if (saveFails && dirty.size) on = 'failed';
+  el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : 'Saved';
+  el.classList.toggle('unsaved', on === 'failed');
+}
 function renderCrumb() {
   const n = items.get(sel); if (!n) return;
   // The notebook's whole path, so a note in a sub-notebook shows where it sits: Work › Projects › Launch.
@@ -2804,6 +3057,9 @@ $('#meta').addEventListener('click', e => {
 function renderEditor() {
   renderTabs();
   const n = sel && items.get(sel);
+  closeSlash();
+  focusButton.hidden = !n || !!n.deletedAt || !!(n.locked && !(openLocked?.id === n.id && vaultC));
+  if (focusButton.hidden && $('#app').classList.contains('writing')) writingMode(false);
   renderPeriodBar(n);
   $('#edempty').classList.toggle('hidden', !!n); $('#edmain').classList.toggle('hidden', !n);
   $('#edbar .vsep').classList.toggle('hidden', !n);
@@ -2811,6 +3067,7 @@ function renderEditor() {
   const ro = !!n.deletedAt;
   $('#title').value = n.title; $('#title').readOnly = ro;
   $('#title').placeholder = (!n.daily && !n.period && autoTitle(n, '')) || 'Title';
+  fitTitle();
   renderCrumb(); renderEditorIcons(); renderMeta();
   const ln = $('#lockednote'), content = $('#edcontent');
   if (n.locked && !(openLocked?.id === n.id && vaultC)) {
@@ -3355,7 +3612,8 @@ async function recoverLibrary() {
   cloudWorking = true;
   const fields = $('#lockfields');
   fields.inert = true;
-  $('#lockmsg').textContent = 'Checking iCloud…';
+  $('#lockmsg').textContent = '';
+  busy(true, 'Checking iCloud…');
   let c;
   try {
     const response = await cloudCall('cloudRestore');
@@ -3367,7 +3625,7 @@ async function recoverLibrary() {
     if (!response.token || !Array.isArray(response.records) || response.count !== response.records.length) {
       throw Error('iCloud has not finished downloading this library.');
     }
-    $('#lockmsg').textContent = 'Verifying encrypted notes…';
+    $('#go').textContent = 'Verifying encrypted notes…';
     const sealed = response.records.map(row => {
       const rec = JSON.parse(row.record);
       if (rec.id !== row.id) throw Error('Mismatched iCloud record.');
@@ -3390,7 +3648,7 @@ async function recoverLibrary() {
     cipher = null;
     if (keyring) showLock('device');
     $('#lockmsg').textContent = String(e.message || e);
-  } finally { fields.inert = false; cloudWorking = false; }
+  } finally { busy(false); fields.inert = false; cloudWorking = false; }
 }
 
 async function cloudHistory() {
@@ -3399,7 +3657,7 @@ async function cloudHistory() {
     const days = await cloudCall('cloudHistory');
     if (!days.length || !active || active !== cipher) return toast('No snapshots available.');
     const options = days.map(d => ({ value: String(d), label: new Date(d * 86400000).toISOString().slice(0, 10) }));
-    const choice = await dialog({ title: 'Daily snapshots', fields: [{ id: 'day', type: 'select', label: 'Date (UTC)', options }], ok: 'Browse' });
+    const choice = await dialog({ title: 'Daily backups', fields: [{ id: 'day', type: 'select', label: 'Date (UTC)', options }], ok: 'Browse' });
     if (!choice || active !== cipher) return;
     const backup = await cloudCall('cloudHistory', { day: Number(choice.day) });
     const records = await verifiedBackupItems(backup, active);
@@ -3419,10 +3677,12 @@ addEventListener('online', () => connectLibrary());
 addEventListener('focus', () => connectLibrary());
 function syncLine(st) {
   if (st?.cloudEnabled && !st.on) return 'iCloud paused. Unlock and retry to reconnect.';
-  if (st?.cloudEnabled && st.on && !st.error && !st.skipped) return 'Sync enabled. Recovery is unconfirmed until tested on another device.';
+
   if (!st?.on) return 'Keep your notes the same on your Mac and iPhone. Notes stay encrypted in iCloud.';
   if (st.error) return `Couldn't sync: ${st.error}`;
   const when = st.last ? (Date.now() - st.last < 60000 ? 'just now' : rel(st.last).toLowerCase()) : '';
+  if (st.cloudEnabled) return (st.busy ? 'Syncing…' : when ? `Last synced ${when}` : 'Waiting for first sync') +
+    (st.skipped ? '. ' + skippedLine(st.skipped) : '');
   return `On, in ${st.folder}${when ? `. Last synced ${when}` : ''}${st.skipped ? `. ${skippedLine(st.skipped)}` : ''}`;
 }
 const skippedLine = k => `${k === 1 ? '1 note' : `${k} notes`} in the sync folder couldn’t be read, so ${k === 1 ? 'it isn’t' : 'they aren’t'} syncing. Update Alcove on your other devices, or turn sync off and on again.`;
@@ -3725,7 +3985,7 @@ async function openSettings(pane) {
   ${line('Homepage', 'Where Alcove opens after you unlock it', opt('s_home', settings().homepage || 'notes', [['notes', 'Notes'], ['daily', 'Daily Notes'], ['favorites', 'Favorites'], ...nbList.map(([v, l]) => [v, l])]))}
   ${line('Open on Start', 'The note Alcove opens for you, ready to type', opt('s_start', s.startOpen || 'daily', START_OPTS))}
   ${line('Note to Open', 'Search for the note Alcove opens', `<button type="button" class="btn npbtn" id="s_startfile">${esc(items.get(s.startFile)?.title || (s.startFile && items.get(s.startFile) ? 'Untitled' : 'No note chosen'))}</button>`, (s.startOpen || 'daily') === 'file' ? ' id="s_startfrow"' : ' id="s_startfrow" hidden')}
-  ${line('Only the First Time Each Day', 'On: the first time you open Alcove each day. Later that day Alcove goes back to the note you had open. Off: every time you open or unlock Alcove, or come back to it after 10 minutes away.', sw('s_startonce', s.startOnce === true, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
+  ${line('Only the First Time Each Day', 'After the first launch each day, return to your last note. Turn this off to use your start setting on every unlock or after 10 minutes away.', sw('s_startonce', s.startOnce === true, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
   ${line('Default Notebook', 'New notes made outside a notebook go here', opt('s_defnb', defaultNb() || '', [['', 'None'], ...nbList]))}
   ${upd ? `${line('Updates', `<span id="s_updnote">${upd.ready ? `Version ${upd.ready} is ready.` : `You have version ${upd.version}.`}</span>`, upd.ready ? '<button type="button" class="btn" id="s_upd" data-ready>Reload Now</button>' : '<button type="button" class="btn" id="s_upd">Check Now</button>')}
   ${line('Check Automatically', 'Looks for a new version every few hours. GitHub only sees that a copy of Alcove checked, never your notes.', sw('s_updauto', !!upd.auto, 'Check for updates automatically'))}` : ''}`],
@@ -3739,9 +3999,9 @@ async function openSettings(pane) {
   ${line('Text Size', 'Headings grow and shrink with it', opt('s_nsize', s.noteSize || 'default', Object.entries(NOTE_SIZES).map(([v, [l]]) => [v, l])))}
   ${line('Line Spacing', 'Room between lines of text', opt('s_nlead', s.noteLeading || 'default', Object.entries(NOTE_LEADING).map(([v, [l]]) => [v, l])))}
   ${PHONE ? '' : line('Line Width', 'How wide a note can get on a big window', opt('s_nwidth', s.noteWidth || 'default', Object.entries(NOTE_WIDTHS).map(([v, [l]]) => [v, l])))}`],
-    ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose which buttons show above your notes.</p>
+    ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose tools for the toolbar. The rest are in More (•••).</p>
   <div class="phead"><span>Buttons</span><button type="button" class="btn" id="s_tbreset">Reset</button></div><div class="pbody" id="s_tblist"></div>
-  <p class="pintro">Drag a button to move it, or use its arrows.</p>`],
+  <p class="pintro">${PHONE ? 'Use the arrows to reorder tools.' : 'Drag a button to move it, or use its arrows.'}</p>`],
     ['daily', 'Daily Notes', 'cal', `<p class="pintro">Open these from the calendar: a day, the week number, the month name, the year or the quarter label. They live together in the Daily Notes notebook at the top of your notebooks.</p>
   <div class="phead"><span>Daily</span></div><div class="pbody">
   ${line('Date Format', 'Choose how daily notes are named', opt('s_df', isPreset ? fmt : 'custom', [...DATE_PRESETS.map(p => [p, esc(`${p}  ·  ${dailyTitle(tk, p)}`)]), ['custom', 'Custom']]))}
@@ -3773,15 +4033,16 @@ async function openSettings(pane) {
   ${line('Keep Vault Open For', 'After this, locked notes close again', opt('s_vt', s.vaultTimeout, [[1, '1 minute'], [5, '5 minutes'], [10, '10 minutes'], [30, '30 minutes'], [0, 'Until Alcove locks']]))}
 `],
     ['data', 'Data', 'dl', `
-  ${line('Keep Deleted Notes For', 'Then they are removed from Trash', opt('s_td', s.trashDays, [[1, '1 day'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'Never']]))}
   ${sy?.cloudAvailable && !sy.on && (sy.cloudPending || sy.cloudEnabled) ? line('Automatic iCloud Sync', 'Not syncing yet. Your notes stay on this device while Alcove retries.', '<button type="button" class="btn" id="s_cloud">Retry</button><button type="button" class="btn" id="s_syncoff">Turn Off</button>') :
     sy?.cloudAvailable && !sy.on ? line('Automatic iCloud Sync', 'Encrypted notes, daily snapshots and Keychain recovery.', '<button type="button" class="btn" id="s_cloud">Connect</button>') : ''}
-  ${sy?.cloudEnabled && sy.on ? line('Daily snapshots', 'Restore an unlocked note as a copy.', '<button type="button" class="btn" id="s_history">Browse</button>') : ''}
-  ${sy && ((!sy.cloudEnabled && !sy.cloudPending) || sy.on) ? line(sy.cloudEnabled ? 'iCloud Drive Sync' : 'Manual Folder Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
-  ${line('Encrypted Backup', 'A copy of everything, still locked with your password', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_bk">Export</button><button type="button" class="btn" id="s_rs">Restore</button></span>')}
-  ${line('All Notes as Markdown', 'Plain text, readable by anyone with the file', '<button type="button" class="btn" id="s_md">Export</button>')}
+  ${sy && ((!sy.cloudEnabled && !sy.cloudPending) || sy.on) ? line(sy.cloudEnabled ? 'iCloud Sync' : 'Manual Folder Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
+  ${sy?.cloudEnabled && sy.on ? line('Location', 'iCloud Drive / Alcove', `<button type="button" class="btn" id="s_drive">${PHONE ? 'Browse in Files' : 'Show in Finder'}</button>`) : ''}
+  ${sy?.cloudEnabled && sy.on ? line('Daily backups', 'Restore a copy from the last 7 snapshots.', '<button type="button" class="btn" id="s_history">Browse</button>') : ''}
+  ${line('Encrypted Backup', 'Save a separate encrypted copy.', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_bk">Export</button><button type="button" class="btn" id="s_rs">Restore</button></span>')}
+  ${line('All Notes as Markdown', 'Anyone with the files can read them.', '<button type="button" class="btn" id="s_md">Export</button>')}
   ${line('Import Notes', 'From Day One, Journey, Diarium, Daylio, Evernote, Google Keep, Bear, Obsidian, Notesnook and more', '<button type="button" class="btn" id="s_nn">Import</button>')}
-  ${line('Storage', store.native ? `Encrypted records in one database file on this ${DEV}` : store.persistent ? 'Encrypted records in this browser (IndexedDB)' : 'Memory only. Notes vanish on reload.', store.native && !PHONE ? '<button type="button" class="btn" id="s_reveal">Show in Finder</button>' : '')}
+  ${line('Keep Deleted Notes For', 'Then they are removed from Trash', opt('s_td', s.trashDays, [[1, '1 day'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'Never']]))}
+  ${line('Local storage', store.native ? `Encrypted records in one database file on this ${DEV}` : store.persistent ? 'Encrypted records in this browser (IndexedDB)' : 'Memory only. Notes vanish on reload.', store.native && !PHONE ? '<button type="button" class="btn" id="s_reveal">Show in Finder</button>' : '')}
   <h3>Danger Zone</h3>
   ${line('Erase Everything', store.native ? `Deletes all Alcove data on this ${DEV}` : 'Deletes all Alcove data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`],
     ['advanced', 'Advanced', 'more', `<p class="pintro">Extra controls for dates, new note titles and the sidebar. Alcove works fine if you leave these as they are.</p>
@@ -3798,10 +4059,14 @@ async function openSettings(pane) {
   <div class="phead"><span>Sidebar</span></div>
   ${line('Default Sidebar View', 'The sidebar view Alcove opens on', opt('s_deftab', s.defaultTab || 'last', [['last', 'Last Used'], ['home', 'Home'], ['notebooks', 'Notebooks'], ['tags', 'Tags and Colors']]))}`],
   ];
-  const html = `<div class="setwrap"><nav class="setnav" role="tablist" aria-label="Settings sections">${panes.map(([id, label, icon]) => `<button type="button" role="tab" data-pane="${id}" aria-selected="${id === pane}" class="${id === pane ? 'on' : ''}">${ic(icon, 'currentColor', 14)}<span>${label}</span></button>`).join('')}</nav>
-  <div class="set"><button type="button" class="setback" aria-label="Back to Settings">${ic('back', 'currentColor', 16)}<span>Settings</span></button>${panes.map(([id, label, , h]) => `<section data-pane="${id}"${id === pane ? '' : ' hidden'}><h4>${label}</h4>${h}</section>`).join('')}</div></div>`;
+  const html = `<div class="paneTitle"><button type="button" class="setback" aria-label="Back to Settings">${ic('back','currentColor',21)}</button><strong></strong></div><div class="setwrap"><nav class="setnav" role="tablist" aria-label="Settings sections">${panes.map(([id, label, icon]) => `<button type="button" role="tab" data-pane="${id}" aria-selected="${id === pane}" class="${id === pane ? 'on' : ''}">${ic(icon, 'currentColor', 14)}<span>${label}</span></button>`).join('')}</nav>
+  <div class="set">${panes.map(([id, label, , h]) => `<section data-pane="${id}"${id === pane ? '' : ' hidden'}><h4>${label}</h4>${h}</section>`).join('')}</div></div>`;
   dialog({ title: 'Settings', html, ok: null, cancel: 'Done', wide: 'wide xwide setdlg', onOpen: f => {
-    const place = () => { setPlace = { pane: f.querySelector('.setnav .on')?.dataset.pane || 'general', inpane: f.classList.contains('inpane') }; };
+    const place = () => {
+      const selected = f.querySelector('.setnav .on');
+      f.querySelector('.paneTitle strong').textContent = selected?.textContent || 'Settings';
+      setPlace = { pane: selected?.dataset.pane || 'general', inpane: f.classList.contains('inpane') };
+    };
     const $f = x => f.querySelector(x);
     const openPane = b => {
       f.querySelectorAll('.setnav [data-pane]').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-selected', on); });
@@ -3819,7 +4084,7 @@ async function openSettings(pane) {
     place();
     const back = () => { f.classList.remove('inpane'); $f('.setnav').scrollTop = 0; place(); };
     $f('.setback').onclick = back;
-    if (PHONE) quickTap(f.querySelector('.set'), '.setback', back);
+    if (PHONE) quickTap(f.querySelector('.paneTitle'), '.setback', back);
     // general
     $f('#s_home').onchange = e => { s.homepage = e.target.value === 'notes' ? '' : e.target.value; save(s); renderSide(); };
     $f('#s_defnb').onchange = e => { s.defaultNb = e.target.value; save(s); renderSide(); };
@@ -3972,6 +4237,10 @@ async function openSettings(pane) {
     $f('#s_td').onchange = e => { s.trashDays = +e.target.value; save(s); };
     $f('#s_bk').onclick = exportBackup;
     if ($f('#s_cloud')) $f('#s_cloud').onclick = async () => { f.close(); await connectLibrary(true); openSettings('data'); };
+    if ($f('#s_drive')) $f('#s_drive').onclick = async () => {
+      try { if (await syncCall('reveal')) return; } catch {}
+      toast('Open iCloud Drive and look for the Alcove folder.');
+    };
     if ($f('#s_history')) $f('#s_history').onclick = () => { f.close(); cloudHistory(); };
     if ($f('#s_syncon')) $f('#s_syncon').onclick = async () => { f.close(); if (await syncSetup()) openSettings('data'); };
     if ($f('#s_syncoff')) $f('#s_syncoff').onclick = async () => { f.close(); await syncOff(); openSettings('data'); };
@@ -5004,13 +5273,65 @@ $('#sidesearch').onclick = async () => {
   app.classList.remove('sideopen'); if (PHONE) app.classList.remove('editing');
   $('#q').focus(); $('#q').select();
 };
+const badge = $('#syncBadge');
+let statusVersion = 0, latestSync;
+function paintSync(st) {
+  badge.hidden = !syncH();
+  if (badge.hidden) return;
+  let state = 'idle', label = 'Waiting for first sync';
+  if (saveFails) { state = 'warning'; label = 'Changes not saved'; }
+  else if (!st) { state = 'warning'; label = 'Sync status unavailable'; }
+  else if (st.cloudPending) label = 'Waiting for iCloud setup';
+  else if (!st.on && !st.cloudEnabled) label = 'On this device only';
+  else if (!navigator.onLine) { state = 'offline'; label = 'Offline'; }
+  else if (!st.on || st.error || st.skipped) { state = 'warning'; label = 'Sync needs attention'; }
+  else if (flushing || dirty.size || bodyTimer || pendingSeal || st.queued || st.busy) {
+    state = 'busy'; label = st.busy ? 'Syncing…' : 'Waiting to sync';
+  } else if (st.last) { state = 'done'; label = 'Synced to folder'; }
+  badge.title = label;
+  badge.setAttribute('aria-label', label);
+  if (badge.dataset.state === state) return;
+  badge.dataset.state = state;
+  badge.innerHTML = ic('cloud' + state, 'currentColor', PHONE ? 20 : 17);
+}
+async function refreshSyncBadge() {
+  if (!cipher || !syncH() || document.hidden) return;
+  const version = ++statusVersion;
+  const st = await syncStatus();
+  if (cipher && version === statusVersion) paintSync(latestSync = st);
+}
+window.folioSyncStatusChanged = refreshSyncBadge;
+for (const event of ['online', 'offline', 'focus', 'visibilitychange']) addEventListener(event, refreshSyncBadge);
+badge.onclick = async () => {
+  await refreshSyncBadge();
+  if (!cipher) return;
+  const st = latestSync;
+  const detail = st?.on ? syncLine(st) : st?.cloudEnabled ? syncLine(st) : '';
+  const when = st?.last ? 'Last folder sync: ' + new Date(st.last).toLocaleString() + '.' : '';
+  const delivery = st?.cloudEnabled ? 'iCloud Drive handles delivery to your other devices. Alcove can’t confirm when they receive changes.' : '';
+  if (await dialog({ title: badge.title, text: [st?.error || st?.skipped || !st?.on ? detail : '', when, delivery].filter(Boolean).join(' '), ok: 'Data Settings', cancel: 'Close' })) openSettings('data');
+};
+
+const focusButton = $('#writingFocus');
+function writingMode(on) {
+  $('#app').classList.toggle('writing', on);
+  focusButton.innerHTML = ic(on ? 'contract' : 'expand', 'currentColor', PHONE ? 19 : 16);
+  focusButton.title = on ? 'Exit writing focus' : 'Writing focus';
+  focusButton.setAttribute('aria-label', focusButton.title);
+  focusButton.setAttribute('aria-pressed', String(on));
+  requestAnimationFrame(fitTitle);
+}
+focusButton.onmousedown = e => e.preventDefault();
+focusButton.onclick = () => writingMode(!$('#app').classList.contains('writing'));
+writingMode(false);
+
 $('#calbtn').innerHTML = ic('cal', 'currentColor', 16); $('#calclose').innerHTML = ic('sidebarR', 'currentColor', 15);
 $('#calbtn').onclick = () => setCal(!$('#app').classList.contains('calopen')); $('#calclose').onclick = () => setCal(false);
 $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
 $('#menu').innerHTML = ic('menu', 'currentColor', 18); $('#back').innerHTML = ic('back', 'currentColor', 18); $('#searchico').innerHTML = ic('search', 'currentColor', 15);
 $('#setbtn').onclick = () => { $('#app').classList.remove('sideopen'); openSettings(); };
 $('#menu').onclick = () => $('#app').classList.toggle('sideopen');
-$('#back').onclick = async () => { if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); };
+$('#back').onclick = async () => { if ($('#app').classList.contains('writing')) return writingMode(false); if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); };
 // What Option and a letter type on a US Mac keyboard. When Option and a letter type something else (an @ on a German
 // keyboard, ł on a Polish one), the person is typing, so in a text field the Option shortcuts stand aside.
 const US_OPTION = { KeyP: 'π', KeyO: 'ø', KeyN: 'Dead', KeyL: '¬', KeyD: '∂', KeyT: '†', KeyW: '∑', KeyC: 'ç', KeyF: 'ƒ' };
@@ -5028,7 +5349,10 @@ addEventListener('keydown', e => {
   if ((mod && !e.shiftKey && k === 'o') || (e.altKey && code === 'KeyO')) { e.preventDefault(); return openPalette('notes'); }
   if (pal) return;
   if (mod && e.key === ',') { e.preventDefault(); return openSettings(); }
-  if (e.key === 'Escape') { closePop(); closeLinkPick(null); }
+  if (e.key === 'Escape') {
+    if (!popEl && !linkPick && $('#app').classList.contains('writing')) writingMode(false);
+    closePop(); closeLinkPick(null);
+  }
   if ((e.altKey && code === 'KeyN') || (mod && !e.shiftKey && k === 'n')) { e.preventDefault(); newNote(); }
   else if ((e.altKey && code === 'KeyL') || (mod && k === 'l')) { e.preventDefault(); lock(); }
   else if (e.altKey && code === 'KeyD') { e.preventDefault(); openDaily(dayKey(new Date())); }
@@ -5221,7 +5545,7 @@ function phoneBars() {
 function phoneList() {
   const k = view.kind, fab = $('#tools #newnote, #tools #newrem, #tools #openshared');
   $('#phoneCalendar').classList.toggle('hidden', k === 'notebook');
-  $('#fabnew').hidden = !fab;
+  $('#fabnew').hidden = !fab || !!$('#listbody .listPrompt');
   $('#fabnew').setAttribute('aria-label', k === 'daily' ? 'Today' : k === 'reminders' ? 'New reminder' : 'New note');
   const icon = VIEWS[k]?.icon || (k === 'notebook' ? 'folder' : k === 'tag' ? 'hash' : null);
   $('#phico').innerHTML = k === 'color' ? `<span class="dot" style="background:${colorHex(view.id)};width:16px;height:16px"></span>` : icon ? ic(icon, 'currentColor', 22) : '';

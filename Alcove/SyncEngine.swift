@@ -35,7 +35,7 @@ final class SyncEngine {
     private var cloudAccount: Data?
     #if ALCOVE_CLOUD
     private var cloudBusy = false
-    private var pendingBatch: (RecoveryBatch, Data, String)?
+    private var pendingBatch: (RecoveryBatch, Data, String, Bool)?
     #endif
     /// A folder picked in the Open panel that sync hasn't started with yet.
     private var candidate: URL?
@@ -49,6 +49,8 @@ final class SyncEngine {
     private(set) var lastError: String?
     /// Record files in the folder that couldn't be read on the last pass. Their notes don't sync until that's fixed.
     private(set) var skipped = 0
+
+    var onStatusChange: (() -> Void)?
 
     /// Called on the main thread with the ids of records that changed from the folder, and whether the keyring changed.
     /// The third list holds the other version of each record that both devices changed: [["id": ..., "rec": ...]].
@@ -88,7 +90,7 @@ final class SyncEngine {
     var isOn: Bool { root != nil }
 
     func status() -> [String: Any] {
-        var out: [String: Any] = ["on": root != nil, "busy": running]
+        var out: [String: Any] = ["on": root != nil, "busy": running, "queued": soon != nil]
         #if ALCOVE_CLOUD
         out["cloudAvailable"] = defaults.data(forKey: Self.bookmarkKey) == nil
         out["cloudEnabled"] = defaults.string(forKey: Self.libraryKey) != nil
@@ -96,6 +98,9 @@ final class SyncEngine {
         out["cloudPending"] = (try? db.getMeta("cloud.pending")) == "true"
         #endif
         if let root = root { out["folder"] = SyncEngine.displayPath(SyncEngine.syncFolder(in: root)) }
+        #if ALCOVE_CLOUD
+        if driveDocuments != nil { out["folder"] = "iCloud Drive / Alcove" }
+        #endif
         if let d = lastSync { out["last"] = Int64(d.timeIntervalSince1970 * 1000) }
         if let e = lastError { out["error"] = e }
         if skipped > 0 { out["skipped"] = skipped }
@@ -209,13 +214,16 @@ final class SyncEngine {
         pendingBatch = nil
         defaults.removeObject(forKey: Self.restorePending)
         defaults.removeObject(forKey: Self.libraryKey)
+        defaults.removeObject(forKey: Self.layoutKey)
         try? db.setMeta("cloud.pending", "false")
         cloudAccount = nil
         #endif
         timer?.invalidate()
         timer = nil
         soon?.cancel()
+        soon = nil
         root = nil
+        onStatusChange?()
         candidate = nil
         lastError = nil
         lastSync = nil
@@ -247,8 +255,12 @@ final class SyncEngine {
     func syncSoon(after delay: Double = 2) {
         guard root != nil else { return }
         soon?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.syncNow(nil) }
+        let work = DispatchWorkItem { [weak self] in
+            self?.soon = nil
+            self?.syncNow(nil)
+        }
         soon = work
+        onStatusChange?()
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
@@ -262,6 +274,7 @@ final class SyncEngine {
             return
         }
         running = true
+        onStatusChange?()
         let identity = cloudAccount
         queue.async { [weak self] in
             guard let self = self else { return }
@@ -298,6 +311,7 @@ final class SyncEngine {
                 failure = error.localizedDescription
             }
             DispatchQueue.main.async {
+                defer { self.onStatusChange?() }
                 self.running = false
                 self.lastError = failure
                 self.skipped = unreadable
@@ -319,7 +333,7 @@ final class SyncEngine {
         let scoped = picked.startAccessingSecurityScopedResource()
         defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
         let fm = FileManager.default
-        let folder = SyncEngine.syncFolder(in: picked)
+        let folder = identity == nil ? SyncEngine.syncFolder(in: picked) : picked
         let records = folder.appendingPathComponent("records", isDirectory: true)
         try fm.createDirectory(at: records, withIntermediateDirectories: true)
         let marker = folder.appendingPathComponent("alcove-sync.json")
