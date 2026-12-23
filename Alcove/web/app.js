@@ -15,7 +15,13 @@ if (PHONE) {
 }
 
 // ---------- icons ----------
+const cloudOutline = 'M6 19a5 5 0 0 1-1-10 7 7 0 0 1 13.6 1A4.5 4.5 0 0 1 18 19Z';
 const P = {
+  cloudidle: cloudOutline, clouddone: cloudOutline + 'M9 12l2 2 4-4',
+  cloudwarning: cloudOutline + 'M12 8v4m0 3h.01', cloudoffline: cloudOutline + 'M2 2l20 20',
+  cloudbusy: cloudOutline + 'M8 13l3-3v6m5-5-3 3V8',
+  expand: 'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',
+  contract: 'M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5',
   tray: 'M3 13h5l1.5 2.5h5L16 13h5M5.5 5h13l2.5 8v6H3v-6z',
   star: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z',
   cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
@@ -697,6 +703,7 @@ async function lock(auto) {
   if (!cipher) return;
   await keepStart(); await keepSettingsPlace(); setPlace = null;
   lockVault(true);
+  closeSlash(); writingMode(false); latestSync = null; statusVersion++;
   cipher.wipe(); cipher = null; items.clear(); sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
   $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; $('#periodBar').replaceChildren(); historyOrigin = null; calMonth = null;
   $('#banner')?.remove(); closePop(); document.querySelectorAll('#scrim').forEach(s => s.remove());
@@ -704,6 +711,7 @@ async function lock(auto) {
 }
 
 function tick() {
+  void refreshSyncBadge();
   const s = settings();
   if (!cipher || !s) return;
   if (s.autolock && !noLock() && Date.now() - lastActive > s.autolock * 60000) return lock(true);
@@ -1740,7 +1748,7 @@ async function insertTemplate(id) {
   if (!body.innerText.replace(/​/g, '').trim()) body.innerHTML = html;
   else {
     body.focus(); let ok = false;
-    if (lastRange && body.contains(lastRange.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(lastRange); ok = document.execCommand('insertHTML', false, html) && body.innerHTML.includes(html.slice(0, 20)); }
+    if (lastRange && body.contains(lastRange.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(lastRange); ok = document.execCommand('insertHTML', false, html); }
     if (!ok) body.insertAdjacentHTML('beforeend', html);
   }
   if (!n.title && !n.daily && !n.period) { const t = items.get(id); if (t && !['Daily Note', 'Weekly Note', 'Monthly Note', 'Quarterly Note', 'Yearly Note', 'Weekly Review', 'Monthly Review', 'Quarterly Goals', 'Yearly Review'].includes(t.title)) { n.title = `${t.title} ${dailyTitle(dayKey(new Date()))}`; $('#title').value = n.title; } }
@@ -2666,6 +2674,120 @@ function changeIndent(cmd) {
 }
 
 const body = $('#body');
+// Keep the caret in the editor while the command list is open.
+const slashCommands = ['Checklist', 'Heading', 'Template', 'Divider', 'Time'];
+let slash = null;
+function closeSlash() {
+  slash?.menu.remove();
+  slash = null;
+  body.removeAttribute('aria-activedescendant');
+  body.removeAttribute('aria-controls');
+}
+function positionSlash() {
+  if (!slash) return;
+  const { menu } = slash, box = caretBox();
+  const top = $('#edscroll').getBoundingClientRect().top + 6;
+  const bottom = Math.min($('#edscroll').getBoundingClientRect().bottom, visualViewport?.height || innerHeight) - 6;
+  const above = box.top - top - 5, below = bottom - box.bottom - 5;
+  const up = below < menu.scrollHeight && above > below;
+  menu.style.maxHeight = Math.max(48, up ? above : below) + 'px';
+  menu.style.left = Math.max(6, Math.min(box.left, innerWidth - menu.offsetWidth - 6)) + 'px';
+  menu.style.top = Math.max(top, up ? box.top - menu.offsetHeight - 5 : box.bottom + 5) + 'px';
+}
+function highlightSlash(index) {
+  const { menu, choices } = slash;
+  slash.index = (index + choices.length) % choices.length;
+  [...menu.children].forEach((el, i) => el.setAttribute('aria-selected', String(i === slash.index)));
+  const row = menu.children[slash.index];
+  body.setAttribute('aria-activedescendant', row.id);
+  if (row.offsetTop < menu.scrollTop) menu.scrollTop = row.offsetTop;
+  if (row.offsetTop + row.offsetHeight > menu.scrollTop + menu.clientHeight)
+    menu.scrollTop = row.offsetTop + row.offsetHeight - menu.clientHeight;
+}
+function showSlash(range, choices, templates = false) {
+  closeSlash();
+  if (!choices.length) return;
+  const menu = document.createElement('div');
+  menu.id = 'slashMenu';
+  menu.setAttribute('role', 'listbox');
+  menu.setAttribute('aria-label', templates ? 'Templates' : 'Writing commands');
+  menu.innerHTML = choices.map((item,i) => '<button role="option" tabindex="-1" id="slashRow' + i + '" data-index="' + i + '">' +
+    (templates ? esc(item.title || 'Untitled') : item + '<small>/' + item.toLowerCase() + '</small>') + '</button>').join('');
+  slash = { range, choices, menu, index: 0, templates, token: range.toString() };
+  document.body.append(menu);
+  body.setAttribute('aria-controls', menu.id);
+  menu.onmousedown = e => e.preventDefault();
+  menu.onclick = e => { const row = e.target.closest('button'); if (row) applySlash(+row.dataset.index); };
+  quickTap(menu, 'button', row => applySlash(+row.dataset.index));
+  positionSlash(); highlightSlash(0);
+}
+function slashTime(now) {
+  const hour = now.getHours();
+  return (hour % 12 || 12) + ':' + p2(now.getMinutes()) + (hour < 12 ? ' AM' : ' PM');
+}
+function applySlash(index) {
+  if (!slash) return;
+  const { range, token, choices, templates } = slash, choice = choices[index];
+  closeSlash();
+  if (!body.isContentEditable || !body.contains(range.startContainer) || range.toString() !== token) return;
+  if (choice === 'Template') {
+    const options = templateList().filter(t => t.id !== sel);
+    if (!options.length) return toast('No templates available');
+    return showSlash(range, options, true);
+  }
+  body.focus();
+  const s = getSelection();
+  s.removeAllRanges(); s.addRange(range);
+  if (choice === 'Time') {
+    document.execCommand('insertText', false, slashTime(new Date()));
+  } else {
+    document.execCommand('delete');
+    if (templates) {
+      lastRange = s.getRangeAt(0).cloneRange();
+      return insertTemplate(choice.id);
+    }
+    if (choice === 'Heading') document.execCommand('formatBlock', false, 'h2');
+    if (choice === 'Divider') document.execCommand('insertHorizontalRule');
+    if (choice === 'Checklist' && !curBlock()?.closest('ul.checklist')) run('checklist');
+  }
+  bodyChanged();
+}
+body.addEventListener('input', e => {
+  closeSlash();
+  const s = getSelection(), node = s.anchorNode;
+  if (e.isComposing || !s.isCollapsed || node?.nodeType !== 3 || !body.contains(node) ||
+      !['insertText','deleteContentBackward'].includes(e.inputType) || node.parentElement.closest('a,pre,code')) return;
+  const match = node.data.slice(0, s.anchorOffset).match(/(?:^|\s)\/([a-z]*)$/i);
+  if (!match) return;
+  const query = match[1].toLowerCase(), r = s.getRangeAt(0).cloneRange();
+  r.setStart(node, s.anchorOffset - query.length - 1);
+  showSlash(r, slashCommands.filter(name => name.toLowerCase().startsWith(query)));
+});
+body.addEventListener('keydown', e => {
+  if (!slash || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  if (!['ArrowDown','ArrowUp','Enter','Escape','Tab'].includes(e.key)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (e.key === 'Escape') return closeSlash();
+  if (e.key.startsWith('Arrow')) return highlightSlash(slash.index + (e.key === 'ArrowDown' ? 1 : -1));
+  applySlash(slash.index);
+});
+body.addEventListener('beforeinput', e => {
+  if (!slash || e.isComposing || !e.cancelable) return;
+  if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak' ||
+      (e.inputType === 'insertText' && e.data === ' ' && slash.token.toLowerCase() === '/time' && !slash.templates)) {
+    e.preventDefault(); e.stopImmediatePropagation(); applySlash(slash.index);
+  }
+});
+document.addEventListener('selectionchange', () => {
+  if (!slash) return;
+  const s = getSelection(), r = slash.range;
+  if (!s.isCollapsed || s.anchorNode !== r.endContainer || s.anchorOffset !== r.endOffset) closeSlash();
+});
+document.addEventListener('pointerdown', e => { if (slash && !slash.menu.contains(e.target)) closeSlash(); }, true);
+body.addEventListener('blur', closeSlash);
+$('#edscroll').addEventListener('scroll', positionSlash);
+window.addEventListener('resize', positionSlash);
+window.visualViewport?.addEventListener('resize', positionSlash);
 body.addEventListener('input', bodyChanged);
 // iOS virtual keyboards may send only beforeinput, without a usable keydown.
 body.addEventListener('beforeinput', e => {
@@ -2787,7 +2909,7 @@ function mdInline(e) {
   return false;
 }
 body.addEventListener('input', e => { if (mdInline(e)) bodyChanged(); });
-function bodyChanged() { setSaving(true); clearTimeout(bodyTimer); bodyTimer = setTimeout(commitBody, 400); }
+function bodyChanged() { clearTimeout(bodyTimer); bodyTimer = setTimeout(commitBody, 400); setSaving(true); }
 // A note you leave untitled gets a title from Settings > Advanced > Title Format once you type in it.
 // $date$ and $time$ come from when the note was made, so they don't change; $headline$ follows the
 // first line until you type a title yourself. Locked notes never use their first line, since titles
@@ -2858,7 +2980,13 @@ $('#title').addEventListener('beforeinput', e => {
 });
 $('#title').addEventListener('keydown', e => { if (!e.isComposing && e.key === 'Enter') { e.preventDefault(); body.focus(); } });
 
-function setSaving(on) { const el = $('#savestate'); if (!el) return; if (saveFails && on !== 'failed' && dirty.size) on = 'failed'; el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : 'Saved'; el.classList.toggle('unsaved', on === 'failed'); }
+function setSaving(on) {
+  if (on) paintSync(latestSync); else void refreshSyncBadge();
+  const el = $('#savestate'); if (!el) return;
+  if (saveFails && dirty.size) on = 'failed';
+  el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : 'Saved';
+  el.classList.toggle('unsaved', on === 'failed');
+}
 function renderCrumb() {
   const n = items.get(sel); if (!n) return;
   // The notebook's whole path, so a note in a sub-notebook shows where it sits: Work › Projects › Launch.
@@ -2922,6 +3050,9 @@ $('#meta').addEventListener('click', e => {
 function renderEditor() {
   renderTabs();
   const n = sel && items.get(sel);
+  closeSlash();
+  focusButton.hidden = !n || !!n.deletedAt || !!(n.locked && !(openLocked?.id === n.id && vaultC));
+  if (focusButton.hidden && $('#app').classList.contains('writing')) writingMode(false);
   renderPeriodBar(n);
   $('#edempty').classList.toggle('hidden', !!n); $('#edmain').classList.toggle('hidden', !n);
   $('#edbar .vsep').classList.toggle('hidden', !n);
@@ -5135,13 +5266,65 @@ $('#sidesearch').onclick = async () => {
   app.classList.remove('sideopen'); if (PHONE) app.classList.remove('editing');
   $('#q').focus(); $('#q').select();
 };
+const badge = $('#syncBadge');
+let statusVersion = 0, latestSync;
+function paintSync(st) {
+  badge.hidden = !syncH();
+  if (badge.hidden) return;
+  let state = 'idle', label = 'Waiting for first sync';
+  if (saveFails) { state = 'warning'; label = 'Changes not saved'; }
+  else if (!st) { state = 'warning'; label = 'Sync status unavailable'; }
+  else if (st.cloudPending) label = 'Waiting for iCloud setup';
+  else if (!st.on && !st.cloudEnabled) label = 'On this device only';
+  else if (!navigator.onLine) { state = 'offline'; label = 'Offline'; }
+  else if (!st.on || st.error || st.skipped) { state = 'warning'; label = 'Sync needs attention'; }
+  else if (flushing || dirty.size || bodyTimer || pendingSeal || st.queued || st.busy) {
+    state = 'busy'; label = st.busy ? 'Syncing…' : 'Waiting to sync';
+  } else if (st.last) { state = 'done'; label = 'Synced to folder'; }
+  badge.title = label;
+  badge.setAttribute('aria-label', label);
+  if (badge.dataset.state === state) return;
+  badge.dataset.state = state;
+  badge.innerHTML = ic('cloud' + state, 'currentColor', PHONE ? 20 : 17);
+}
+async function refreshSyncBadge() {
+  if (!cipher || !syncH() || document.hidden) return;
+  const version = ++statusVersion;
+  const st = await syncStatus();
+  if (cipher && version === statusVersion) paintSync(latestSync = st);
+}
+window.folioSyncStatusChanged = refreshSyncBadge;
+for (const event of ['online', 'offline', 'focus', 'visibilitychange']) addEventListener(event, refreshSyncBadge);
+badge.onclick = async () => {
+  await refreshSyncBadge();
+  if (!cipher) return;
+  const st = latestSync;
+  const detail = st?.on ? syncLine(st) : st?.cloudEnabled ? syncLine(st) : '';
+  const when = st?.last ? 'Last folder sync: ' + new Date(st.last).toLocaleString() + '.' : '';
+  const delivery = st?.cloudEnabled ? 'iCloud Drive handles delivery to your other devices. Alcove can’t confirm when they receive changes.' : '';
+  if (await dialog({ title: badge.title, text: [st?.error || st?.skipped || !st?.on ? detail : '', when, delivery].filter(Boolean).join(' '), ok: 'Data Settings', cancel: 'Close' })) openSettings('data');
+};
+
+const focusButton = $('#writingFocus');
+function writingMode(on) {
+  $('#app').classList.toggle('writing', on);
+  focusButton.innerHTML = ic(on ? 'contract' : 'expand', 'currentColor', PHONE ? 19 : 16);
+  focusButton.title = on ? 'Exit writing focus' : 'Writing focus';
+  focusButton.setAttribute('aria-label', focusButton.title);
+  focusButton.setAttribute('aria-pressed', String(on));
+  requestAnimationFrame(fitTitle);
+}
+focusButton.onmousedown = e => e.preventDefault();
+focusButton.onclick = () => writingMode(!$('#app').classList.contains('writing'));
+writingMode(false);
+
 $('#calbtn').innerHTML = ic('cal', 'currentColor', 16); $('#calclose').innerHTML = ic('sidebarR', 'currentColor', 15);
 $('#calbtn').onclick = () => setCal(!$('#app').classList.contains('calopen')); $('#calclose').onclick = () => setCal(false);
 $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
 $('#menu').innerHTML = ic('menu', 'currentColor', 18); $('#back').innerHTML = ic('back', 'currentColor', 18); $('#searchico').innerHTML = ic('search', 'currentColor', 15);
 $('#setbtn').onclick = () => { $('#app').classList.remove('sideopen'); openSettings(); };
 $('#menu').onclick = () => $('#app').classList.toggle('sideopen');
-$('#back').onclick = async () => { if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); };
+$('#back').onclick = async () => { if ($('#app').classList.contains('writing')) return writingMode(false); if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); };
 // What Option and a letter type on a US Mac keyboard. When Option and a letter type something else (an @ on a German
 // keyboard, ł on a Polish one), the person is typing, so in a text field the Option shortcuts stand aside.
 const US_OPTION = { KeyP: 'π', KeyO: 'ø', KeyN: 'Dead', KeyL: '¬', KeyD: '∂', KeyT: '†', KeyW: '∑', KeyC: 'ç', KeyF: 'ƒ' };
@@ -5159,7 +5342,10 @@ addEventListener('keydown', e => {
   if ((mod && !e.shiftKey && k === 'o') || (e.altKey && code === 'KeyO')) { e.preventDefault(); return openPalette('notes'); }
   if (pal) return;
   if (mod && e.key === ',') { e.preventDefault(); return openSettings(); }
-  if (e.key === 'Escape') { closePop(); closeLinkPick(null); }
+  if (e.key === 'Escape') {
+    if (!popEl && !linkPick && $('#app').classList.contains('writing')) writingMode(false);
+    closePop(); closeLinkPick(null);
+  }
   if ((e.altKey && code === 'KeyN') || (mod && !e.shiftKey && k === 'n')) { e.preventDefault(); newNote(); }
   else if ((e.altKey && code === 'KeyL') || (mod && k === 'l')) { e.preventDefault(); lock(); }
   else if (e.altKey && code === 'KeyD') { e.preventDefault(); openDaily(dayKey(new Date())); }

@@ -37,7 +37,7 @@ def page(w=1440, h=875, phone=False, theme="dark"):
         lambda r: r.fulfill(
             content_type="text/javascript",
             body=open("Alcove/web/app.js").read()
-            + "\nwindow.qa={items,settings,all,save,renderAll,openDaily,blankNote,dayKey,flashbackGroups,shiftBack,fbBase,toggleShortcut,pins,flush,lock,go};",
+            + "\nwindow.qa={newNote,slashTime,items,settings,all,save,renderAll,openDaily,blankNote,dayKey,flashbackGroups,shiftBack,fbBase,toggleShortcut,pins,flush,lock,go};",
         ),
     )
     t.goto(f"http://127.0.0.1:{server.server_port}")
@@ -93,6 +93,51 @@ def caltest():
     c('#periodBar button:has-text("Return")')
     t.wait_for_timeout(130)
     expect(t.input_value("#title") == old, "return to original note")
+
+
+def writing_checks():
+    for phone in (False, True):
+        page(375 if phone else 1350, 812, phone)
+        t.evaluate("qa.newNote()")
+        expect(t.evaluate("[0,12,19].map(h=>qa.slashTime(new Date(2026,1,1,h,h===19?57:5)))") ==
+               ["12:05 AM", "12:05 PM", "7:57 PM"], "local 12-hour clock with a space")
+        c("#writingFocus")
+        expect(not any(t.is_visible(i) for i in ["#tb", "#side", "#list", "#rside"]), "quiet editor")
+        if phone:
+            c("#writingFocus")
+        else:
+            t.keyboard.press("Escape")
+        expect(t.is_visible("#tb"), "restore formatting")
+        c("#body")
+        t.keyboard.type("https://example.org/a /time")
+        expect(t.is_visible("#slashMenu"), "time command")
+        if phone:
+            c("#slashMenu button")
+        else:
+            t.keyboard.press("Enter")
+        expect(t.inner_text("#body").strip().endswith((" AM", " PM")) and
+               t.inner_text("#body").startswith("https://example.org/a "), "insert time, preserve URL")
+        for name, selector in [("heading","h2"), ("checklist","ul.checklist"), ("divider","hr"), ("template",None)]:
+            t.evaluate("qa.newNote()")
+            t.focus("#body")
+            t.keyboard.type("/" + name)
+            t.keyboard.press("Enter")
+            if selector:
+                expect(t.locator("#body " + selector).count() > 0, name)
+            else:
+                c("#slashMenu button:has-text('Packing')")
+                expect("/template" not in t.inner_text("#body"), name)
+                expect(len(t.inner_text("#body").strip()) > 12, "template content")
+        t.evaluate("qa.flush()")
+        t.evaluate("""window.webkit={messageHandlers:{folioSync:{postMessage:async()=>window.mockStatus}}}""")
+        for patch,state in [({}, "done"), ({"busy":True},"busy"), ({"queued":True},"busy"),
+                            ({"skipped":1},"warning"), ({"error":"Failed"},"warning"), ({"last":None},"idle")]:
+            t.evaluate("async patch=>{window.mockStatus={on:true,cloudEnabled:true,last:Date.now(),...patch};await folioSyncStatusChanged()}",patch)
+            expect(t.get_attribute("#syncBadge","data-state")==state, "sync " + state)
+        t.context.set_offline(True)
+        t.wait_for_selector("#syncBadge[data-state=offline]")
+        t.context.set_offline(False)
+        t.close()
 
 
 def run():
@@ -332,6 +377,7 @@ def run():
                 c(".setback")
         c(".setdlg .acts [data-x]")
         expect(not t.is_visible(".setdlg"), "Done dismisses settings")
+    writing_checks()
     expect(not errors, "no page errors")
 
 

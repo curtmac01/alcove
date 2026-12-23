@@ -52,6 +52,8 @@ final class SyncEngine {
     /// Record files in the folder that couldn't be read on the last pass. Their notes don't sync until that's fixed.
     private(set) var skipped = 0
 
+    var onStatusChange: (() -> Void)?
+
     /// Called on the main thread with the ids of records that changed from the folder, and whether the keyring changed.
     /// The third list holds the other version of each record that both devices changed: [["id": ..., "rec": ...]].
     var onRemoteChange: (([String], Bool, [[String: String]]) -> Void)?
@@ -90,7 +92,7 @@ final class SyncEngine {
     var isOn: Bool { root != nil }
 
     func status() -> [String: Any] {
-        var out: [String: Any] = ["on": root != nil, "busy": running]
+        var out: [String: Any] = ["on": root != nil, "busy": running, "queued": soon != nil]
         #if ALCOVE_CLOUD
         out["cloudAvailable"] = defaults.data(forKey: Self.bookmarkKey) == nil
         out["cloudEnabled"] = defaults.string(forKey: Self.libraryKey) != nil
@@ -208,7 +210,9 @@ final class SyncEngine {
         timer?.invalidate()
         timer = nil
         soon?.cancel()
+        soon = nil
         root = nil
+        onStatusChange?()
         candidate = nil
         lastError = nil
         lastSync = nil
@@ -227,8 +231,12 @@ final class SyncEngine {
     func syncSoon(after delay: Double = 2) {
         guard root != nil else { return }
         soon?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.syncNow(nil) }
+        let work = DispatchWorkItem { [weak self] in
+            self?.soon = nil
+            self?.syncNow(nil)
+        }
         soon = work
+        onStatusChange?()
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
@@ -242,6 +250,7 @@ final class SyncEngine {
             return
         }
         running = true
+        onStatusChange?()
         let identity = cloudAccount
         queue.async { [weak self] in
             guard let self = self else { return }
@@ -278,6 +287,7 @@ final class SyncEngine {
                 failure = error.localizedDescription
             }
             DispatchQueue.main.async {
+                defer { self.onStatusChange?() }
                 self.running = false
                 self.lastError = failure
                 self.skipped = unreadable

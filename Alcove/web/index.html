@@ -856,6 +856,21 @@ html.phone #edfoot span:not(#savestate):not(.ok),
 html.phone #edmain:focus-within #edfoot:not(:has(.unsaved)),
 html.phone #edmain:not(:focus-within) #tb {display:none}
 html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
+#syncBadge,#writingFocus{flex:none;color:var(--ink3)}
+#syncBadge[hidden],#writingFocus[hidden]{display:none!important}
+#syncBadge[data-state=warning]{color:var(--red)}
+#syncBadge[data-state=busy]{color:var(--blue)}
+html.phone #syncBadge,html.phone #writingFocus{width:40px;height:44px}
+@media(max-width:350px){html.phone #phed{gap:0}}
+#app.writing{grid-template-columns:0 0 minmax(0,1fr) 0!important}
+#app.writing :is(#side,#list,#rside,#tb,#tabbar,#meta,#backlinks,#edfoot),
+#app.writing #edbar>:not(#writingFocus){display:none!important}
+#app.writing #writingFocus{margin-left:auto}
+#slashMenu{position:fixed;z-index:61;width:min(238px,94vw);overflow:auto;padding:4px;border:1px solid var(--line);background:var(--side);box-shadow:var(--shadow);border-radius:12px}
+#slashMenu button{width:100%;display:flex;align-items:center;gap:12px;padding:8px;border-radius:7px;text-align:left;overflow-wrap:anywhere;font-size:14px}
+#slashMenu small{margin-left:auto;opacity:.72}
+#slashMenu button[aria-selected=true]{background:var(--blue);color:var(--onacc)}
+html.phone #slashMenu button{min-height:44px}
 </style>
 </head>
 <body>
@@ -900,6 +915,8 @@ html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-
     <div id="edbar">
         <button class="ib" id="back" aria-label="Back to list"></button>
         <div class="crumb" id="crumb"></div>
+        <button class="ib" id="syncBadge" hidden></button>
+        <button class="ib" id="writingFocus" hidden></button>
         <span id="edicons" style="display:flex;gap:1px;align-items:center"></span><span class="vsep"></span><button class="ib" id="calbtn" title="Show or Hide Calendar" aria-label="Show or hide calendar"></button>
       </div>
     <button type="button" id="cloudNotice" aria-live="polite" hidden></button>

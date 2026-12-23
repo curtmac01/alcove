@@ -55,6 +55,9 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView.allowsLinkPreview = false
         webView.isOpaque = false
         webView.backgroundColor = .systemBackground
+        sync.onStatusChange = { [weak self] in
+            self?.webView.evaluateJavaScript("void window.folioSyncStatusChanged?.()", completionHandler: nil)
+        }
         sync.onRemoteChange = { [weak self] ids, keyringChanged, conflicts in
             guard let self = self else { return }
             // Passed as arguments, never pasted into the script, so record text can't change what runs.
