@@ -262,6 +262,7 @@ body.dnd-nb .dropspace.drop{border-color:var(--blue);background:var(--sel);box-s
 .empty svg{opacity:.45;margin-bottom:8px}
 .empty .btn{margin-top:12px}
 .rem{display:flex;gap:10px;align-items:flex-start;padding:8px 8px;border-radius:6px;width:100%;text-align:left}
+.rem>span:last-child{min-width:0;overflow-wrap:anywhere}
 .rem:hover{background:var(--hover)}
 .cb{width:15px;height:15px;border-radius:4px;border:1.5px solid var(--ink3);margin-top:1px;flex:none;display:grid;place-items:center}
 .cb.done{background:var(--blue);border-color:var(--blue);color:var(--onacc)}
@@ -375,6 +376,9 @@ html.phone #body>:is(h1,h2,h3)[data-folded=true]::before{opacity:.9}
 /* popovers, dialogs, toasts */
 .pop{position:fixed;z-index:60;min-width:180px;max-width:260px;max-height:60vh;overflow:auto;background:light-dark(rgba(250,250,251,.98),rgba(40,40,43,.98));border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:4px}
 .pop button{display:flex;align-items:center;gap:8px;width:100%;height:26px;padding:0 8px;border-radius:6px;font-size:13.5px;text-align:left}
+.pop button[role=menuitem]{height:auto;min-height:26px;padding-block:4px}
+.pop button[role=menuitem]>span:last-child{min-width:0;overflow-wrap:anywhere;line-height:1.35}
+.pop button[role=menuitem]>svg{flex:none}
 .pop button:hover{background:var(--blue);color:var(--onacc)}
 .pop button.danger{color:var(--red)}.pop button.danger:hover{background:var(--red);color:#fff}
 .pop .ck{width:13px;color:var(--blue)}.pop button:hover .ck{color:var(--onacc)}
@@ -603,8 +607,9 @@ html.phone body:has(#edmain:focus-within) #toasts{bottom:calc(env(safe-area-inse
 html.phone .pop.formatMenu{z-index:81}
 html.phone .toast{font-size:15px;max-width:100%;padding:10px 14px;border-radius:14px}
 /* menus come up from the bottom, like an iPhone action sheet */
-html.phone .pop{left:calc(env(safe-area-inset-left) + 8px)!important;right:calc(env(safe-area-inset-right) + 8px)!important;top:auto!important;bottom:calc(env(safe-area-inset-bottom) + 8px)!important;max-width:none;max-height:70vh;border-radius:14px;padding:6px;z-index:75}
+html.phone .pop{left:calc(env(safe-area-inset-left) + 8px)!important;right:calc(env(safe-area-inset-right) + 8px)!important;top:auto!important;bottom:calc(env(safe-area-inset-bottom) + 8px)!important;max-width:none;max-height:min(80vh,calc(100% - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));background:var(--side);border-radius:14px;padding:6px;z-index:75}
 html.phone .pop.formatMenu{bottom:calc(58px + env(safe-area-inset-bottom))!important;max-height:min(70vh,calc(100% - 74px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))}
+html.phone .pop button[role=menuitem]{height:auto;min-height:46px;padding-block:8px}
 html.phone .pop button{height:46px;font-size:17px;padding:0 12px;border-radius:10px}
 html.phone .pop button:hover{background:none;color:inherit}
 html.phone .pop button.danger:hover{color:var(--red)}
@@ -623,9 +628,16 @@ html.phone .pal{max-height:calc(100vh - env(safe-area-inset-top) - 40px)}
 html.phone .pallist button{height:46px;font-size:17px}
 html.phone .pallist button kbd,html.phone .palfoot{display:none}
 html.phone .switch{transform:scale(1.25);transform-origin:right center}
-html.phone .tbrow .ib{width:38px;height:38px}html.phone .tbrow{cursor:default}
+html.phone .tbrow .ib{width:40px;height:44px;flex:none}
+html.phone .tbrow{cursor:default;gap:4px;padding:1px 0}
+html.phone .tbrow .tbgrip{display:none}
+html.phone .tbrow .tbname{min-width:0;overflow-wrap:anywhere}
+html.phone #s_tblist{padding-left:0;border:0}
+@media(max-width:350px){html.phone .tbrow .tbicon{display:none}}
 /* iPhone zooms in on any text box under 16px, so every box you can type in on iPhone is at least 16px. */
 html.phone .set select{height:36px;font-size:17px;max-width:60%}
+html.phone .set .line:has(> :is(#s_df,#s_appdf,#s_loc,[id^="s_ps_"])){flex-direction:column;align-items:stretch;gap:6px}
+html.phone .set :is(#s_df,#s_appdf,#s_loc,[id^="s_ps_"]){width:100%;max-width:100%;height:44px}
 html.phone .set .field.sm{height:36px;font-size:17px;width:150px}
 html.phone #tagin{font-size:17px;height:28px;width:120px}
 html.phone .linkpick .field{height:40px;font-size:17px}
@@ -642,10 +654,15 @@ html.phone .phtop #searchico{display:none!important}
 html.phone .phtop .search input{text-align:center;font-size:17px}
 html.phone .phtop .search input:focus{text-align:left}
 html.phone .phtop .ib{width:44px;height:44px;color:var(--ink2)}
+/* Reminders has no search field. Use its header space for navigation. */
+html.phone .phtop:has(.search.hidden){justify-content:space-between;background:none;border:0;padding:0;min-height:44px}
+html.phone .phtop:has(.search.hidden)+.phhead{flex-direction:row;align-items:center;gap:9px;padding-top:6px}
+html.phone .phtop:has(.search.hidden)+.phhead #phico{color:var(--blue)}
+html.phone .rem .when{font-size:13px;margin-top:3px}
 html.phone .phhead{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:18px 4px 2px}
 html.phone #phico{color:var(--ink3);display:grid}
 html.phone #phico:empty{display:none}
-html.phone .phhead #listtitle{font-size:28px;line-height:1.15;white-space:normal}
+html.phone .phhead #listtitle{min-width:0;max-width:100%;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:28px;line-height:1.15;white-space:normal}
 html.phone .psub{display:flex;align-items:center;gap:6px;padding:4px 0 8px 4px;border-bottom:1px solid var(--line)}
 html.phone .psub #listsub{flex:1;margin:0;font-size:13.5px}
 html.phone .psub #tools{gap:4px!important}
@@ -687,7 +704,11 @@ html.phone #edmain:has(#tb.hidden) #edfoot{padding-bottom:calc(env(safe-area-ins
 
 /* Settings keep one size whichever section is open; on narrow screens the sheet fills the screen and the section scrolls */
 .dlg.setdlg{display:flex;flex-direction:column;position:relative}
-.dlg.setdlg .setwrap{flex:none}
+.dlg.setdlg .setwrap{flex:0 1 auto;min-height:0}
+.dlg.setdlg .setnav button{flex:none}
+.dlg.setdlg [data-msg]:empty{display:none}
+.dlg.setdlg .acts{flex:none}
+.dlg.setdlg .paneTitle{display:none}
 .dlg.setdlg .acts{margin-top:12px}
 @media(max-width:680px){
   .dlg.setdlg{height:calc(100dvh - 40px);max-height:none;overflow:hidden}
@@ -708,7 +729,11 @@ html.phone #edmain:has(#tb.hidden) #edfoot{padding-bottom:calc(env(safe-area-ins
   .dlg.setdlg .setnav svg{color:var(--blue)}
   .dlg.setdlg:not(.inpane) .setwrap .set{display:none}
   .dlg.setdlg.inpane .setnav{display:none}
-  .dlg.setdlg .setback{display:flex;align-items:center;gap:4px;height:34px;margin:0 0 4px -4px;padding:0 6px 0 2px;color:var(--blue);font-size:15px;border-radius:6px}
+  .dlg.setdlg.inpane>h2{display:none}
+  .dlg.setdlg.inpane .paneTitle{display:flex;align-items:center;min-height:44px;margin:-9px 0 -5px;position:relative;justify-content:center}
+  .dlg.setdlg .paneTitle strong{font-weight:600;font-size:17px}
+  .dlg.setdlg.inpane section>h4:first-child{display:none}
+  .dlg.setdlg .paneTitle .setback{display:flex;align-items:center;justify-content:flex-start;position:absolute;left:-8px;color:var(--blue);width:44px;height:44px;padding:0 6px}
 }
 html.phone .dlg.setdlg{height:100%}
 .every{white-space:nowrap}

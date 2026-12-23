@@ -307,6 +307,31 @@ def run():
         c("#tb [data-overflow]")
         c('.pop :text-is("Heading 3")')
         expect(t.is_visible('#body h3:has-text("Destination")'), "overflow acts on selected text")
+
+    for width, height, phone in [(320, 568, True), (760, 560, False)]:
+        page(width, height, phone, "light")
+        t.evaluate("document.documentElement.classList.add('native')")
+        if phone:
+            c("#back")
+        js("""save({id:'long-code',type:'reminder',title:'Confirm reservation ' + 'A'.repeat(64),
+              at:Date.now()+3600000,repeat:'weekly',done:false}); await qa.go({kind:'reminders'})""")
+        expect(t.eval_on_selector("#listbody", "e=>e.scrollWidth<=e.clientWidth"), "long reminder wraps")
+        if phone:
+            expect(t.locator("#listmore").bounding_box()["x"] > width * .7, "reminder menu stays on right")
+        c("#menu")
+        c("#setbtn")
+        for pane in ("toolbar", "daily", "advanced"):
+            c(f".setnav [data-pane={pane}]")
+            expect(t.eval_on_selector(".setdlg", """f=>{
+              const d=f.querySelector('.acts button').getBoundingClientRect();
+              return d.bottom<=f.getBoundingClientRect().bottom && f.scrollHeight<=f.clientHeight+1;
+            }"""), "Done stays visible in " + pane)
+            if phone:
+                t.eval_on_selector(".set", "e=>e.scrollTop=e.scrollHeight")
+                expect(t.locator(".setback").bounding_box()["y"] > 0, "settings back stays visible")
+                c(".setback")
+        c(".setdlg .acts [data-x]")
+        expect(not t.is_visible(".setdlg"), "Done dismisses settings")
     expect(not errors, "no page errors")
 
 
