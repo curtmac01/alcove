@@ -3888,10 +3888,11 @@ const syncH = () => window.webkit?.messageHandlers?.folioSync;
 async function syncCall(op) { const h = syncH(); if (!h) return null; return h.postMessage({ op }); }
 async function syncStatus() { try { return await syncCall('status'); } catch { return null; } }
 const cloudCall = (op, args = {}) => syncH().postMessage({ op, ...args });
-let cloudWorking = false, nextCloudCheck = Infinity;
-function cloudNotice(message) {
+let cloudWorking = false, nextCloudCheck = Infinity, cloudReason = '';
+// A quiet label at the bottom of the sidebar. `detail` shows on hover, and Settings has the full story.
+function cloudNotice(message, detail = message) {
   const banner = $('#cloudNotice');
-  banner.textContent = message;
+  banner.textContent = message; banner.title = detail; banner.setAttribute('aria-label', detail);
   banner.hidden = !message;
   banner.onclick = () => openSettings('data');
 }
@@ -3902,15 +3903,15 @@ function cloudState(st) {
     // Never turned on by itself for notes that were already here, so say so once. Opening the settings puts it away.
     if (st?.cloudAvailable && !st.on) store.getMeta('cloud.hush').then(quiet => {
       if (quiet || !cipher || nextCloudCheck !== Infinity) return;
-      cloudNotice(`Not in iCloud · These notes are only on this ${DEV}. Set up sync`);
+      cloudNotice('Not syncing', `These notes are only on this ${DEV}. Set up iCloud sync`);
       $('#cloudNotice').onclick = () => { cloudNotice(''); void store.setMeta('cloud.hush', true); openSettings('data'); };
     }).catch(() => {});
     return;
   }
   nextCloudCheck = Date.now() + 30000;
-  if (!navigator.onLine) cloudNotice('Offline · Changes stay on this device until you reconnect.');
-  else if (st.error) cloudNotice('iCloud paused · ' + st.error);
-  else if (st.skipped || !st.on) cloudNotice('iCloud sync paused · Open Data settings');
+  if (!navigator.onLine) cloudNotice('Offline', 'Changes stay on this device until you reconnect.');
+  else if (st.error) cloudNotice('Sync paused', 'iCloud paused · ' + st.error);
+  else if (st.skipped || !st.on) cloudNotice('Sync paused', 'Open Data settings');
   else cloudNotice('');
 }
 async function connectLibrary(enroll = false) {
@@ -3922,7 +3923,7 @@ async function connectLibrary(enroll = false) {
     if (active !== cipher) return;
     if (!st) {
       nextCloudCheck = Date.now() + 30000;
-      cloudNotice('Sync status unavailable · Retrying');
+      cloudNotice('Sync paused', 'Sync status unavailable · Retrying');
       return;
     }
     cloudState(st);
@@ -3930,7 +3931,7 @@ async function connectLibrary(enroll = false) {
     if (!st.cloudAvailable || st.on || (!enroll && !st.cloudEnabled && !automatic)) return;
     if (automatic) {
       if (!navigator.onLine) return;
-      cloudNotice('Connecting to iCloud…');
+      cloudNotice('Connecting…', 'Connecting to iCloud…');
     }
     if (enroll && !automatic && !st.cloudEnabled) {
       if (!await dialog({ title: 'Use iCloud?', text: `Alcove keeps its encrypted database in a folder named Alcove in iCloud Drive, so your Mac and iPhone have the same notes. The key goes in iCloud Keychain, which only your own devices can open. Turn on iCloud Drive and Passwords & Keychain on each device.`, ok: 'Use iCloud' })) return;
@@ -3952,14 +3953,14 @@ async function connectLibrary(enroll = false) {
     const result = await cloudCall(st.cloudEnabled ? 'cloudResume' : 'cloudEnroll', { key, automatic });
     if (active !== cipher) return;
     if (result.other) return 'combine';
-    cloudState(result);
+    cloudState(result); cloudReason = '';
     if (result.error || result.skipped) throw Error(result.error || 'Some files could not be verified.');
     if (enroll) toast('iCloud sync is on.');
   } catch (e) {
     if (active !== cipher) return;
     const reason = String(e.message || e);
     nextCloudCheck = Date.now() + 60000;
-    cloudNotice('iCloud paused · ' + reason);
+    cloudReason = reason; cloudNotice('Sync paused', 'iCloud paused · ' + reason);
     if (enroll) toast(reason);
   }
   finally { cloudWorking = false; }
@@ -4527,7 +4528,7 @@ async function openSettings(pane) {
 `],
     ['data', 'Data', 'dl', `
   ${line('Keep Deleted Notes For', 'Then they are removed from Trash', opt('s_td', s.trashDays, [[1, '1 day'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'Never']]))}
-  ${sy?.cloudAvailable && !sy.on && (sy.cloudPending || sy.cloudEnabled) ? line('iCloud Sync', 'Not syncing yet. Your notes stay on this device while Alcove retries.', '<button type="button" class="btn" id="s_cloud">Retry</button><button type="button" class="btn" id="s_syncoff">Turn Off</button>') :
+  ${sy?.cloudAvailable && !sy.on && (sy.cloudPending || sy.cloudEnabled) ? line('iCloud Sync', esc(`Not syncing yet. Your notes stay on this ${DEV} while Alcove retries.${cloudReason ? ' ' + cloudReason : ''}`), '<button type="button" class="btn" id="s_cloud">Retry</button><button type="button" class="btn" id="s_syncoff">Turn Off</button>') :
     sy?.cloudAvailable && !sy.on ? line('iCloud Sync', `Off. These notes are only on this ${DEV}. Connect to have the same notes on your Mac and iPhone.`, '<button type="button" class="btn" id="s_cloud">Connect</button>') : ''}
   ${sy && ((!sy.cloudEnabled && !sy.cloudPending) || sy.on) ? line(sy.cloudEnabled ? 'iCloud Sync' : sy.cloudAvailable && !sy.on ? 'Sync With Another Folder' : 'Manual Folder Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
   ${sy?.cloudEnabled && sy.on ? line('iCloud Backups', 'Encrypted copies in iCloud Drive', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_cloudbk">Back Up Now</button><button type="button" class="btn" id="s_history">Browse</button></span>') : ''}

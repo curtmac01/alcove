@@ -98,8 +98,9 @@ with sync_playwright() as pw:
 
     def connect(p):
         until(p, 'window.qa && qa.ready()')
-        p.wait_for_selector('#cloudNotice:has-text("Not in iCloud")')
-        p.click('#cloudNotice')
+        p.wait_for_selector('#cloudNotice:has-text("Not syncing")', state='attached')
+        assert p.evaluate("!!document.querySelector('#side #cloudNotice') && !document.querySelector('#ed #cloudNotice')")
+        p.evaluate("document.querySelector('#cloudNotice').click()")
         p.click('#s_cloud')
         p.click('.dlg .btn.primary')
         p.wait_for_selector('text=Combine Your Notes?')
