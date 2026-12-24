@@ -140,7 +140,7 @@ with sync_playwright() as pw:
             p.evaluate(change + '; ' + look)
             until(p, label + f" === '{shown}'")
             p.evaluate('id => qa.select(id)', p.evaluate('qa.notes()[0].id'))
-            foot = 'Saved · Sync paused' if shown == 'Sync paused' else shown
+            foot = 'Saved' if not phone else 'Saved · Sync paused' if shown == 'Sync paused' else shown
             until(p, f"document.querySelector('#savestate').textContent === '{foot}'")
         # Leaving an edited note sends it at once, already saved. Reading one sends nothing.
         ids = p.evaluate("qa.notes().filter(n => /^(mac|phone)/.test(n.title)).map(n => n.id)")
@@ -155,9 +155,12 @@ with sync_playwright() as pw:
         p.evaluate("window.states = []; new MutationObserver(() => { const s = document.querySelector('#savestate')?.textContent; if (s && states.at(-1) !== s) states.push(s); }).observe(document.querySelector('#edfoot'), {childList:true, subtree:true, characterData:true})")
         p.click('#body')
         p.keyboard.type('fresh words')
-        until(p, "states.at(-1) === 'Synced'", 8)
+        # The iPhone says it under the note. The Mac says it beside Settings, and only Saved under the note.
+        want = ['Saving…', 'Syncing…', 'Synced'] if phone else ['Saving…', 'Saved']
+        until(p, f"states.at(-1) === '{want[-1]}'", 8)
         seen = p.evaluate('states')
-        assert seen[-3:] == ['Saving…', 'Syncing…', 'Synced'] and 'Saved' not in seen, seen
+        assert set(seen) == set(want) and seen[-len(want):] == want, seen
+        until(p, label + " === 'Synced'", 8)
         if os.environ.get('SHOTS'):
             p.screenshot(path=os.environ['SHOTS'] + ('/phone' if phone else '/mac') + '-note-synced.png')
         p.keyboard.type(' and more')

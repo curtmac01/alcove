@@ -99,6 +99,8 @@ with sync_playwright() as p:
         t.click('#go')
         t.wait_for_function("!document.querySelector('#lockfields').inert && document.querySelector('#lockmsg').textContent.length>0")
         assert not t.evaluate('local.key || local.meta.keyring || Object.keys(local.records).length')
+        # Text on this screen is the same grey as the text above it, never red.
+        assert t.evaluate("getComputedStyle(document.querySelector('#lockmsg')).color === getComputedStyle(document.querySelector('.tagline')).color")
         assert 'cloudEnroll' not in t.evaluate('calls')
     print('Ambiguity and delayed Keychain stop fresh setup.')
 

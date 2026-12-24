@@ -3114,8 +3114,8 @@ let blT = null;
 $('#title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); body.focus(); } });
 
 function setSaving(on) { const el = $('#savestate'); if (!el) return; if (saveFails && on !== 'failed' && dirty.size) on = 'failed'; el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : savedText(); el.classList.toggle('unsaved', on === 'failed'); }
-// Under a note: Saved, or with iCloud on, whether it has gone on to iCloud too.
-const savedText = () => cloudCalm ? $('#cloudNotice').textContent : /^(Offline|Sync paused)$/.test($('#cloudNotice').textContent) ? 'Saved · ' + $('#cloudNotice').textContent : 'Saved';
+// Under a note: Saved. On an iPhone, where the sidebar is out of sight, also whether it has gone on to iCloud.
+const savedText = () => !PHONE ? 'Saved' : cloudCalm ? $('#cloudNotice').textContent : /^(Offline|Sync paused)$/.test($('#cloudNotice').textContent) ? 'Saved · ' + $('#cloudNotice').textContent : 'Saved';
 function renderCrumb() {
   const n = items.get(sel); if (!n) return;
   // The notebook's whole path, so a note in a sub-notebook shows where it sits: Work › Projects › Launch.
@@ -4127,7 +4127,7 @@ async function recoverLibrary() {
   cloudWorking = true;
   const fields = $('#lockfields');
   fields.inert = true;
-  $('#lockmsg').textContent = 'Checking iCloud…'; $('#lockmsg').classList.add('calm');
+  $('#lockmsg').textContent = 'Checking iCloud…';
   let c, handed = false;
   try {
     const response = await cloudCall('cloudRestore');
@@ -4169,7 +4169,7 @@ async function recoverLibrary() {
     cipher = null;
     if (keyring) showLock('device');
     $('#lockmsg').textContent = String(e.message || e);
-  } finally { fields.inert = false; $('#lockmsg').classList.remove('calm'); if (!handed) cloudWorking = false; }
+  } finally { fields.inert = false; if (!handed) cloudWorking = false; }
 }
 
 async function cloudBackup() {
