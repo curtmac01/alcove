@@ -2949,7 +2949,7 @@ async function lockMenu(anchor, n) {
     try {
       const files = await sealNote(n, n, key);
       if (key === vaultC && n.locked && sel === n.id) openLocked = { id:n.id, html, files };
-      renderEditor(); toast('Note and attachments locked. Earlier versions cleared.');
+      renderEditor(); toast(files.length ? 'Note and files locked. Earlier versions cleared. Update Alcove on every device to open these files.' : 'Note locked. Earlier versions cleared.');
     } catch (e) { toast(e.message); }
     return;
   }
@@ -4514,22 +4514,28 @@ const IMPORT_APPS = [['Day One', 'Export as JSON (a zip)'], ['Journey', 'Export 
   ['Notesnook', 'Export as Markdown, or a backup without a password'], ['Simplenote', 'Export notes (a zip)'], ['Standard Notes', 'A decrypted backup'], ['Anything else', 'Markdown, HTML or text files']];
 function importNotes() {
   const list = `<div class="implist">${IMPORT_APPS.map(([a, b]) => `<b>${esc(a)}</b><span>${esc(b)}</span>`).join('')}</div>`;
-  dialog({ title: 'Import Notes', text: 'Export your notes from the other app, then choose the file here. Entries keep their original dates, so they show up in the calendar and in Flashback.', html: list + '<label class="btn primary wide pick">Choose Files…<input type="file" multiple hidden accept=".md,.markdown,.txt,.html,.htm,.zip,.json,.enex,.csv,.nnbackup,.nnbackupz"></label>', ok: null, cancel: 'Cancel', wide: true, onOpen: f => {
+  dialog({ title: 'Import Notes', text: 'Export your notes from the other app, then choose the file here. Entries keep their original dates, so they show up in the calendar and in Flashback.', html: list + '<label><input type="checkbox" id="vaultImport"> Import Markdown, HTML and text into the vault</label><label class="btn primary wide pick">Choose Files…<input type="file" multiple hidden accept=".md,.markdown,.txt,.html,.htm,.zip,.json,.enex,.csv,.nnbackup,.nnbackupz"></label>', ok: null, cancel: 'Cancel', wide: true, onOpen: f => {
     const inp = f.querySelector('input[type=file]');
-    inp.onchange = () => { const fl = [...inp.files]; f.close(); if (fl.length) importFiles(fl); };
+    inp.onchange = () => { const fl = [...inp.files], secure = f.querySelector('#vaultImport').checked; f.close(); if (fl.length) importFiles(fl, secure); };
   } });
 }
-async function importFiles(fl) {
+async function importFiles(fl, secure = false) {
   toast('Importing…');
-  let r; try { r = await runImport(fl); } catch (e) { console.error(e); return toast(e.message || "That file couldn't be imported."); }
+  let r; try { r = await runImport(fl, secure); } catch (e) { console.error(e); return toast(e.message || "That file couldn't be imported."); }
   const saved = await flush(); renderAll();
   if (!saved) return toast('Some imported notes are still waiting to save. Keep Alcove open and check storage.');
   if (r.duplicate) return toast('Already imported. No duplicate notes added.');
-  if (!r.notes) return dialog({ title: 'Nothing Imported', text: r.encrypted ? "That export is locked with the other app's password. Export it again without a password, or as Markdown, and import that instead." : 'No notes were found in those files. Choose Import Notes again to see which files each app makes.', ok: 'OK', cancel: null });
+  const warning = [r.locked || r.encrypted ? (r.locked ? r.locked + ' locked or unreadable notes skipped.' : 'Encrypted content skipped.') + ' Open them in the source app, export readable Markdown separately and select the vault checkbox. Keep the source until you verify the import.' : '',
+    r.cancelled ? 'Protected imports skipped or cancelled. No unlocked copies were made.' : '',
+    r.duplicates ? r.duplicates + ' unchanged notes skipped.' : '',
+    r.revisions ? r.revisions + ' changed source files saved as separate notes. Originals kept.' : '',
+    r.secured ? r.secured + ' imported into the vault. Update Alcove on every device to open protected attachments.' : ''].filter(Boolean).join(' ');
+  if (!r.notes && warning) return dialog({ title:'Nothing Imported', text:warning, ok:'OK',cancel:null });
+  if (!r.notes) return dialog({ title: 'Nothing Imported', text: 'No notes were found in those files. Choose Import Notes again to see which files each app makes.', ok: 'OK', cancel: null });
   const extra = [r.files ? `${r.files} attachment${r.files === 1 ? '' : 's'}` : '', r.notebooks ? `${r.notebooks} notebook${r.notebooks === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
   const skipped = [r.remote ? `${r.remote} online image or PDF link(s) kept as links. Nothing downloaded.` : '',
     r.missing ? `${r.missing} attachment reference(s) could not be matched. Check the original export for missing or duplicate files.` : '',
-    r.large ? `${r.large} attachment(s) exceed the 10 MB limit.` : '', r.locked ? `${r.locked} locked note${r.locked === 1 ? ' was' : 's were'} skipped because the other app keeps them encrypted.` : '', r.encrypted ? 'Part of the export was locked with a password and was skipped.' : ''].filter(Boolean).join(' ');
+    r.large ? `${r.large} attachment(s) exceed the 10 MB limit.` : '', warning].filter(Boolean).join(' ');
   const where = r.rootTitles.length === 1 ? `“${r.rootTitles[0]}”` : r.rootTitles.length === 2 ? r.rootTitles.map(t => `“${t}”`).join(' and ') : `${r.rootTitles.length} new notebooks`;
   const v = await dialog({ title: 'Import Finished', text: `Imported ${r.notes} note${r.notes === 1 ? '' : 's'}${extra ? ' with ' + extra : ''} into ${where}. ${skipped}`.trim(), ok: 'Show Notes', cancel: 'Close' });
   if (v && r.root) { uiState().sideTab = 'notebooks'; setOpen(r.root, true); go({ kind: 'notebook', id: r.root }); }
@@ -4609,7 +4615,42 @@ async function unzip(u8) {
   }
   return out;
 }
-async function runImport(fileList) {
+// Read only the data block. Never execute an imported page or load its resources.
+async function readAlcovePage(src) {
+  if (!/application\/json/i.test(src) && !src.includes('Shared from Alcove')) return null;
+  const template = document.createElement('template');
+  template.innerHTML = src;
+  const node = template.content.querySelector('script#d[type="application/json"]');
+  if (!node && !template.content.querySelector('footer')?.textContent.includes('Shared from Alcove')) return null;
+  let data;
+  try { data = JSON.parse(node.textContent); } catch { throw Error('Invalid Alcove page. Check the original file.'); }
+  if (data?.v !== 1 || !['plain','pw'].includes(data.kind)) throw Error('Unsupported Alcove page.');
+  const validate = o => {
+    if (typeof o?.html !== 'string' || typeof o.title !== 'string') throw Error('Invalid note data.');
+    if (o.exp && Date.now() > o.exp) throw Error('This shared page has expired.');
+    return {title:o.title, html:o.html, protected:data.kind === 'pw'};
+  };
+  if (data.kind === 'plain') return validate(data);
+  if (data.exp && Date.now() > data.exp) throw Error('This shared page has expired.');
+  if (data.iter !== LEAF_ITER || typeof data.ct !== 'string' || data.salt?.length !== 24 || data.iv?.length !== 16)
+    throw Error('Unsupported protected page.');
+  const salt = fromB64(data.salt), iv = fromB64(data.iv), ct = fromB64(data.ct), te = new TextEncoder();
+  if (salt.length !== 16 || iv.length !== 12 || ct.length < 16) throw Error('Damaged protected page.');
+  let opened;
+  const fields = [{id:'pagePassword',label:'Page password',type:'password'}];
+  fields.validate = async v => {
+    try {
+      const base = await crypto.subtle.importKey('raw',te.encode(v.pagePassword),'PBKDF2',false,['deriveKey']);
+      const key = await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:LEAF_ITER},base,{name:'AES-GCM',length:256},false,['decrypt']);
+      const bytes = await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:te.encode(LEAF_AAD)},key,ct);
+      opened = JSON.parse(new TextDecoder().decode(bytes));
+      return null;
+    } catch { return 'Incorrect page password or damaged page.'; }
+  };
+  const ok = await dialog({title:'Import Protected Page', text:'Enter the password used to export this page. Alcove will save the note in your vault.',fields,ok:'Import',cancel:'Skip'});
+  return ok ? validate(opened) : {skip:true};
+}
+async function runImport(fileList, secure = false) {
   const initialCipher = cipher;
   const entries = [];
   for (const f of fileList) {
@@ -4618,14 +4659,36 @@ async function runImport(fileList) {
     else entries.push({ path: f.name, u8 });
   }
   const active = cipher;
+  if (!initialCipher || initialCipher !== active) throw Error('Reopen Alcove to import.');
   const hash = async bytes => b64(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)));
-  const keys = [];
-  for (const e of entries) keys.push(JSON.stringify([e.path,await hash(e.u8)]));
+  const keys = secure ? ['vault'] : [];
+  for (const e of entries) {
+    e.digest = await hash(e.u8);
+    keys.push(JSON.stringify([e.path,e.digest]));
+  }
+  if (secure && entries.some(e => /\.(json|nnbackupz?|enex|csv)$/i.test(e.path) && !/(^|\/)(?:assets|attachments|files)\//i.test(e.path)))
+    throw Error('Vault import accepts readable Markdown, HTML and text exports. Choose those files separately.');
   const batch = await hash(new TextEncoder().encode(JSON.stringify(keys.sort())));
   if (!active || active !== initialCipher || active !== cipher) throw Error('Reopen Alcove to import.');
   const prior = notes().filter(n => n.importBatch === batch);
   if (prior.length && prior.length === prior[0].importCount) return {notes:0,files:0,duplicate:true};
-  return importEntries(entries,batch);
+  const decoder = new TextDecoder();
+  for (const e of entries) {
+    e.protected = secure;
+    if (/\.html?$/i.test(e.path)) {
+      e.page = await readAlcovePage(decoder.decode(e.u8));
+      if (active !== cipher) throw Error('Reopen Alcove to import.');
+      if (e.page?.protected) e.protected = true;
+    } else if (/\.(md|markdown)$/i.test(e.path)) {
+      const {meta} = frontMatter(decoder.decode(e.u8));
+      if (['locked','protected','password_protected','vault'].some(k => /^(true|yes|1|on)$/i.test(meta[k]))) e.protected = true;
+    }
+  }
+  if (active !== cipher) throw Error('Reopen Alcove to import.');
+  if (entries.some(e => e.protected && !e.page?.skip && /\.(md|markdown|html?|txt)$/i.test(e.path)) &&
+      !await ensureVault('Unlock your vault to import protected notes. Cancelling stops this import.')) return {notes:0,cancelled:1};
+  if (active !== cipher) throw Error('Reopen Alcove to import.');
+  return importEntries(entries,batch,secure);
 }
 // Markdown to the editor's HTML. Covers headings, lists, checklists, quotes, code, rules, links, pictures, bold, italic and strikethrough.
 function mdToHTML(md, imgFor, attachment) {
@@ -4742,7 +4805,12 @@ function nnChecklists(html) {
   });
   return d.body.innerHTML;
 }
-async function importEntries(entries,batch) {
+async function importEntries(entries,batch,secure = false) {
+  const initial = cipher, vault = vaultC;
+  const checkSession = () => { if (!initial || cipher !== initial) throw Error('Library locked. Reopen it before importing again.'); };
+  const previous = new Set(), fingerprints = new Set();
+  for (const n of notes()) if (n.importPath) { previous.add(n.importPath); fingerprints.add(n.importKey); }
+  const digest = async value => b64(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))));
   const td = new TextDecoder(), now = Date.now(), r = { notes: 0, files: 0, notebooks: 0, locked: 0, encrypted: false, root: null, rootTitles: [] }, made = [];
   const norm = p => p.replace(/\\/g, '/').replace(/^\.?\//, '');
   const canonical = path => norm(path).normalize('NFC').toLowerCase();
@@ -4754,7 +4822,7 @@ async function importEntries(entries,batch) {
       index.get(k).push(e);
     }
   }
-  r.remote = r.missing = r.large = 0;
+  r.remote = r.missing = r.large = r.duplicates = r.revisions = r.cancelled = r.secured = 0;
   const nbCache = new Map();
   // Each app's notes go into their own notebook, such as “Imported from Day One”.
   const roots = new Map();
@@ -4766,7 +4834,7 @@ async function importEntries(entries,batch) {
   const nbForDirs = (dirs, src = '') => { let parent = rootNb(src), key = src; for (const d of dirs) { key += '/' + d; parent = nbUnder(parent, d, key); } return parent; };
   const SKIPDIR = /^(attachments?|_attachments|assets|media|images|files|resources)$/i;
   const fileOf = e => {
-    if (!e || e.u8.length > MAX_FILE) return null;
+    if (!e || e.protected || e.u8.length > MAX_FILE) return null;
     if (!e.rec) { e.rec = addFileRecord(e.path.split('/').pop(), mimeOf(e.path), e.u8); r.files++; } e.used = true;
     return e.rec;
   };
@@ -4787,13 +4855,21 @@ async function importEntries(entries,batch) {
     const direct = (byPath.get(canonical(parts.join('/'))) || []).filter(sameSource);
     const nested = candidates.filter(e => canonical(e.path) === suffix || canonical(e.path).endsWith('/' + suffix));
     const matches = direct.length ? direct : nested.length ? nested : candidates;
-    if (matches.length !== 1) return null;
+    if (matches.length !== 1 || matches[0].page?.skip || (matches[0].protected && !owner?.protected)) return null;
     if (matches[0].u8.length > MAX_FILE && owner) { r.large++; return null; }
+    if (owner) {
+      const entry = matches[0];
+      owner.links.push([entry.path,entry.digest]);
+      if (!owner.staged.has(entry)) owner.staged.set(entry,addFileRecord(entry.path.split('/').pop(),mimeOf(entry.path),entry.u8,owner));
+      entry.used = true;
+      return owner.staged.get(entry);
+    }
     return fileOf(matches[0]);
   };
-  const addNote = (o, html, nbId) => {
+  const addNote = (o, html, nbId, sealed = null) => {
     html = clean(nnChecklists(html));
     const n = { id: C.uid(), type: 'note', title: String(o.title || 'Untitled').slice(0, 300), html, text: htmlText(html), notebooks: [nbId || rootNb()], tags: (o.tags || []).map(t => tagByName(String(t)).id), color: colorFrom(o.color), favorite: !!o.favorite, pinned: !!o.pinned, locked: false, createdAt: o.created || now, updatedAt: o.updated || o.created || now, deletedAt: null };
+    if (sealed) Object.assign(n,sealed);
     n.tags = [...new Set(n.tags)]; save(n); r.notes++; made.push(n); return n;
   };
   // A journal entry: the first heading becomes the title, otherwise the entry's date does.
@@ -4817,6 +4893,8 @@ async function importEntries(entries,batch) {
   const dirOf = path => norm(path).split('/').slice(0, -1).join('/');
   const tagNames = l => (Array.isArray(l) ? l : []).map(t => typeof t === 'string' ? t : t?.name || t?.title || t?.label).filter(Boolean);
 
+  // Vault-only imports never enter converters that save ordinary records.
+  if (!secure) {
   // 1. Day One: one JSON file per journal, with photos named by their checksum.
   const dayOne = entries.filter(e => { const o = json(e); return o && Array.isArray(o.entries) && o.entries.some(x => x && x.creationDate && ('text' in x || 'richText' in x)); });
   for (const e of dayOne) {
@@ -4947,7 +5025,6 @@ async function importEntries(entries,batch) {
       addNote({ title: ts || 'Untitled', tags: kids(nt, 'tag').map(t => t.textContent.trim()).filter(Boolean), created: dateFrom(kid(nt, 'created')?.textContent), updated: dateFrom(kid(nt, 'updated')?.textContent) }, html, nb);
     }
   }
-  const truthy = v => v === true || /^(true|yes|1)$/i.test(String(v));
   // 9. Backups: JSON from Notesnook, plain or inside an .nnbackupz zip.
   const nn = [];
   for (const e of entries) {
@@ -4975,7 +5052,7 @@ async function importEntries(entries,batch) {
     const tagTitle = id => by.get(id)?.title;
     for (const x of nn.filter(x => x.type === 'note')) {
       const c = (x.contentId && by.get(x.contentId)) || nn.find(y => y.noteId === x.id && (y.type === 'tiptap' || y.type === 'content'));
-      if (x.locked || c?.locked || (c && typeof c.data !== 'string')) { r.locked++; continue; }
+      if (x.locked || x.encrypted || c?.locked || c?.encrypted || (x.contentId && !c) || (c && typeof c.data !== 'string')) { r.locked++; continue; }
       const mine = rel.filter(y => y.toType === 'note' && y.toId === x.id);
       const nbIds = mine.filter(y => y.fromType === 'notebook').map(y => nbMap.get(y.fromId)).filter(Boolean);
       for (const old of x.notebooks || []) { for (const t of old.topics || []) if (nbMap.get(t)) nbIds.push(nbMap.get(t)); if (!old.topics?.length && nbMap.get(old.id)) nbIds.push(nbMap.get(old.id)); }
@@ -4987,8 +5064,11 @@ async function importEntries(entries,batch) {
       if (n && nbIds.length) { n.notebooks = [...new Set(nbIds)]; save(n); }
     }
   }
+  }
+  const truthy = v => /^(true|yes|1)$/i.test(String(v));
   // 10. Markdown, HTML and text files, including Bear's TextBundles. Folders become notebooks under the import notebook.
-  for (const e of entries) {
+  for (const e of [...entries].sort((a,b) => Number(b.protected)-Number(a.protected))) {
+    if (e.page?.skip) { r.cancelled++; continue; }
     if (e.used || !/\.(md|markdown|txt|html?)$/i.test(e.path) || /(^|\/)\.(obsidian|trash)\//.test(norm(e.path))) continue;
     const path = norm(e.path), parts = path.split('/'), file = parts.pop(), base = parts.join('/');
     if (/^assets\/\d+\//.test(path) && entries.some(x => /^Notes\/.*\.md$/.test(x.path))) continue;
@@ -4997,7 +5077,8 @@ async function importEntries(entries,batch) {
     if (parts[0] === 'Notes' && e.zip && entries.some(x => /^assets\//.test(x.path))) parts.shift();
     let dirs = parts.filter(d => !SKIPDIR.test(d) && !/\.(textbundle|textpack|bearnote)$/i.test(d));
     if (e.zip && dirs.length && entries.filter(x => x.zip === e.zip).every(x => norm(x.path).startsWith(parts[0] + '/'))) dirs = dirs.slice(1);
-    const stem = stemOver || file.replace(/\.[^.]+$/, ''), src = td.decode(e.u8);
+    e.files = []; e.links = []; e.staged = new Map();
+    const stem = stemOver || file.replace(/\.[^.]+$/, ''), src = e.page?.html ?? td.decode(e.u8);
     const media = (label, raw, image) => {
       const src = String(raw || '').trim();
       const pdf = /\.pdf(?:[?#]|$)/i.test(src);
@@ -5017,9 +5098,10 @@ async function importEntries(entries,batch) {
             if (bytes.length > MAX_FILE) r.large++;
             else if (bytes.length) {
               const mime = data[1].toLowerCase();
-              const name = mime === 'application/octet-stream' ? label || 'Attachment' : (label || 'Attachment') + '.' + mime.split('/')[1];
-              f = addFileRecord(name, mime === 'application/octet-stream' ? mimeOf(name) : mime, bytes);
-              r.files++;
+              const ext = mime.split('/')[1], suffix = String(label || '').split('.').pop().toLowerCase();
+              const name = mime === 'application/octet-stream' || (label?.includes('.') && (suffix === ext || suffix === 'jpg' && ext === 'jpeg'))
+                ? label || 'Attachment' : (label || 'Attachment') + '.' + ext;
+              f = addFileRecord(name, mime === 'application/octet-stream' ? mimeOf(name) : mime, bytes, e);
             }
           } catch { /* Report unreadable embedded data below. */ }
         }
@@ -5043,8 +5125,8 @@ async function importEntries(entries,batch) {
       d.querySelectorAll('[data-file],[data-note]').forEach(x => { x.removeAttribute('data-file'); x.removeAttribute('data-note'); });
       d.querySelectorAll('script,style,noscript,template').forEach(x => x.remove());
       const h1 = d.body.querySelector('h1'), t = d.querySelector('title')?.textContent?.trim();
-      o.title = t || h1?.textContent.trim() || stem;
-      if (h1 && h1.textContent.trim() === o.title && d.body.firstElementChild === h1) h1.remove();
+      o.title = e.page?.title || t || h1?.textContent.trim() || stem;
+      if (!e.page && h1 && h1.textContent.trim() === o.title && d.body.firstElementChild === h1) h1.remove();
       d.querySelectorAll('img, a[href]').forEach(el => {
         const image = el.tagName === 'IMG';
         const tag = media(image ? el.alt : el.textContent, el.getAttribute(image ? 'src' : 'href'), image);
@@ -5055,12 +5137,31 @@ async function importEntries(entries,batch) {
       html = d.body.innerHTML;
     } else html = src.replace(/\r\n?/g, '\n').split(/\n{2,}/).map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
     e.used = true;
-    addNote(o, html, dirs.length ? nbForDirs(dirs, stemOver ? 'Bear' : '') : rootNb(stemOver ? 'Bear' : ''));
+    const importPath = await digest([path.normalize('NFC'),!!e.protected]);
+    const importKey = await digest([importPath,e.digest,e.links]);
+    checkSession();
+    if (fingerprints.has(importKey)) { e.files = []; e.staged.clear(); r.duplicates++; continue; }
+    if (previous.has(importPath)) r.revisions++;
+    const id = C.uid(), fields = {id,importPath,importKey};
+    html = clean(nnChecklists(html));
+    const refs = new Set(fileRefsIn(html)), files = e.files.filter(f => refs.has(f.id));
+    if (e.protected) {
+      if (!vault || vault !== vaultC) throw Error('Vault locked. Reopen it and retry the import.');
+      const lockbox = await sealVaultBody(vault,id,{html,text:htmlText(html),files});
+      checkSession();
+      if (vault !== vaultC) throw Error('Vault locked. Reopen it and retry the import.');
+      Object.assign(fields,{locked:true,lockbox});
+      html = ''; r.secured++;
+    } else files.forEach(save);
+    r.files += files.length;
+    fingerprints.add(importKey);
+    addNote(o, html, dirs.length ? nbForDirs(dirs, stemOver ? 'Bear' : '') : rootNb(stemOver ? 'Bear' : ''),fields);
+    e.files = []; e.staged.clear();
   }
   // Links between notes, written [[Title]] in Markdown, become note links once every note is in. A link to a note
   // that wasn't imported stays as its text.
   const titled = new Map();
-  for (const n of made) { n.importBatch = batch; n.importCount = made.length; save(n); }
+  if (!r.cancelled && !r.locked && !r.encrypted) for (const n of made) { n.importBatch = batch; n.importCount = made.length; save(n); }
   for (const n of made) { const k = n.title.trim().toLowerCase(); if (!titled.has(k)) titled.set(k, n.id); }
   const plain = h => new DOMParser().parseFromString(h, 'text/html').body.textContent;
   for (const n of made) {

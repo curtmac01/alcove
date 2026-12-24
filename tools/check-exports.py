@@ -28,6 +28,47 @@ await exportNote(l,'md');
 await flush(); await portableZip(alive().filter(n=>!n.locked));await exportNote(n,'html');await saveFile('pw.html',await leafletHTML(n,{pw:'Share-Example-456',exp:0}));await saveFile('pw-locked.html',await leafletHTML(l,{pw:'Share-Example-456',exp:0}));lockVault(true);
 return [l.locked,n.id,l.id,keyring.suite]
 },
+async importPage(){
+  return runImport([new File([captures[3].text],'protected.html'),new File(['Public companion'],'public.md')]);
+},
+async protectedRoundTrip(){
+  const vaultNotes = notes().filter(n=>n.locked);
+  if(vaultNotes.length!==2) throw Error('Missing protected page');
+  const n=vaultNotes.at(-1), d=await openVaultBody(vaultC,n.id,n.lockbox);
+  if(!d.html.includes('Still private') || atob(d.files[0].data)!=='SECRET-FILE-BYTES') throw Error('Page data lost');
+  const file=(name,data)=>new File([data],name);
+  const md=file('locked.md','---\nlocked: true\n---\nPrivateBody\n![cover](cover.png)');
+  const img=file('cover.png',fromB64(window.picture));
+  const a=await runImport([md,img]);
+  if(a.secured!==1 || a.files!==1) throw Error('Locked Markdown import failed');
+  const locked=notes().at(-1), bodyData=await openVaultBody(vaultC,locked.id,locked.lockbox);
+  if(!bodyData.html.includes('PrivateBody') || bodyData.files[0].data!==window.picture || items.has(bodyData.files[0].id)) throw Error('Vault image escaped');
+  const forced=await runImport([file('book.txt','ForcedPrivate')],true);
+  if(forced.secured!==1) throw Error('Vault import option ignored');
+  await flush();
+  const unsealed=JSON.stringify(await verifiedBackupItems({v:1,items:await store.all()},cipher));
+  if(['HiddenMarker','PrivateBody','ForcedPrivate','vault.txt',btoa('SECRET-FILE-BYTES')].some(v=>unsealed.includes(v))) throw Error('Vault data outside lockbox');
+  const basic=await runImport([file('normal.html',captures[1].text)]);
+  const names=fileRefsIn(notes().at(-1).html).map(id=>items.get(id).name);
+  if(basic.files!==2 || names.join()!=='photo.png,paper.pdf') throw Error('Attachment names changed');
+  const x=file('first.md','First version'), y=file('second.md','Second');
+  await runImport([x,y]);
+  const old=notes().at(-2); old.html='<p>Local edit</p>'; save(old);
+  const changed=await runImport([x,file('second.md','Revision')]);
+  if(changed.duplicates!==1 || changed.revisions!==1 || changed.notes!==1 || !old.html.includes('Local edit')) throw Error('Partial import overwrote edits');
+  const partial=await runImport([x]);
+  if(partial.notes || partial.duplicates!==1) throw Error('Duplicate subset');
+  const mixed=await runImport([file('test.nnbackup',JSON.stringify([{id:'1',type:'note',title:'One',locked:true},{id:'2',type:'note',title:'Two',contentId:'3'},{id:'3',type:'content',data:'Readable'}]))]);
+  if(mixed.notes!==1 || mixed.locked!==1) throw Error('Wrong protected Notesnook count');
+  const encrypted=await runImport([file('notes.nnbackup','{"encrypted":true}')]);
+  if(encrypted.notes || !encrypted.encrypted) throw Error('Encrypted backup accepted');
+  const corrupted=fromB64(captures[0].b64); corrupted[55]^=1;
+  let refused=false;
+  try { await runImport([file('damaged.zip',corrupted)]); } catch { refused=true; }
+  if(!refused) throw Error('Damaged ZIP accepted');
+  lockVault();
+  return !vaultC && !openLocked && !body.innerHTML;
+},
 async migration(){
   vaultC=await C.openVault(vaultMeta(),'Vault-Example-456');
   const f=addFileRecord('legacy.txt','text/plain',new Uint8Array([1,2,3]));
@@ -126,6 +167,26 @@ with sync_playwright() as pw:
   assert 'Still private' in a and 'HiddenMarker' in a and 'VisibleMarker' in c
   assert dict(files)=={'photo.png':pic,'paper.pdf':pdf,'vault.txt':base64.b64encode(b'SECRET-FILE-BYTES').decode()}
   print('RESTORE OK, exact files',[(n,len(base64.b64decode(v))) for n,v in files]);q.close()
+  if password:
+   p.evaluate('void (window.importResult=testAPI.importPage())')
+   p.click('#scrim [data-x]')
+   skipped=p.evaluate('window.importResult')
+   assert skipped['notes']==1 and skipped['cancelled']==1
+   p.evaluate('void (window.importResult=testAPI.importPage())')
+   p.fill('#f_pagePassword','wrong')
+   p.click('#scrim .primary')
+   p.wait_for_function('()=>document.querySelector("[data-msg]").textContent.length>0')
+   p.fill('#f_pagePassword','Share-Example-456')
+   p.click('#scrim .primary')
+   p.fill('#f_a','Outer-Example-456')
+   p.click('#scrim .primary')
+   p.wait_for_function('()=>document.querySelector("[data-msg]").textContent.length>0')
+   p.fill('#f_a','Vault-Example-456')
+   p.click('#scrim .primary')
+   retried=p.evaluate('window.importResult')
+   assert retried['secured']==1 and retried['duplicates']==1 and retried['notes']==1
+   assert p.evaluate('testAPI.protectedRoundTrip()')
+   print('Protected imports, attachment names, partial duplicates, Notesnook and CRC checks passed')
   assert p.evaluate('testAPI.migration()')
   if password: assert p.evaluate('testAPI.failSave()')[0]==5
   p.close()
