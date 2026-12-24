@@ -99,7 +99,20 @@ with sync_playwright() as p:
         t.click('#go')
         t.wait_for_function("!document.querySelector('#lockfields').inert && document.querySelector('#lockmsg').textContent.length>0")
         assert not t.evaluate('local.key || local.meta.keyring || Object.keys(local.records).length')
+        # Text on this screen is the same grey as the text above it, never red.
+        assert t.evaluate("getComputedStyle(document.querySelector('#lockmsg')).color === getComputedStyle(document.querySelector('.tagline')).color")
         assert 'cloudEnroll' not in t.evaluate('calls')
+    # Notes edited elsewhere while they load: nothing is kept, it says what to do, and trying again works.
+    t = setup('restore', True)
+    t.evaluate('''data => { window.remote = data; const h = webkit.messageHandlers.folioSync, real = h.postMessage.bind(h); window.moving = true;
+      h.postMessage = async m => { if (window.moving && m.op === 'cloudRecords') { window.moving = false; throw Error('iCloud is still updating. Retry recovery shortly.'); } return real(m); }; }''', library)
+    t.click('#go')
+    t.wait_for_function("/Choose Get Started again/.test(document.querySelector('#lockmsg').textContent)")
+    assert not t.evaluate('local.key || local.meta.keyring || Object.keys(local.records).length')
+    t.click('#go')
+    t.wait_for_function('local.on')
+    assert set(t.evaluate('Object.keys(local.records)')) == set(library['records'])
+    print('Notes changing during setup are explained, and trying again works.')
     print('Ambiguity and delayed Keychain stop fresh setup.')
 
     for collision in [False,True]:
@@ -115,7 +128,7 @@ with sync_playwright() as p:
             assert not t.evaluate('local.on') and t.input_value('#title') == 'A Private Place to Think'
         else:
             t.wait_for_function('local.on')
-            t.wait_for_selector('#cloudNotice[hidden]',state='attached')
+            t.wait_for_selector('#cloudNotice:text("Sync")',state='attached')
         t.evaluate("window.online=false;dispatchEvent(new Event('offline'))")
         t.evaluate("document.querySelector('#cloudNotice').click()")
         t.click('#s_syncoff')

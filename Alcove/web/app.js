@@ -7,7 +7,7 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const PHONE = window.folioPlatform === 'ios';
 const DEV = PHONE ? 'iPhone' : 'Mac';
 const BIO = window.folioBioName || 'Touch ID';
-const OTHER = PHONE ? 'Mac or iPhone' : 'Mac';
+const OTHER = 'other device';
 if (PHONE) document.documentElement.classList.add('phone');
 
 // ---------- icons ----------
@@ -139,6 +139,16 @@ async function ease(limit = 16e6) {
   if (unsaved > limit && !await flush()) throw Error('Some items could not be saved. Check that this device has free storage, then try again.');
 }
 
+// Leaving a note sends its changes to the other devices now, instead of after the pause that groups typing together.
+let edited = false, shownNote = null;
+async function sendEdits() {
+  if (!cipher || !edited || !syncH()) return;
+  edited = false; const active = cipher;
+  await commitBody(); if (!await flush() || cipher !== active) return;
+  edited = false;
+  try { const st = await syncCall('now'); if (cipher === active && cloudCalm && st?.on) cloudState(st); } catch { /* the regular check sends it */ }
+}
+
 // ---------- records that stay on disk ----------
 // Attachments and earlier versions can be far larger than all the notes together, so only their details are kept in
 // memory: a "stub" with everything except a file's data or a version's text. fullItem(id) reads and opens the whole
@@ -219,7 +229,7 @@ let saveFails = 0, retryTimer = null;
 async function flush() {
   clearTimeout(flushTimer); clearTimeout(retryTimer); retryTimer = null;
   if (flushing) await flushing;
-  let error = null;
+  let error = null; const saved = dirty.size > 0;
   flushing = (async () => {
     const ids = [...dirty]; dirty.clear(); unsaved = 0;
     for (const id of ids) {
@@ -237,6 +247,7 @@ async function flush() {
   })();
   try { await flushing; } catch (e) { error ||= e; }
   flushing = null;
+  if (cloudCalm && saved && !error) { cloudNotice('Syncing…', 'Saving to iCloud Drive', true); cloudSoon(3000); }
   if (!error) { if (saveFails) toast('Your changes are saved'); saveFails = 0; setSaving(dirty.size > 0); return dirty.size === 0; }
   console.error(error);
   if (!saveFails++) toast("Alcove couldn't save your latest changes. It keeps trying: " + (error.message || error));
@@ -244,13 +255,13 @@ async function flush() {
   if (cipher) retryTimer = setTimeout(flush, Math.min(60000, 2000 * 2 ** Math.min(saveFails - 1, 5)));
   return false;
 }
-function touch(n) { n.updatedAt = Date.now(); save(n); listEdits.add(n.id); queueList(true); }
+function touch(n) { n.updatedAt = Date.now(); edited = true; save(n); listEdits.add(n.id); queueList(true); }
 // After an edit, a long list changes only the edited rows (see patchList), so typing stays quick with thousands of notes.
 let listQ = null, listFull = false; const listEdits = new Set();
 function queueList(edit) {
   if (!edit) listFull = true;
   clearTimeout(listQ); listQ = setTimeout(() => {
-    if (!cipher) return;
+    if (!cipher || !settings()) return; // locked, or the notes are being read again
     const ids = [...listEdits], full = listFull; listEdits.clear(); listFull = false;
     if (full || !ids.length || !patchList(ids)) renderList();
     renderSide();
@@ -2045,7 +2056,8 @@ function notebookMenu(anchor, id) {
     { label: hasShortcut(id) ? 'Remove from Shortcuts' : 'Add to Shortcuts', act: () => toggleShortcut('notebook', id) },
     '-',
     { label: 'Select Notebooks…', act: () => startPicking(null, id) },
-    ...(pictureH() ? [{ label: 'Download Online Pictures…', act: () => downloadPictures(notesInside([id]).map(n => n.id)) }] : []),
+    ...(notesInside([id]).some(n => !n.locked) ? [{ label: 'Lock Notes…', act: () => lockSeveral(notesInside([id]), true) }] : []),
+    ...(notesInside([id]).some(n => n.locked) ? [{ label: 'Remove Locks…', act: () => lockSeveral(notesInside([id]), false) }] : []),
     { label: 'Move To…', act: () => moveNotebookDialog(id) },
     ...(nb.parentId ? [{ label: 'Move to Top Level', act: () => moveNotebook(id, null) }] : []),
     '-',
@@ -2164,10 +2176,11 @@ function renderPickBar() {
   if (!bar) { bar = document.createElement('div'); bar.id = 'pickbar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Selected notes'); document.body.append(bar); }
   const trash = view.kind === 'trash', some = picking.notes.size + picking.nbs.size > 0, off = some ? '' : ' disabled';
   const every = shown.size > 0 && picking.notes.size === shown.size;
+  const chosen = [...[...picking.notes].map(id => items.get(id)), ...(picking.nbs.size ? notesInside([...picking.nbs]) : [])], allLocked = chosen.length > 0 && chosen.every(n => n?.locked);
   const b = (act, icon, label, cls = '', dis = off) => `<button type="button" data-pick="${act}" class="${cls}"${dis}>${ic(icon, 'currentColor', 17)}<span>${label}</span></button>`;
   bar.innerHTML = `<div class="pickhead"><b aria-live="polite">${some ? pickLabel(picking) + ' selected' : 'Choose notes or notebooks'}</b><button type="button" data-pick="all"${shown.size ? '' : ' disabled'}>${every ? 'Select None' : `Select All ${shown.size || ''}`}</button><button type="button" data-pick="done">Done</button></div><div class="pickacts">`
     + (trash ? b('restore', 'undo', 'Restore') + b('forever', 'trash', 'Delete Forever', 'danger')
-      : b('move', 'folder', 'Move') + b('tag', 'hash', 'Tag') + (pictureH() ? b('pictures', 'dl', 'Pictures') : '') + b('trash', 'trash', 'Delete', 'danger')) + '</div>';
+      : b('move', 'folder', 'Move') + b('tag', 'hash', 'Tag') + (allLocked ? b('unlock', 'unlock', 'Unlock') : b('lock', 'lock', 'Lock')) + b('trash', 'trash', 'Delete', 'danger')) + '</div>';
 }
 document.addEventListener('click', e => {
   const b = e.target.closest?.('#pickbar [data-pick]'); if (!b || !picking || b.disabled) return;
@@ -2184,7 +2197,12 @@ async function bulk(act) {
   // The open note is drawn again, since its notebooks, tags or place may have changed.
   const finish = () => { stopPicking(false); if (sel && !filtered().some(n => n.id === sel)) { sel = null; openLocked = null; } renderAll(); };
   const undoNotes = (list, keys) => { const was = list.map(n => [n.id, Object.fromEntries(keys.map(k => [k, Array.isArray(n[k]) ? [...n[k]] : n[k]]))]); return () => { for (const [id, o] of was) { const n = items.get(id); if (n) { Object.assign(n, o); save(n); } } }; };
-  if (act === 'pictures') { const ids = [...new Set([...ns, ...notesInside(nbs)].map(n => n.id))]; stopPicking(); return downloadPictures(ids); }
+  if (act === 'lock' || act === 'unlock') {
+    const list = [...new Set([...ns, ...notesInside(nbs)])], locked = list.filter(n => n.locked).length;
+    const go = lock => { stopPicking(); lockSeveral(list, lock); };
+    if (!locked || locked === list.length) return go(act === 'lock');
+    return menu($('#pickbar [data-pick=lock]'), [{ label: `Lock ${countOf(list.length - locked, 'Note')}…`, act: () => go(true) }, { label: `Remove Lock From ${countOf(locked, 'Note')}…`, act: () => go(false) }]);
+  }
   if (act === 'move') {
     // Notes need a notebook to go into; notebooks on their own can also move to the top level.
     const opts = [...(ns.length ? [] : [{ value: '', label: 'Top Level' }]), ...notebookChoices(nbs)];
@@ -3095,7 +3113,9 @@ $('#title').addEventListener('input', e => { const n = items.get(sel); if (!n ||
 let blT = null;
 $('#title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); body.focus(); } });
 
-function setSaving(on) { const el = $('#savestate'); if (!el) return; if (saveFails && on !== 'failed' && dirty.size) on = 'failed'; el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : 'Saved'; el.classList.toggle('unsaved', on === 'failed'); }
+function setSaving(on) { const el = $('#savestate'); if (!el) return; if (saveFails && on !== 'failed' && dirty.size) on = 'failed'; el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : savedText(); el.classList.toggle('unsaved', on === 'failed'); }
+// Under a note: Saved. On an iPhone, where the sidebar is out of sight, also whether it has gone on to iCloud.
+const savedText = () => !PHONE ? 'Saved' : cloudCalm ? $('#cloudNotice').textContent : /^(Offline|Sync paused)$/.test($('#cloudNotice').textContent) ? 'Saved · ' + $('#cloudNotice').textContent : 'Saved';
 function renderCrumb() {
   const n = items.get(sel); if (!n) return;
   // The notebook's whole path, so a note in a sub-notebook shows where it sits: Work › Projects › Launch.
@@ -3126,7 +3146,7 @@ $('#crumb').addEventListener('click', crumbClick);
 function renderFoot() {
   const n = items.get(sel); if (!n) return;
   const words = n.locked ? (openLocked ? (htmlText(openLocked.html).match(/\S+/g) || []).length : null) : ((n.text || '').match(/\S+/g) || []).length;
-  $('#edfoot').innerHTML = `${words != null ? `<span>${words} word${words === 1 ? '' : 's'}</span>` : ''}<span>Edited ${esc(rel(n.updatedAt))}</span><span class="ok" title="${n.locked ? 'Locked with your password and your vault password' : 'Locked with your password'}">${ic(n.locked ? 'lock' : 'shield', 'var(--green)', 12)}${n.locked ? 'Vault encrypted' : 'Encrypted'}</span><span id="savestate"${saveFails && dirty.size ? ' class="unsaved"' : ''}>${saveFails && dirty.size ? 'Not saved' : dirty.size || bodyTimer ? 'Saving…' : 'Saved'}</span>`;
+  $('#edfoot').innerHTML = `${words != null ? `<span>${words} word${words === 1 ? '' : 's'}</span>` : ''}<span>Edited ${esc(rel(n.updatedAt))}</span><span class="ok" title="${n.locked ? 'Locked with your password and your vault password' : 'Locked with your password'}">${ic(n.locked ? 'lock' : 'shield', 'var(--green)', 12)}${n.locked ? 'Vault encrypted' : 'Encrypted'}</span><span id="savestate"${saveFails && dirty.size ? ' class="unsaved"' : ''}>${saveFails && dirty.size ? 'Not saved' : dirty.size || bodyTimer ? 'Saving…' : savedText()}</span>`;
 }
 function renderEditorIcons() {
   const n = items.get(sel); if (!n) return;
@@ -3157,6 +3177,7 @@ $('#meta').addEventListener('click', e => {
 });
 
 function renderEditor() {
+  if (shownNote !== sel) { shownNote = sel; void sendEdits(); }
   renderTabs();
   const n = sel && items.get(sel);
   renderPeriodBar(n);
@@ -3214,10 +3235,11 @@ async function loadFiles(html, lookup = fullItem) {
 const noteData = async (id, n) => n?.locked ? noteFile(id, n) : fullItem(id);
 // Commit the sealed copy before removing any ordinary file or history record.
 // fileRefs marks an incomplete migration so a failed write can be retried.
-async function sealNote(n, d, key) {
+async function sealNote(n, d, key, keepDate = false) {
+  const edited = n.updatedAt;
   const hist = all('version').filter(v => v.noteId === n.id);
   const ids = new Set([...fileRefsIn(d.html), ...hist.flatMap(v => v.stub ? v.fileRefs : fileRefsIn(v.html))]);
-  const shared = () => [...items.values()].some(o => o !== n && !hist.includes(o) &&
+  const shared = () => ids.size > 0 && [...items.values()].some(o => o !== n && !hist.includes(o) &&
     [...fileRefsIn(o.html), ...(o.fileRefs || []), ...(o.syncOthers || []).flatMap(v => fileRefsIn(v.html))].some(id => ids.has(id)));
   if (shared() || n.syncOthers?.length) throw Error('Resolve conflicting versions or shared attachments before securing this note.');
   const old = n.lockbox, html = n.html;
@@ -3227,7 +3249,7 @@ async function sealNote(n, d, key) {
       (sel === n.id && loadedId === n.id && !n.locked && clean(body.innerHTML) !== html))
     throw Error('Note changed. Try locking again.');
   Object.assign(n, {lockbox:box, locked:true, html:'', text:'', fileRefs:[...ids]});
-  lockedTitle(n); touch(n);
+  lockedTitle(n); touch(n); if (keepDate) n.updatedAt = edited;
   if (sel === n.id) { openLocked = null; loadedId = null; body.innerHTML = ""; $("#edcontent").classList.add("hidden"); }
   if (!await flush() || items.get(n.id) !== n || n.lockbox !== box) throw Error('Lock incomplete. Check storage and reopen the note.');
   if (shared() || n.syncOthers?.length) throw Error('A shared file changed while locking. Resolve the conflict and reopen.');
@@ -3279,6 +3301,52 @@ $('#edicons').addEventListener('click', async e => {
   else if (act === 'tpl') templateMenu(b, insertTemplate);
   else if (act === 'share') sendCopy(n);
 });
+// Takes a note out of the vault. Its files become ordinary encrypted attachments again.
+async function unsealNote(n, keepDate = false) {
+  const box = n.lockbox, key = vaultC, edited = n.updatedAt, d = await openVaultBody(key, n.id, box);
+  const files = await loadFiles(d.html, id => d.files?.find(x => x.id === id) || fullItem(id));
+  if (!key || vaultC !== key || !n.locked || items.get(n.id) !== n || n.lockbox !== box) return false;
+  const ids = new Map();
+  for (const f of files) { const id = C.uid(); ids.set(f.id, id); save({ ...f, id }); }
+  if (sel === n.id) { loadedId = null; openLocked = null; }
+  n.html = clean(d.html).replace(/data-file="([\w-]+)"/g, (_, id) => 'data-file="' + ids.get(id) + '"'); n.text = d.text; n.locked = false; delete n.lockbox; delete n.fileRefs;
+  touch(n); if (keepDate) n.updatedAt = edited;
+  return true;
+}
+/** Locks or unlocks many notes with one vault password. Each note is finished before the next, so stopping is safe. */
+async function lockSeveral(list, lock) {
+  await commitBody();
+  const todo = list.filter(n => items.get(n.id) === n && !n.deletedAt && !!n.locked !== lock).map(n => n.id), many = countOf(todo.length, 'note');
+  if (!todo.length) return toast(lock ? 'There are no unlocked notes there.' : 'There are no locked notes there.');
+  const them = todo.length === 1 ? 'it' : 'them';
+  if (!await dialog({ title: `${lock ? 'Lock' : 'Remove Lock From'} ${countOf(todo.length, 'Note')}?`, ok: lock ? 'Lock' : 'Remove Lock',
+    text: lock ? `You'll need your vault password to open ${them}. Earlier versions of ${todo.length === 1 ? 'this note' : 'these notes'} are deleted, and Markdown exports leave ${them} out.`
+      : `${todo.length === 1 ? 'It opens' : 'They open'} without your vault password again. Alcove still keeps ${them} encrypted.` })) return;
+  if (!await ensureVault(`Enter your vault password to ${lock ? 'lock' : 'unlock'} ${many}.`)) return;
+  const session = cipher, key = vaultC, failed = [];
+  let done = 0, stopped = false, box = null;
+  void dialog({ title: lock ? 'Locking Notes' : 'Removing Locks', text: `0 of ${todo.length}`, ok: null, cancel: 'Stop', stay: true, onOpen: f => { box = f; f.querySelector('p').setAttribute('role', 'status'); } }).then(() => { stopped = true; });
+  for (const id of todo) {
+    if (stopped || cipher !== session || vaultC !== key) break;
+    const n = items.get(id);
+    armVault(); lastActive = Date.now(); // working isn't being away
+    if (n && !n.deletedAt && !!n.locked !== lock) {
+      try {
+        if (lock) await sealNote(n, n, key, true); else if (!await unsealNote(n, true)) throw Error('Note changed. Try again.');
+        if (unsaved > 16e6 && !await flush()) throw Error('Not saved yet. Check storage.');
+        done++;
+      } catch (e) { failed.push([n.title || 'Untitled', String(e.message || e)]); }
+    }
+    box.querySelector('p').textContent = `${done + failed.length} of ${todo.length}`;
+    await new Promise(r => setTimeout(r)); // lets Stop and the count through
+  }
+  if (cipher !== session) return;
+  const cut = vaultC !== key ? ' The vault locked before the rest.' : '';
+  box.close(); await flush(); loadedId = null; renderAll();
+  const said = `${lock ? 'Locked' : 'Removed the lock from'} ${countOf(done, 'note')}.${cut}`;
+  if (!failed.length) return toast(said);
+  await dialog({ title: `${countOf(failed.length, 'Note')} Couldn't Be ${lock ? 'Locked' : 'Unlocked'}`, html: `<p>${esc(said)}</p><div class="lost"><ul>${failed.slice(0, 200).map(([a, b]) => `<li><b>${esc(a)}</b><span>${esc(b)}</span></li>`).join('')}</ul></div>`, ok: 'OK', cancel: null });
+}
 async function lockMenu(anchor, n) {
   if (!n.locked) {
     await commitBody();
@@ -3297,15 +3365,7 @@ async function lockMenu(anchor, n) {
     { label: 'Remove Lock', act: async () => {
       if (!(await ensureVault('Enter your vault password to remove the lock.'))) return;
       await commitBody();
-      const box = n.lockbox, d = await openVaultBody(vaultC, n.id, box);
-      const files = await loadFiles(d.html, id => d.files?.find(x => x.id === id) || fullItem(id));
-      if (!vaultC || !n.locked || items.get(n.id) !== n || n.lockbox !== box) return;
-      const ids = new Map();
-      for (const f of files) {
-        const id = C.uid(); ids.set(f.id,id); save({...f,id});
-      }
-      loadedId = null;
-      n.html = clean(d.html).replace(/data-file="([\w-]+)"/g, (_, id) => 'data-file="' + ids.get(id) + '"'); n.text = d.text; n.locked = false; delete n.lockbox; delete n.fileRefs; openLocked = null; touch(n); renderEditor(); toast('Lock removed');
+      if (await unsealNote(n)) { renderEditor(); toast('Lock removed'); }
     } }
   ]);
 }
@@ -3888,14 +3948,27 @@ const syncH = () => window.webkit?.messageHandlers?.folioSync;
 async function syncCall(op) { const h = syncH(); if (!h) return null; return h.postMessage({ op }); }
 async function syncStatus() { try { return await syncCall('status'); } catch { return null; } }
 const cloudCall = (op, args = {}) => syncH().postMessage({ op, ...args });
-let cloudWorking = false, nextCloudCheck = Infinity, cloudReason = '';
+let cloudWorking = false, nextCloudCheck = Infinity, cloudReason = '', cloudCalm = false;
+let cloudTimer = null;
+function cloudSoon(ms) { clearTimeout(cloudTimer); cloudTimer = setTimeout(() => void connectLibrary(), ms); }
 // A quiet label at the bottom of the sidebar. `detail` shows on hover, and Settings has the full story.
-function cloudNotice(message, detail = message) {
+function cloudNotice(message, detail = message, quiet = false) {
   const banner = $('#cloudNotice');
+  cloudCalm = quiet; banner.setAttribute('aria-live', quiet ? 'off' : 'polite'); // routine syncing isn't read aloud
   banner.textContent = message; banner.title = detail; banner.setAttribute('aria-label', detail);
   banner.hidden = !message;
+  setSaving(dirty.size > 0 || !!flushing || !!bodyTimer);
   banner.onclick = () => openSettings('data');
 }
+// Notes from another device are still arriving. Sync carries on by itself, so this isn't a problem to report unless it
+// lasts. The list of notes can also arrive just before a note does, which settles in moments.
+let arrivingSince = 0;
+function cloudArriving(reason) {
+  const passing = /^Older cloud record/.test(reason || '');
+  if (!passing && !/^(Waiting for (remaining iCloud records|a complete iCloud inventory|the iCloud keyring|complete, verified iCloud files)|iCloud is still updating)/.test(reason || '')) { arrivingSince = 0; return false; }
+  arrivingSince ||= Date.now(); return Date.now() - arrivingSince < (passing ? 2 : 15) * 60000;
+}
+const showArriving = () => cloudNotice('Syncing…', 'Getting your notes from iCloud. Keep Alcove open.', true);
 function cloudState(st) {
   if (!st?.cloudEnabled && !st?.cloudPending) {
     nextCloudCheck = Infinity;
@@ -3910,9 +3983,11 @@ function cloudState(st) {
   }
   nextCloudCheck = Date.now() + 30000;
   if (!navigator.onLine) cloudNotice('Offline', 'Changes stay on this device until you reconnect.');
+  else if (cloudArriving(st.error)) showArriving();
   else if (st.error) cloudNotice('Sync paused', 'iCloud paused · ' + st.error);
   else if (st.skipped || !st.on) cloudNotice('Sync paused', 'Open Data settings');
-  else cloudNotice('');
+  else if (st.waiting || !st.last) { cloudSoon(2000); cloudNotice('Syncing…', 'Saving to iCloud Drive', true); }
+  else cloudNotice('Synced', 'All notes saved to iCloud Drive', true);
 }
 async function connectLibrary(enroll = false) {
   if (!cipher || !syncH() || cloudWorking || $('#app').classList.contains('hidden')) return;
@@ -3960,7 +4035,9 @@ async function connectLibrary(enroll = false) {
     if (active !== cipher) return;
     const reason = String(e.message || e);
     nextCloudCheck = Date.now() + 60000;
-    cloudReason = reason; cloudNotice('Sync paused', 'iCloud paused · ' + reason);
+    cloudReason = reason;
+    if (cloudArriving(reason)) { nextCloudCheck = Date.now() + 30000; showArriving(); if (enroll) toast('iCloud sync is on. Your notes are on their way.'); return; }
+    cloudNotice('Sync paused', 'iCloud paused · ' + reason);
     if (enroll) toast(reason);
   }
   finally { cloudWorking = false; }
@@ -3971,7 +4048,7 @@ async function connectLibrary(enroll = false) {
 async function combineLibraries() {
   if (cloudWorking || !cipher) return;
   const active = cipher, live = notes().filter(n => !n.deletedAt).length;
-  if (!await dialog({ title: 'Combine Your Notes?', text: `iCloud already has Alcove notes from your ${OTHER}. Alcove can add the ${live} note${live === 1 ? '' : 's'} on this ${DEV} to them, and then both devices have all of them. No notes are deleted, exact copies are kept once, and settings and passwords from your ${OTHER} are used. Keep Alcove open until it finishes.`, ok: 'Combine' }) || active !== cipher) return;
+  if (!await dialog({ title: 'Bring Your Notes Together?', text: `Your other device already has notes in iCloud. This adds the ${live} note${live === 1 ? '' : 's'} on this ${DEV} to them, so every device shows all of your notes. Nothing is deleted. Your settings and any Alcove password will match your other device.`, ok: 'Combine' }) || active !== cipher) return;
   if (!dev.stored && !dev.canPresence) return toast(`Turn on a passcode or password for this ${DEV} first.`);
   cloudWorking = true;
   let box = null, rc = null, stopped = false, done = false, handed = false;
@@ -3981,7 +4058,7 @@ async function combineLibraries() {
     await commitBody(); if (!await flush()) throw Error('Some changes are still waiting to save. Try again.');
     if (!dev.stored && !await devSave(true)) throw Error('Device protection was not set up. Nothing was changed.');
     check();
-    void dialog({ title: 'Combining Notes', text: 'Opening your iCloud notes…', ok: null, cancel: 'Stop', stay: true, onOpen: f => { box = f; f.querySelector('p').setAttribute('role', 'status'); } }).then(() => { stopped = true; });
+    void dialog({ title: 'Bringing Your Notes Together', text: 'Opening your iCloud notes…', ok: null, cancel: 'Stop', stay: true, onOpen: f => { box = f; f.querySelector('p').setAttribute('role', 'status'); } }).then(() => { stopped = true; });
     let raw = active.exportRaw(), key; try { key = C.b64e(raw); } finally { raw.fill(0); }
     const { key: newKey, ring: ringText, token, ids } = await cloudCall('cloudJoin', { key });
     const ring = JSON.parse(ringText);
@@ -3990,8 +4067,8 @@ async function combineLibraries() {
     // Every iCloud record is opened first. Attachments are checked and let go, one batch at a time.
     const theirs = new Map(), whole = backupChecker(1, rc);
     for (let i = 0; i < ids.length;) {
-      say(`Checking your iCloud notes… ${Math.floor(i / ids.length * 100)}%`);
-      const got = await cloudCall('cloudRecords', { token, ids: ids.slice(i, i + 500) }); check();
+      say(`Getting your notes from iCloud… ${i.toLocaleString()} of ${ids.length.toLocaleString()} items. Keep Alcove open.`);
+      const got = await cloudCall('cloudRecords', { token, ids: ids.slice(i, i + 25) }); check(); // small groups, so the count moves while iCloud downloads
       if (!Array.isArray(got) || !got.length) throw Error('iCloud has not finished downloading. Try again in a few minutes.');
       for (const text of got) {
         const id = ids[i++]; if (text == null) continue; // deleted on the other device
@@ -4000,7 +4077,7 @@ async function combineLibraries() {
       }
     }
     await whole.finish();
-    if ([...theirs.values()].some(o => o.type === 'vault') && notes().some(n => n.locked)) throw Error(`Both devices have a private vault. On this ${DEV}, unlock your vault notes (Unlock Note), then try again. Nothing was changed.`);
+    if ([...theirs.values()].some(o => o.type === 'vault') && notes().some(n => n.locked)) throw Error(`Both devices have a private vault. On this ${DEV}, remove the lock from your locked notes, then try again. You can select them all at once. Nothing was changed.`);
     if (!await flush()) throw Error('Some changes are still waiting to save. Try again.');
     const began = performance.now(), { keep, drop } = syncMergePlan(theirs), away = new Set(drop), staged = new Set();
     await store._c('stageClear');
@@ -4065,8 +4142,8 @@ async function recoverLibrary() {
     // fingerprint of each one, and only saves records that still match it.
     const check = backupChecker(1, c);
     for (let i = 0; i < ids.length;) {
-      $('#lockmsg').textContent = `Verifying encrypted notes… ${Math.floor(i / ids.length * 100)}%`;
-      const got = await cloudCall('cloudRecords', { token, ids: ids.slice(i, i + 500) });
+      $('#lockmsg').textContent = `Getting your notes from iCloud… ${i.toLocaleString()} of ${ids.length.toLocaleString()} items. Keep Alcove open.`;
+      const got = await cloudCall('cloudRecords', { token, ids: ids.slice(i, i + 25) }); // small groups, so the count moves
       if (!Array.isArray(got) || !got.length) throw Error('iCloud has not finished downloading this library.');
       for (const text of got) {
         const id = ids[i++]; if (text == null) continue; // deleted on another device
@@ -4091,7 +4168,8 @@ async function recoverLibrary() {
     c?.wipe();
     cipher = null;
     if (keyring) showLock('device');
-    $('#lockmsg').textContent = String(e.message || e);
+    const why = String(e.message || e);
+    $('#lockmsg').textContent = /^(iCloud is still updating|Library is changing)/.test(why) ? 'Your notes changed on another device while they were loading. Choose Get Started again. It will be quicker this time.' : why;
   } finally { fields.inert = false; if (!handed) cloudWorking = false; }
 }
 
@@ -4157,6 +4235,7 @@ addEventListener('offline', () => connectLibrary());
 addEventListener('online', () => connectLibrary());
 addEventListener('focus', () => connectLibrary());
 function syncLine(st) {
+  if (st?.cloudEnabled && cloudArriving(st.error)) return 'Getting your notes from iCloud. Keep Alcove open.';
   if (st?.cloudEnabled && !st.on) return 'iCloud paused. Unlock and retry to reconnect.';
   if (st?.cloudEnabled && st.on && !st.error && !st.skipped) {
     const n = notes().filter(x => !x.deletedAt).length;
@@ -4210,7 +4289,7 @@ async function syncSetup() {
 
 /** The folder holds notes from another device with its own password: open them, then combine both sets. */
 async function syncJoin(remoteKeyring, recs, info) {
-  if (notes().some(n => n.locked)) return dialog({ title: 'Unlock Your Vault Notes First', text: 'That folder already has notes from another device. Before combining them with the notes here, move the notes in your private vault out of it (Unlock Note), then turn on sync again.', ok: 'OK', cancel: null });
+  if (notes().some(n => n.locked)) return dialog({ title: 'Unlock Your Vault Notes First', text: 'That folder already has notes from another device. Before combining them with the notes here, remove the lock from your locked notes, then turn on sync again. You can select them all at once.', ok: 'OK', cancel: null });
   let rc = null;
   const v = await dialog({ title: 'Combine With Your Other Notes?', text: `${recs.length ? `${info.folder} already has ${recs.length} encrypted item${recs.length === 1 ? '' : 's'} from another device.` : `${info.folder} was set up by another device.`} Enter the password you use there. Alcove adds the notes from this ${DEV} to them, and from then on both devices use that password.`,
     fields: Object.assign([{ id: 'pw', label: 'Password on Your Other Device', type: 'password' }], { validate: async v => { try { rc = await C.openKeyring(remoteKeyring, v.pw); return null; } catch (e) { return e.message === 'Wrong password' ? "That password didn't open those notes." : e.message; } } }), ok: 'Combine' });
@@ -5112,17 +5191,6 @@ function picturePlan(ids, known) {
   }
   return { plan, total: plan.reduce((c, [, u]) => c + u.length, 0) };
 }
-async function downloadPictures(ids) {
-  if (!pictureH()) return toast('Update the Alcove app to download pictures.');
-  await commitBody();
-  const session = cipher, { plan, total } = picturePlan(ids);
-  if (!total) return toast('No online pictures to download in these notes.');
-  const hosts = [...new Set(plan.flatMap(([, u]) => u.map(x => new URL(x).hostname)))];
-  const ok = await dialog({ title: `Download ${total} Picture${total === 1 ? '' : 's'}?`, text: `These notes link to pictures on the internet. Alcove will contact ${hosts.slice(0, 3).join(', ')}${hosts.length > 3 ? ` and ${hosts.length - 3} more site${hosts.length === 4 ? '' : 's'}` : ''} to download them, then keep them encrypted inside your notes. Those sites can see that your device asked for them.`, ok: 'Download', cancel: 'Not Now' });
-  if (!ok || cipher !== session) return;
-  const r = await fetchPictures(plan, null); if (!r) return;
-  toast(`${r.done} picture${r.done === 1 ? '' : 's'} downloaded.${r.left ? ` ${r.left} ${r.stopped ? "weren't" : "couldn't be"} downloaded and stay as links.` : ''}`);
-}
 // Downloads a plan's pictures into their notes, showing progress. Answers null if Alcove locked meanwhile.
 async function fetchPictures(plan, known) {
   const h = pictureH(), session = cipher, total = plan.reduce((c, [, u]) => c + u.length, 0);
@@ -5134,11 +5202,12 @@ async function fetchPictures(plan, known) {
   const left = () => { if (document.hidden) away++; };
   document.addEventListener('visibilitychange', left);
   const get = async url => {
-    for (let n = 0; ; n++) {
+    for (let n = 0, again = true; ; n++) {
       const before = away;
       try { return await Promise.race([h.postMessage({ url }), stop]); }
       catch (e) {
-        if (n === 3 || stopped || cipher !== session || before === away && !document.hidden) throw e;
+        if (n === 3 || stopped || cipher !== session) throw e;
+        if (before === away && !document.hidden) { if (!again) throw e; again = false; await Promise.race([new Promise(r => setTimeout(r, 1000)), stop]); if (stopped) throw e; } // one more try for a passing fault
         while (document.hidden && !stopped && cipher === session) await new Promise(r => setTimeout(r, 250));
       }
     }
@@ -5196,20 +5265,20 @@ const IMPORT_APPS = [['Day One', 'Export as JSON (a zip)'], ['Journey', 'Export 
   ['Notesnook', 'Export as Markdown, or a backup without a password'], ['Simplenote', 'Export notes (a zip)'], ['Standard Notes', 'A decrypted backup'], ['Anything else', 'Markdown, HTML or text files']];
 function importNotes() {
   const list = `<div class="implist">${IMPORT_APPS.map(([a, b]) => `<b>${esc(a)}</b><span>${esc(b)}</span>`).join('')}</div>`;
-  dialog({ title: 'Import Notes', text: 'Export your notes from the other app, then choose the file here. Entries keep their original dates, so they show up in the calendar and in Flashback.', html: list + '<label class="chk"><input type="checkbox" id="vaultImport"> Import Markdown, HTML and text into the vault</label>' + (pictureH() ? '<label class="chk"><input type="checkbox" id="netPictures" checked> Download online pictures</label><p class="hint">Alcove contacts the websites your notes link to and keeps the pictures encrypted in your notes. Vault notes keep their links.</p>' : '') + '<label class="btn primary wide pick">Choose Files…<input type="file" multiple hidden accept=".md,.markdown,.txt,.html,.htm,.zip,.json,.enex,.csv,.nnbackup,.nnbackupz"></label>', ok: null, cancel: 'Cancel', wide: true, onOpen: f => {
+  dialog({ title: 'Import Notes', text: 'Export your notes from the other app, then choose the file here. Entries keep their original dates, so they show up in the calendar and in Flashback.', html: list + (pictureH() ? '<label class="chk"><input type="checkbox" id="netPictures" checked> Download online pictures</label><p class="hint">Alcove contacts the websites your notes link to and keeps the pictures encrypted in your notes.</p>' : '') + '<label class="btn primary wide pick">Choose Files…<input type="file" multiple hidden accept=".md,.markdown,.txt,.html,.htm,.zip,.json,.enex,.csv,.nnbackup,.nnbackupz"></label>', ok: null, cancel: 'Cancel', wide: true, onOpen: f => {
     const inp = f.querySelector('input[type=file]');
-    inp.onchange = () => { const fl = [...inp.files], secure = f.querySelector('#vaultImport').checked, pictures = !!f.querySelector('#netPictures')?.checked; f.close(); if (fl.length) importFiles(fl, secure, pictures); };
+    inp.onchange = () => { const fl = [...inp.files], pictures = !!f.querySelector('#netPictures')?.checked; f.close(); if (fl.length) importFiles(fl, pictures); };
   } });
 }
-async function importFiles(fl, secure = false, pictures = !!pictureH()) {
+async function importFiles(fl, pictures = !!pictureH()) {
   const busy = toast('Importing…', null, true);
-  let r; try { r = await runImport(fl, secure); } catch (e) { console.error(e); if (cipher) renderAll(); return toast(e.message || "That file couldn't be imported."); }
+  let r; try { r = await runImport(fl); } catch (e) { console.error(e); if (cipher) renderAll(); return toast(e.message || "That file couldn't be imported."); }
   finally { busy.remove(); }
   const saved = await flush(); renderAll();
   if (!saved) return toast('Some imported notes are still waiting to save. Keep Alcove open and check storage.');
   if (r.stopped) return toast('Import cancelled. Nothing was added.');
   if (r.duplicate) return toast('Already imported. No duplicate notes added.');
-  const warning = [r.locked || r.encrypted ? (r.locked ? r.locked + ' locked or unreadable notes skipped.' : 'Encrypted content skipped.') + ' Open them in the source app, export readable Markdown separately and select the vault checkbox. Keep the source until you verify the import.' : '',
+  const warning = [r.locked || r.encrypted ? (r.locked ? r.locked + ' locked or unreadable notes skipped.' : 'Encrypted content skipped.') + ' Open them in the source app, export them as readable Markdown and import that. You can lock them here afterwards. Keep the source until you verify the import.' : '',
     r.cancelled ? 'Protected imports skipped or cancelled. No unlocked copies were made.' : '',
     r.duplicates ? r.duplicates + ' unchanged notes skipped.' : '',
     r.revisions ? r.revisions + ' changed source files saved as separate notes. Originals kept.' : '',
@@ -5221,24 +5290,21 @@ async function importFiles(fl, secure = false, pictures = !!pictureH()) {
   const where = r.rootTitles.length === 1 ? `“${r.rootTitles[0]}”` : r.rootTitles.length === 2 ? r.rootTitles.map(t => `“${t}”`).join(' and ') : `${r.rootTitles.length} new notebooks`;
   // Pictures come first, so there is one summary at the end and it says what happened.
   const online = () => pictureH() ? picturePlan(r.pictureNotes, r.pictureURLs) : { plan: [], total: 0 };
-  let done = 0, left = online().total, stopped = false, more = pictures && left > 0, v;
-  do {
-    if (more) {
-      const got = await fetchPictures(online().plan, r.pictureURLs); if (!got) return;
-      done += got.done; left = got.left; stopped = got.stopped; more = false;
-      if (!await flush()) return toast('Some imported notes are still waiting to save. Keep Alcove open and check storage.');
-    }
-    const kept = r.remote - r.pictures + (pictureH() ? 0 : r.pictures);
-    const lines = [`Imported ${count(r.notes, 'note')}${extra ? ' with ' + extra : ''} into ${where}.`,
-      done ? `${count(done, 'online picture')} downloaded.` : '',
-      left ? `${count(left, 'online picture')} ${!pictures && !done ? (left === 1 ? 'stays as a link.' : 'stay as links.') : `${stopped ? (left === 1 ? "wasn't" : "weren't") : "couldn't be"} downloaded and ${left === 1 ? 'stays as a link.' : 'stay as links.'}`}` : '',
-      kept ? `${count(kept, pictureH() ? 'other online picture or PDF' : 'online picture or PDF', pictureH() ? 'other online pictures or PDFs' : 'online pictures or PDFs')} ${kept === 1 ? 'stays as a link.' : 'stay as links.'}` : '',
-      r.large ? `${r.large} attachment(s) exceed the ${megabytes(MAX_FILE)} limit and stay in your export.` : '',
-      r.left ? `${r.left} audio or video file(s) left out, as you chose.` : '', warning].filter(Boolean);
-    const lost = r.lost.length ? `<details class="lost"><summary>${count(r.lost.length, 'attachment')} couldn't be matched</summary><ul>${r.lost.slice(0, 200).map(([note, file, why]) => `<li><b>${esc(note)}</b><span>${esc(file)}: ${why}</span></li>`).join('')}${r.lost.length > 200 ? `<li>and ${r.lost.length - 200} more</li>` : ''}</ul></details>` : '';
-    v = await dialog({ title: 'Import Finished', html: lines.map(l => `<p>${esc(l)}</p>`).join('') + (left ? `<button type="button" class="btn" data-again>${stopped || !pictures && !done ? 'Download Pictures' : 'Try Again'}</button>` : '') + lost, ok: 'Show Notes', cancel: 'Close',
-      onOpen: f => { const b = f.querySelector('[data-again]'); if (b) b.onclick = () => { more = true; f.close(); }; } });
-  } while (more);
+  let done = 0, left = online().total, stopped = false;
+  if (pictures && left > 0) {
+    const got = await fetchPictures(online().plan, r.pictureURLs); if (!got) return;
+    ({ done, left, stopped } = got);
+    if (!await flush()) return toast('Some imported notes are still waiting to save. Keep Alcove open and check storage.');
+  }
+  const kept = r.remote - r.pictures + (pictureH() ? 0 : r.pictures);
+  const lines = [`Imported ${count(r.notes, 'note')}${extra ? ' with ' + extra : ''} into ${where}.`,
+    done ? `${count(done, 'online picture')} downloaded.` : '',
+    left ? `${count(left, 'online picture')} ${!pictures && !done ? (left === 1 ? 'stays as a link.' : 'stay as links.') : `${stopped ? (left === 1 ? "wasn't" : "weren't") : "couldn't be"} downloaded and ${left === 1 ? 'stays as a link.' : 'stay as links.'}`}` : '',
+    kept ? `${count(kept, pictureH() ? 'other online picture or PDF' : 'online picture or PDF', pictureH() ? 'other online pictures or PDFs' : 'online pictures or PDFs')} ${kept === 1 ? 'stays as a link.' : 'stay as links.'}` : '',
+    r.large ? `${r.large} attachment(s) exceed the ${megabytes(MAX_FILE)} limit and stay in your export.` : '',
+    r.left ? `${r.left} audio or video file(s) left out, as you chose.` : '', warning].filter(Boolean);
+  const lost = r.lost.length ? `<details class="lost"><summary>${count(r.lost.length, 'attachment')} couldn't be matched</summary><ul>${r.lost.slice(0, 200).map(([note, file, why]) => `<li><b>${esc(note)}</b><span>${esc(file)}: ${why}</span></li>`).join('')}${r.lost.length > 200 ? `<li>and ${r.lost.length - 200} more</li>` : ''}</ul></details>` : '';
+  const v = await dialog({ title: 'Import Finished', html: lines.map(l => `<p>${esc(l)}</p>`).join('') + lost, ok: 'Show Notes', cancel: 'Close' });
   if (v && r.root) { uiState().sideTab = 'notebooks'; setOpen(r.root, true); await go({ kind: 'notebook', id: r.root }); }
 }
 const isZip = u8 => u8.length > 4 && u8[0] === 0x50 && u8[1] === 0x4b && u8[2] === 0x03 && u8[3] === 0x04;
@@ -6299,7 +6365,7 @@ $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
 $('#menu').innerHTML = ic('menu', 'currentColor', 18); $('#back').innerHTML = ic('back', 'currentColor', 18); $('#searchico').innerHTML = ic('search', 'currentColor', 15);
 $('#setbtn').onclick = () => { $('#app').classList.remove('sideopen'); openSettings(); };
 $('#menu').onclick = () => $('#app').classList.toggle('sideopen');
-$('#back').onclick = async () => { if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); };
+$('#back').onclick = async () => { if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); void sendEdits(); };
 // What Option and a letter type on a US Mac keyboard. When Option and a letter type something else (an @ on a German
 // keyboard, ł on a Polish one), the person is typing, so in a text field the Option shortcuts stand aside.
 const US_OPTION = { KeyP: 'π', KeyO: 'ø', KeyN: 'Dead', KeyL: '¬', KeyD: '∂', KeyT: '†', KeyW: '∑', KeyC: 'ç', KeyF: 'ƒ' };
@@ -6343,6 +6409,7 @@ window.folioFlush = async () => { if (cipher) { await commitBody(); await flush(
 addEventListener('pagehide', () => { if (cipher) { commitBody().then(flush); keepStart(); } });
 // Coming back to Alcove on a new day opens the start note, as if Alcove had just been opened.
 addEventListener('focus', () => { if (cipher) startNote(true); });
+addEventListener('blur', () => { if (cipher) void commitBody().then(sendEdits); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && cipher) startNote(true); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && cipher) { commitBody().then(flush); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden) keepSettingsPlace(); });

@@ -36,6 +36,9 @@ final class SyncEngine {
     #if ALCOVE_CLOUD
     private var cloudBusy = false
     private var pendingBatch: (RecoveryBatch, Data, String)?
+    private var arrivals: NSMetadataQuery?
+    private var arrivalObservers: [NSObjectProtocol] = []
+    private var arrivalPending = false
     #endif
     /// A folder picked in the Open panel that sync hasn't started with yet.
     private var candidate: URL?
@@ -213,6 +216,7 @@ final class SyncEngine {
         defaults.removeObject(forKey: Self.libraryKey)
         try? db.setMeta("cloud.pending", "false")
         cloudAccount = nil
+        stopArrivals()
         #endif
         timer?.invalidate()
         timer = nil
@@ -241,6 +245,9 @@ final class SyncEngine {
     // MARK: Running a pass
 
     private func startTimer() {
+        #if ALCOVE_CLOUD
+        if cloudAccount != nil { watchArrivals() }
+        #endif
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.syncNow(nil) }
     }

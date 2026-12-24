@@ -523,7 +523,24 @@ extension SyncEngine {
         guard let ring = remote["v"] as? String, let t = remote["t"] as? NSNumber else {
             throw cloudError("Waiting for the library keyring.")
         }
-        return RecoveryBatch(folder: folder, ring: ring, time: t.int64Value, expected: expected)
+        let batch = RecoveryBatch(folder: folder, ring: ring, time: t.int64Value, expected: expected)
+        // Ask iCloud for every record now, so they download together. Reading alone fetches one small file at a time.
+        let records = folder.appendingPathComponent("records", isDirectory: true), ids = batch.ids
+        DispatchQueue.global(qos: .userInitiated).async {
+            for id in ids { try? FileManager.default.startDownloadingUbiquitousItem(at: records.appendingPathComponent(Self.fileName(for: id))) }
+        }
+        return batch
+    }
+
+    /// An iPhone that turns its screen off pauses Alcove, and the download with it. Called on the main queue for each
+    /// step, and the screen goes back to normal a few minutes after the last one.
+    private func keepScreenOn(_ on: Bool = true) {
+        #if os(iOS)
+        screenHold += 1
+        let hold = screenHold
+        UIApplication.shared.isIdleTimerDisabled = on
+        if on { DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak self] in if self?.screenHold == hold { self?.keepScreenOn(false) } } }
+        #endif
     }
 
     /// One authenticated record at exactly the time the inventory lists, or nil if it was deleted.
@@ -544,6 +561,7 @@ extension SyncEngine {
               let ids = body["ids"] as? [String], root == nil else {
             reply(nil, "Recovery expired. Try again."); return
         }
+        keepScreenOn()
         queue.async {
             do {
                 try self.checkAccount(saved)
@@ -559,7 +577,49 @@ extension SyncEngine {
                     }
                 }
                 DispatchQueue.main.async { reply(out, nil) }
-            } catch { DispatchQueue.main.async { reply(nil, error.localizedDescription) } }
+            } catch { DispatchQueue.main.async { self.keepScreenOn(false); reply(nil, error.localizedDescription) } }
+        }
+    }
+
+    /// iCloud says when a file from another device arrives, so its changes show in moments instead of at the next
+    /// 30-second check. The check stays, in case iCloud says nothing. Main thread.
+    func watchArrivals() {
+        guard arrivals == nil else { return }
+        let query = NSMetadataQuery()
+        query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
+        query.predicate = NSPredicate(format: "%K LIKE '*.json'", NSMetadataItemFSNameKey)
+        query.notificationBatchingInterval = 0.5
+        arrivalObservers = [NSNotification.Name.NSMetadataQueryDidFinishGathering, .NSMetadataQueryDidUpdate].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: query, queue: .main) { [weak self] note in
+                self?.arrived((note.userInfo?[NSMetadataQueryUpdateAddedItemsKey] as? [NSMetadataItem] ?? [])
+                    + (note.userInfo?[NSMetadataQueryUpdateChangedItemsKey] as? [NSMetadataItem] ?? []))
+            }
+        }
+        arrivals = query
+        query.start()
+    }
+
+    func stopArrivals() {
+        arrivals?.stop()
+        arrivals = nil
+        arrivalObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        arrivalObservers = []
+    }
+
+    private func arrived(_ items: [NSMetadataItem]) {
+        // This device's own files are reported too while they upload. Those need nothing.
+        let theirs = items.filter { $0.value(forAttribute: NSMetadataUbiquitousItemIsUploadingKey) as? Bool != true
+            && $0.value(forAttribute: NSMetadataUbiquitousItemIsUploadedKey) as? Bool != false }
+        guard !theirs.isEmpty else { return }
+        for item in theirs where item.value(forAttribute: NSMetadataUbiquitousItemDownloadingStatusKey) as? String != NSMetadataUbiquitousItemDownloadingStatusCurrent {
+            if let url = item.value(forAttribute: NSMetadataItemURLKey) as? URL { try? FileManager.default.startDownloadingUbiquitousItem(at: url) }
+        }
+        // Reports come in bursts: one pass for each, without putting it off again and again.
+        guard !arrivalPending else { return }
+        arrivalPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.arrivalPending = false
+            self?.syncNow(nil)
         }
     }
 
@@ -603,6 +663,7 @@ extension SyncEngine {
             }
             DispatchQueue.main.async {
                 self.cloudBusy = false
+                self.keepScreenOn(false)
                 switch result {
                 case .success:
                     self.defaults.set(saved, forKey: Self.accountKey)

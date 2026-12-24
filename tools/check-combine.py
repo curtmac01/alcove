@@ -29,7 +29,7 @@ window.webkit = {messageHandlers:{
     throw Error('Unknown store call: ' + op);
   }},
   folioSync:{postMessage: async m => {
-    const status = () => ({cloudSetup:true, cloudAvailable:true, cloudPending:false, cloudEnabled:!!disk.enabled, on:!!window.on, folder:'iCloud Drive/Alcove', waiting:window.waiting || 0, last:Date.now()});
+    const status = () => ({cloudSetup:true, cloudAvailable:true, cloudPending:false, cloudEnabled:!!disk.enabled, on:!!window.on, folder:'iCloud Drive/Alcove', waiting:window.waiting || 0, last:Date.now(), ...(window.problem ? {error:window.problem} : {})});
     if (m.op === 'status') return status();
     calls.push(m.op);
     if (m.op === 'cloudEnroll') { if (icloud && icloud.key !== m.key) return {other:true}; disk.enabled = window.on = true; return status(); }
@@ -42,13 +42,14 @@ window.webkit = {messageHandlers:{
     }
     if (m.op === 'cloudResume') { if (m.key !== icloud.key) throw Error('Wrong key'); window.on = true; return status(); }
     if (m.op === 'cloudBackup') return 'Alcove 2026-01-02 03.04.05';
+    if (m.op === 'now') return status();
     if (m.op === 'off') { disk.enabled = window.on = false; return status(); }
     throw Error('Unexpected ' + m.op);
   }}
 }};
 '''
 API = '''
-window.qa = {C, items, all, notes, save, removeItem, flush, blankNote, addFileRecord, fileTag, fullItem, openSettings, tagByName, snapshot, lock, ready: () => !!cipher,
+window.qa = {C, items, all, notes, save, removeItem, flush, blankNote, addFileRecord, fileTag, fullItem, select, openSettings, tagByName, snapshot, lock, ready: () => !!cipher,
   vault: async () => { const v = await C.createVault('Vault-Example-456'); save({id:C.uid(), type:'vault', ...v.meta}); vaultC = v.cipher; }};
 '''
 
@@ -103,7 +104,7 @@ with sync_playwright() as pw:
         p.evaluate("document.querySelector('#cloudNotice').click()")
         p.click('#s_cloud')
         p.click('.dlg .btn.primary')
-        p.wait_for_selector('text=Combine Your Notes?')
+        p.wait_for_selector('text=Bring Your Notes Together?')
 
     titles = "qa.notes().filter(n => !n.example).map(n => n.title).filter(t => /^(mac|phone|both)/.test(t)).sort()"
     phone_lib = library(['phone one', 'phone two'])
@@ -128,6 +129,60 @@ with sync_playwright() as pw:
         assert len(p.evaluate(titles)) == 5
         assert p.locator('text=failed integrity').count() == 0
         until(p, 'window.on === true')
+        # A quiet label says when everything is saved, and when it isn't yet.
+        label = "document.querySelector('#cloudNotice').textContent"
+        until(p, label + " === 'Synced'")
+        # The app looks every few seconds. Coming back online makes it look now.
+        look = "dispatchEvent(new Event('online'))"
+        for change, shown in (("window.waiting = 2", 'Syncing…'), ("window.waiting = 0", 'Synced'),
+                              ("window.problem = 'Waiting for remaining iCloud records.'", 'Syncing…'),
+                              ("window.problem = 'Different library detected.'", 'Sync paused'), ("window.problem = ''", 'Synced')):
+            p.evaluate(change + '; ' + look)
+            until(p, label + f" === '{shown}'")
+            p.evaluate('id => qa.select(id)', p.evaluate('qa.notes()[0].id'))
+            if 'Waiting for' in change:
+                # If it never finishes, it stops looking routine.
+                p.evaluate("window.realNow = Date.now; Date.now = () => realNow() + 16 * 60000; " + look)
+                until(p, label + " === 'Sync paused'")
+                p.evaluate("Date.now = realNow; window.problem = ''; " + look)
+                until(p, label + " === 'Synced'")
+                continue
+            foot = 'Saved' if not phone else 'Saved · Sync paused' if shown == 'Sync paused' else shown
+            until(p, f"document.querySelector('#savestate').textContent === '{foot}'")
+        # Leaving an edited note sends it at once, already saved. Reading one sends nothing.
+        ids = p.evaluate("qa.notes().filter(n => /^(mac|phone)/.test(n.title)).map(n => n.id)")
+        sent = "calls.filter(c => c === 'now').length"
+        p.evaluate('id => qa.select(id)', ids[0])
+        p.wait_for_timeout(300)
+        before = p.evaluate(sent)
+        p.evaluate('id => qa.select(id)', ids[1])
+        p.wait_for_timeout(300)
+        assert p.evaluate(sent) == before
+        was = p.evaluate('id => disk.records[id]', ids[1])
+        p.evaluate("window.states = []; new MutationObserver(() => { const s = document.querySelector('#savestate')?.textContent; if (s && states.at(-1) !== s) states.push(s); }).observe(document.querySelector('#edfoot'), {childList:true, subtree:true, characterData:true})")
+        p.click('#body')
+        p.keyboard.type('fresh words')
+        # The iPhone says it under the note. The Mac says it beside Settings, and only Saved under the note.
+        want = ['Saving…', 'Syncing…', 'Synced'] if phone else ['Saving…', 'Saved']
+        until(p, f"states.at(-1) === '{want[-1]}'", 8)
+        seen = p.evaluate('states')
+        assert set(seen) == set(want) and seen[-len(want):] == want, seen
+        until(p, label + " === 'Synced'", 8)
+        if os.environ.get('SHOTS'):
+            p.screenshot(path=os.environ['SHOTS'] + ('/phone' if phone else '/mac') + '-note-synced.png')
+        p.keyboard.type(' and more')
+        if phone:
+            p.tap('#back')
+        else:
+            p.evaluate('id => qa.select(id)', ids[2])
+        until(p, sent + f' === {before + 1}', 1)
+        assert p.evaluate('id => disk.records[id]', ids[1]) != was
+        if os.environ.get('SHOTS'):
+            if phone:
+                p.evaluate("document.querySelector('#app').classList.remove('editing')")
+                p.tap('#menu')
+                p.wait_for_timeout(400)
+            p.screenshot(path=os.environ['SHOTS'] + ('/phone' if phone else '/mac') + '-synced.png')
         p.evaluate("qa.openSettings('data')")
         p.wait_for_selector('text=all saved to iCloud Drive/Alcove')
         p.evaluate('window.waiting = 1234')
