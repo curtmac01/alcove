@@ -258,7 +258,7 @@ function queueList(edit) {
 }
 
 // ---------- sanitizing ----------
-const PUR = { ALLOWED_TAGS: ['p', 'div', 'br', 'h1', 'h2', 'h3', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'a', 'hr', 'span', 'img'], ALLOWED_ATTR: ['href', 'data-checked', 'data-open', 'data-folded', 'class', 'data-note', 'data-file', 'alt'], ALLOW_DATA_ATTR: false };
+const PUR = { ALLOWED_TAGS: ['p', 'div', 'br', 'h1', 'h2', 'h3', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'a', 'hr', 'span', 'img', 'mark', 'table', 'thead', 'tbody', 'tr', 'th', 'td'], ALLOWED_ATTR: ['href', 'data-checked', 'data-open', 'data-folded', 'class', 'data-note', 'data-file', 'alt'], ALLOW_DATA_ATTR: false };
 const REF_ID = /^[\w-]{6,64}$/;
 if (window.DOMPurify) {
   // Pictures are kept only as references to an encrypted attachment; their data is filled in when shown, never stored in the note.
@@ -281,6 +281,8 @@ if (window.DOMPurify) {
     }
   });
 }
+// Many web pages and emails use tables only for layout. Pasting keeps a table when it has header cells, as real ones do.
+const cleanPaste = html => clean(html).replace(/<table>(?:(?!<th>)[\s\S])*?<\/table>/g, m => m.replace(/<\/tr>/g, '<br>').replace(/<\/td>/g, ' ').replace(/<\/?(?:table|thead|tbody|tr|td)>/g, ''));
 function clean(html) {
   if (window.DOMPurify) return DOMPurify.sanitize(html || '', PUR);
   const t = new DOMParser().parseFromString(html || '', 'text/html').body.textContent || '';
@@ -1778,7 +1780,7 @@ function templateList() {
   return alive().filter(n => !n.locked && (t ? n.notebooks.includes(t) : !n.daily && !n.period)).sort(byTitle);
 }
 function htmlText(html) {
-  return new DOMParser().parseFromString(html.replace(/<\/(p|li|h[1-6]|blockquote|pre|div)>|<br\s*\/?>/gi, '$&\n'), 'text/html').body.textContent.replace(/\n{3,}/g, '\n\n').trim();
+  return new DOMParser().parseFromString(html.replace(/<\/(p|li|h[1-6]|blockquote|pre|div|tr)>|<br\s*\/?>/gi, '$&\n').replace(/<\/t[dh]>/gi, '$&\t'), 'text/html').body.textContent.replace(/\n{3,}/g, '\n\n').trim();
 }
 // Template variables: {{title}}, {{date}}, {{date:FORMAT}}, {{time}}, {{time:FORMAT}}, {{weekstart:FORMAT}}, {{weekend:FORMAT}} and day names like {{monday:FORMAT}}.
 function fillTemplate(src, ctx = {}) {
@@ -2927,7 +2929,7 @@ body.addEventListener('paste', e => {
   const files = [...(e.clipboardData.files || [])];
   if (files.length) return attachFiles(files);
   const html = e.clipboardData.getData('text/html'), text = e.clipboardData.getData('text/plain');
-  if (html) document.execCommand('insertHTML', false, clean(html)); else document.execCommand('insertText', false, text);
+  if (html) document.execCommand('insertHTML', false, cleanPaste(html)); else document.execCommand('insertText', false, text);
   setTimeout(() => hydrate(), 0);
 });
 body.addEventListener('dragover', e => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
@@ -3337,6 +3339,12 @@ function toMD(html, paths = new Map()) {
       else if (t === 'B' || t === 'STRONG') o += '**' + inner() + '**';
       else if (t === 'I' || t === 'EM') o += '_' + inner() + '_';
       else if (t === 'S' || t === 'DEL' || t === 'STRIKE') o += '~~' + inner() + '~~';
+      else if (t === 'MARK') o += '==' + inner() + '==';
+      else if (t === 'TABLE') {
+        const rows = [...c.querySelectorAll('tr')].map(r => [...r.children].map(x => walk(x).trim().replace(/\s*\n+\s*/g, ' ').replace(/\|/g, '\\|'))), wide = Math.max(0, ...rows.map(r => r.length));
+        const line = r => '| ' + Array.from({ length: wide }, (_, k) => r[k] || ' ').join(' | ') + ' |\n';
+        if (rows.length) o += '\n' + line(rows[0]) + '|' + ' --- |'.repeat(wide) + '\n' + rows.slice(1).map(line).join('') + '\n';
+      }
       else if (t === 'CODE') o += '`' + c.textContent + '`';
       else if (t === 'PRE') o += '\n```\n' + c.textContent.replace(/\n$/, '') + '\n```\n\n';
       else if (t === 'BLOCKQUOTE') o += inner().trim().split('\n').map(l => '> ' + l).join('\n') + '\n\n';
@@ -3406,6 +3414,7 @@ ul.checklist li[data-checked=true]{color:var(--ink2);text-decoration:line-throug
 .box input{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--fill);color:var(--ink);outline:none}.box input:focus{border-color:var(--blue)}
 .box button{margin-top:10px;width:100%;font:inherit;font-weight:600;padding:10px;border:0;border-radius:9px;background:var(--blue);color:#fff;cursor:pointer}.box button:disabled{opacity:.6}
 .err{color:#f2455f!important;margin-top:10px!important}.exp{color:var(--ink2);font-size:13px;margin-top:32px}
+table{border-collapse:collapse;margin:14px 0;display:block;overflow-x:auto}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}mark{background:#fff0a0;color:#1d1d1f}
 footer{max-width:720px;margin:0 auto;padding:0 24px 40px;color:var(--ink2);font-size:12px}`;
 const b64 = C.b64e;
 async function leafletHTML(n, { pw, exp }) {
@@ -5278,26 +5287,49 @@ async function runImport(fileList, secure = false) {
   if (active !== cipher) throw Error('Reopen Alcove to import.');
   return importEntries(entries,batch,secure);
 }
-// Markdown to the editor's HTML. Covers headings, lists, checklists, quotes, code, rules, links, pictures, bold, italic and strikethrough.
-function mdToHTML(md, imgFor, attachment) {
-  const lines = String(md).replace(/\r\n?/g, '\n').split('\n'), out = [];
+// Markdown to the editor's HTML. Covers headings, lists, checklists, quotes, code, rules, links, pictures, tables, bold, italic,
+// strikethrough and highlights, and what Obsidian adds: [[links]], ![[embeds]], callouts, footnotes, comments and block names.
+// Links to notes become markers that importEntries resolves once every note is in. `tags` collects #tags found in the text.
+const noteMark = (to, label) => `\uE000${esc(to)}\uE001${esc(label)}\uE002`;
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+function mdToHTML(md, imgFor, attachment, tags) {
+  const lines = String(md).replace(/\r\n?/g, '\n').split('\n'), out = [], feet = [];
+  // A cell can hold a pipe when it's written \\| or sits inside a link or code.
+  const cells = l => {
+    const row = l.trim().replace(/\\\||\[\[[^\]]*\]\]|`[^`]*`/g, m => m.replace(/\\?\|/g, '\uE003')).replace(/^\||\|$/g, '');
+    return row.split('|').map(c => c.trim().replace(/\uE003/g, '\\|'));
+  };
+  const linkTo = (raw, embed) => {
+    const [to, ...rest] = raw.split(/\\?\|/).map(x => x.trim()), alias = rest.join('|'), file = to.split('#')[0];
+    if (embed && imgFor && (MEDIA_FILE.test(file) || /\.(zip|csv|txt|json)$/i.test(file))) return imgFor('', file);
+    if (!embed && attachment && MEDIA_FILE.test(file)) return attachment(alias || file.split('/').pop(), file) ?? esc(alias || to);
+    const label = (embed && /^\d+(x\d+)?$/.test(alias) ? '' : alias) || (file ? to.replace(/^.*\/(?=[^#]*(#|$))/, '') : to.slice(1)).replace(/\.md(?=#|$)/i, '').replace(/#\^?/g, ' > ');
+    return file ? noteMark(to, label) : esc(label);
+  };
   const fmt = s => {
     const ph = [], hold = h => `\u0000${ph.push(h) - 1}\u0000`;
     s = s.replace(/`([^`]+)`/g, (m, c) => hold(`<code>${esc(c)}</code>`));
+    s = s.replace(/(!?)\[\[([^\]\n]+)\]\]/g, (m, embed, to) => hold(linkTo(to, !!embed)));
+    s = s.replace(/%%([^%\n]+)%%/g, (m, c) => `_${c.trim()}_`).replace(/\s\^[a-z0-9]{6}$/, '');
     s = s.replace(/\\([\\`*_{}[\]()#+\-.!~|>=<])/g, (m, c) => hold(esc(c)));
     // Handle angle-bracket destinations, spaces, a title, and filenames with parentheses.
     const destination = u => u.trim().replace(/^<(.+)>$/, '$1').replace(/\\([() ])/g, '$1');
-    s = s.replace(/!\[\[([^\]]+)\]\]/g, (m, src) => hold(imgFor ? imgFor('', src.split('|')[0]) : esc(src)));
     s = s.replace(/(!?)\[([^\]]*)\]\(\s*(<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))*?)(?:\s+["'][^"'\n]*["'])?\s*\)/g, (m, img, label, raw) => {
       const src = destination(raw);
-      if (img) return hold(imgFor ? imgFor(label, src) : esc(label));
+      if (img) return hold(imgFor ? imgFor(label.replace(/\|\d+(x\d+)?$/, ''), src) : esc(label));
+      if (/^(?![a-z][a-z0-9+.-]*:)[^?]*\.md(#.*)?$/i.test(src)) { let to = src; try { to = decodeURIComponent(src); } catch { /* a plain percent sign */ } return hold(noteMark(to, label)); }
       const tag = attachment?.(label, src);
       return hold(tag ?? (/^(https?:|mailto:)/i.test(src) ? `<a href="${esc(src)}">${esc(label)}</a>` : esc(label)));
     });
+    if (tags) for (const m of s.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu)) {
+      const tag = m[1].replace(/^\/+|\/+$/g, '');
+      if (/[\p{L}_]/u.test(tag) && !/^(?=.*\d)(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(tag)) tags.add(tag); // not #12, and not a color such as #a1b2c3
+    }
+    s = s.replace(/\[\^([^\]\s]+)\]/g, '[$1]');
     s = esc(s)
       .replace(/\*\*(?=\S)(.+?)\*\*|__(?=\S)(.+?)__/g, (m, a, b) => `<b>${a ?? b}</b>`)
       .replace(/(^|[^*\w])\*(?=\S)([^*]+?)\*(?!\w)/g, '$1<i>$2</i>').replace(/(^|[^_\w])_(?=\S)([^_]+?)_(?!\w)/g, '$1<i>$2</i>')
-      .replace(/~~(?=\S)(.+?)~~/g, '<s>$1</s>').replace(/==(?=\S)(.+?)==/g, '$1').replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (m, a, b) => `\uE000${a}\uE001${b || a}\uE002`);
+      .replace(/~~(?=\S)(.+?)~~/g, '<s>$1</s>').replace(/==(?=[^\s=])(.+?)==/g, '<mark>$1</mark>');
     return s.replace(/\u0000(\d+)\u0000/g, (m, k) => ph[+k]);
   };
   const LI = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
@@ -5309,7 +5341,19 @@ function mdToHTML(md, imgFor, attachment) {
     const h = l.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
     if (h) { const k = Math.min(3, h[1].length); out.push(`<h${k}>${fmt(h[2])}</h${k}>`); i++; continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out.push('<hr>'); i++; continue; }
-    if (/^\s*>/.test(l)) { const q = []; while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, '')); out.push(`<blockquote>${mdToHTML(q.join('\n'), imgFor, attachment) || '<br>'}</blockquote>`); continue; }
+    if (/^\s*%%\s*$/.test(l)) { i++; continue; } // the edges of a comment block; its text stays in the note
+    const foot = l.match(/^\[\^([^\]\s]+)\]:\s*(.*)$/);
+    if (foot) { let text = foot[2]; i++; while (i < lines.length && /^\s{2,}\S/.test(lines[i])) text += ' ' + lines[i++].trim(); feet.push(`<p>[${esc(foot[1])}] ${fmt(text)}</p>`); continue; }
+    if (l.includes('|') && i + 1 < lines.length && lines[i + 1].includes('|') && TABLE_RULE.test(lines[i + 1])) {
+      const head = cells(l), rows = []; i += 2;
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) rows.push(cells(lines[i++]));
+      const row = (r, tag) => `<tr>${head.map((_, k) => `<${tag}>${fmt(r[k] || '') || '<br>'}</${tag}>`).join('')}</tr>`;
+      out.push(`<table><thead>${row(head, 'th')}</thead><tbody>${rows.map(r => row(r, 'td')).join('')}</tbody></table>`); continue;
+    }
+    if (/^\s*>/.test(l)) { const q = []; while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ''));
+      const call = q[0].match(/^\[!([\w-]+)(?:\|[^\]]*)?\][+-]?\s*(.*)$/); // a callout: its title in bold, then its text
+      if (call) q.splice(0, 1, `**${call[2].trim() || call[1][0].toUpperCase() + call[1].slice(1).toLowerCase()}**`, '');
+      out.push(`<blockquote>${mdToHTML(q.join('\n'), imgFor, attachment, tags) || '<br>'}</blockquote>`); continue; }
     if (LI.test(l)) {
       const its = [];
       while (i < lines.length) {
@@ -5335,9 +5379,11 @@ function mdToHTML(md, imgFor, attachment) {
       continue;
     }
     const para = [];
-    while (i < lines.length && lines[i].trim() && !LI.test(lines[i]) && !/^(#{1,6})\s|^\s*>|^\s*(`{3,}|~{3,})/.test(lines[i])) para.push(fmt(lines[i++].replace(/\s+$/, '')));
+    while (i < lines.length && lines[i].trim() && !LI.test(lines[i]) && !/^(#{1,6})\s|^\s*>|^\s*(`{3,}|~{3,})|^\[\^[^\]\s]+\]:|^\s*%%\s*$/.test(lines[i]) && !(para.length && lines[i].includes('|') && TABLE_RULE.test(lines[i + 1] || '') && lines[i + 1].includes('|'))) para.push(fmt(lines[i++].replace(/\s+$/, '')));
     if (para.length) out.push(`<p>${para.join('<br>')}</p>`); else i++;
   }
+  if (feet.length) out.push('<hr>', ...feet);
+  if (/^<table>/.test(out[out.length - 1] || '')) out.push('<p><br></p>'); // somewhere to type below it
   return out.join('');
 }
 function frontMatter(src) {
@@ -5682,6 +5728,13 @@ async function importEntries(entries,batch,secure = false) {
     }
     return soles.get(zip);
   };
+  // Only Obsidian writes #tags in the text of a note, so they're read just from exports that look like a vault.
+  const vaults = new Map();
+  const obsidian = e => {
+    if (!vaults.has(e.source)) vaults.set(e.source, entries.some(x => x.source === e.source && (/(^|\/)\.obsidian\//.test(norm(x.path)) || /\.(md|markdown)$/i.test(x.path) && x.u8 && /\[\[[^\]\n]+\]\]/.test(td.decode(x.u8)))));
+    return vaults.get(e.source);
+  };
+  const madeFrom = []; // [path without its extension, note id], for links that name a file or folder
   // 10. Markdown, HTML and text files, including Bear's TextBundles. Folders become notebooks under the import notebook.
   for (const e of [...entries].sort((a,b) => Number(b.protected)-Number(a.protected))) {
     if (e.page?.skip) { r.cancelled++; continue; }
@@ -5737,7 +5790,9 @@ async function importEntries(entries,batch,secure = false) {
       o = { title: meta.title || stem, tags, color: meta.color, favorite: truthy(meta.favorite), pinned: truthy(meta.pinned), created: dateFrom(meta.created_at || meta.created || meta.date), updated: dateFrom(meta.updated_at || meta.updated || meta.modified) };
       let mdb = md; const h1 = mdb.match(/^\s*#\s+(.+)\s*\n/);
       if (h1 && (!meta.title || h1[1].trim() === String(meta.title).trim())) { if (!meta.title) o.title = h1[1].trim(); mdb = mdb.slice(h1[0].length); }
-      html = mdToHTML(mdb, imgFor, attachment);
+      const found = obsidian(e) ? new Set() : null;
+      html = mdToHTML(mdb, imgFor, attachment, found);
+      if (found) { const have = new Set(tags.map(x => String(x).replace(/^#/, '').toLowerCase())); o.tags = [...tags.map(x => String(x).replace(/^#/, '')), ...[...found].filter(x => !have.has(x.toLowerCase()))]; }
     } else if (/\.html?$/i.test(file)) {
       const d = new DOMParser().parseFromString(src, 'text/html');
       d.querySelectorAll('[data-file],[data-note]').forEach(x => { x.removeAttribute('data-file'); x.removeAttribute('data-note'); });
@@ -5776,6 +5831,7 @@ async function importEntries(entries,batch,secure = false) {
     fingerprints.add(importKey);
     const added = addNote(o, html, dirs.length ? nbForDirs(dirs, stemOver ? 'Bear' : '') : rootNb(stemOver ? 'Bear' : ''),fields);
     if (e.pictures && !e.protected) r.pictureNotes.push(added.id);
+    madeFrom.push([canonical(e.path).replace(/\.[^.\/]+$/, ''), added.id]);
     e.files = []; e.staged.clear();
   }
   // Links between notes, written [[Title]] in Markdown, become note links once every note is in. A link to a note
@@ -5784,10 +5840,17 @@ async function importEntries(entries,batch,secure = false) {
   if (!r.cancelled && !r.locked && !r.encrypted) for (const n of made) { n.importBatch = batch; n.importCount = made.length; save(n); }
   for (const n of made) { const k = n.title.trim().toLowerCase(); if (!titled.has(k)) titled.set(k, n.id); }
   const plain = h => new DOMParser().parseFromString(h, 'text/html').body.textContent;
+  // A link can name a file, part of its path, or a note's title. The file's own name wins, as it does in Obsidian.
+  const byFile = new Map();
+  for (const [path, id] of madeFrom) { const bits = path.split('/'); for (let k = bits.length - 1; k >= 0; k--) { const key = bits.slice(k).join('/'); if (!byFile.has(key)) byFile.set(key, id); } }
+  const noteFor = to => {
+    const name = canonical(to.split('#')[0].trim()).replace(/^(\.\.?\/)+/, '').replace(/\.md$/, '');
+    return byFile.get(name) || titled.get(name) || (name.includes('/') ? titled.get(name.split('/').pop()) : null);
+  };
   for (const n of made) {
     if (!n.html.includes('\uE000')) continue;
     n.html = n.html.replace(/\uE000([^\uE001]*)\uE001([^\uE002]*)\uE002/g, (m, to, label) => {
-      const id = titled.get(plain(to).split('#')[0].trim().toLowerCase());
+      const id = noteFor(plain(to));
       return id ? `<a class="wikilink" data-note="${esc(id)}">${label}</a>` : label;
     });
     n.text = htmlText(n.html); save(n);
