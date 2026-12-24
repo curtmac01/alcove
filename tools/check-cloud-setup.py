@@ -115,7 +115,7 @@ with sync_playwright() as p:
             assert not t.evaluate('local.on') and t.input_value('#title') == 'A Private Place to Think'
         else:
             t.wait_for_function('local.on')
-            t.wait_for_selector('#cloudNotice[hidden]',state='attached')
+            t.wait_for_selector('#cloudNotice:text("Sync")',state='attached')
         t.evaluate("window.online=false;dispatchEvent(new Event('offline'))")
         t.evaluate("document.querySelector('#cloudNotice').click()")
         t.click('#s_syncoff')

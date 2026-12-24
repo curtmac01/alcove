@@ -103,7 +103,7 @@ with sync_playwright() as pw:
         p.evaluate("document.querySelector('#cloudNotice').click()")
         p.click('#s_cloud')
         p.click('.dlg .btn.primary')
-        p.wait_for_selector('text=Combine Your Notes?')
+        p.wait_for_selector('text=Bring Your Notes Together?')
 
     titles = "qa.notes().filter(n => !n.example).map(n => n.title).filter(t => /^(mac|phone|both)/.test(t)).sort()"
     phone_lib = library(['phone one', 'phone two'])
@@ -128,6 +128,19 @@ with sync_playwright() as pw:
         assert len(p.evaluate(titles)) == 5
         assert p.locator('text=failed integrity').count() == 0
         until(p, 'window.on === true')
+        # A quiet label says when everything is saved, and when it isn't yet.
+        label = "document.querySelector('#cloudNotice').textContent"
+        until(p, label + " === 'Synced'")
+        p.evaluate("window.waiting = 2; const n = qa.notes()[0]; n.title += ' '; qa.save(n); void qa.flush()")
+        until(p, label + " === 'Syncing…'", 25)
+        p.evaluate('window.waiting = 0')
+        until(p, label + " === 'Synced'", 25)
+        if os.environ.get('SHOTS'):
+            if phone:
+                p.evaluate("document.querySelector('#app').classList.remove('editing')")
+                p.tap('#menu')
+                p.wait_for_timeout(400)
+            p.screenshot(path=os.environ['SHOTS'] + ('/phone' if phone else '/mac') + '-synced.png')
         p.evaluate("qa.openSettings('data')")
         p.wait_for_selector('text=all saved to iCloud Drive/Alcove')
         p.evaluate('window.waiting = 1234')

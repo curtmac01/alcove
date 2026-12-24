@@ -264,7 +264,7 @@ with sync_playwright() as pw:
             books = lambda tag, names: {f'{tag}/{tag} {i}.md': f'![rw-book-cover](https://covers.example/{tag}/{x})\n\n[site](https://example.org/about)' for i, x in enumerate(names)}
             text = lambda: p.inner_text('.dlg')
 
-            # On: one summary at the end, the reason for each file that wasn't found, and another try for failures.
+            # On: one summary at the end, the reason for each file that wasn't found, and one quiet retry for failures.
             md = books('On', ['one', 'two.jpg', 'fail.png', 'page'])
             md.update({'On/Files.md': '![[gone.png]]\n\n![](same.png)\n\n[paper](https://example.org/a.pdf)', 'On/a/same.png': b'1', 'On/b/same.png': b'2'})
             run('on', md)
@@ -278,27 +278,20 @@ with sync_playwright() as pw:
             assert 'gone.png: not in the export' in t and 'same.png: more than one file has this name' in t and 'Files' in t, t
             assert p.evaluate("(() => { const d = document.querySelector('.dlg'); return d.scrollWidth <= d.clientWidth; })()")
             r = p.evaluate("[asked.length, qa.all('file').length, qa.notes().filter(n => /<img data-file/.test(n.html)).length, " + left + ", qa.notes().filter(n => n.html.includes('example.org/about')).length]")
-            assert r == [4, 2, 2, 2, 4], r
+            assert r == [5, 2, 2, 2, 4], r  # the failure was tried once more
             if os.environ.get('SHOTS'):
                 p.screenshot(path=os.environ['SHOTS'] + ('/phone' if phone else '/mac') + '-done.png')
-            p.evaluate("mode = 'fixed'")
-            p.click('[data-again]')
-            p.wait_for_selector('text=3 online pictures downloaded.')
-            assert "1 online picture couldn't be downloaded and stays as a link." in text(), text()
-            assert p.evaluate('asked.length') == 6
+            assert not p.locator('.dlg .btn', has_text='Again').count()
             p.click('.dlg [data-x]')
 
-            # Off: no site is contacted, and it can still be done from the summary.
+            # Off: no site is contacted.
             p.evaluate("mode = ''; asked.length = 0")
             run('off', books('Off', ['a', 'b']), on=False)
             p.wait_for_selector('text=Import Finished')
             assert '2 online pictures stay as links.' in text() and p.evaluate('asked.length') == 0, text()
-            p.click('[data-again]')
-            p.wait_for_selector('text=2 online pictures downloaded.')
-            assert not p.locator('[data-again]').count()
             p.click('.dlg [data-x]')
 
-            # Stop: Escape and a tap outside don't stop it, the button does, and what's left can be continued.
+            # Stop: Escape and a tap outside don't stop it, the button does.
             p.evaluate("mode = 'hold'; asked.length = 0")
             run('stop', books('Stop', list('abcdef')))
             p.wait_for_selector('text=0 of 6')
@@ -312,9 +305,6 @@ with sync_playwright() as pw:
                 p.screenshot(path=os.environ['SHOTS'] + ('/phone' if phone else '/mac') + '-progress.png')
             p.click('.dlg [data-x]')
             p.wait_for_selector("text=5 online pictures weren't downloaded and stay as links.")
-            p.evaluate("mode = ''")
-            p.click('[data-again]')
-            p.wait_for_selector('text=6 online pictures downloaded.')
             p.click('.dlg [data-x]')
 
             # Leaving the app ends a download on an iPhone. It's tried again on return.
@@ -328,18 +318,6 @@ with sync_playwright() as pw:
             p.wait_for_selector('text=1 online picture downloaded.')
             assert p.evaluate('asked.length') == 2
             p.click('.dlg [data-x]')
-
-            if not phone:
-                # Later, from the selection bar.
-                run('later', books('Later', ['a', 'b']), on=False)
-                p.wait_for_selector('text=Import Finished')
-                p.click('.dlg [data-x]')
-                p.evaluate("qa.go({kind:'notes'}).then(() => qa.startPicking())")
-                p.click('[data-pick=all]')
-                p.click('[data-pick=pictures]')
-                p.wait_for_selector('text=Download 3 Pictures?')
-                p.click('.dlg .btn.primary')
-                p.wait_for_selector("text=2 pictures downloaded. 1 couldn't be downloaded")
 
             # Locking part way leaves the note with its link and no summary behind the lock screen.
             p.evaluate("mode = 'hold'; waiting.length = 0")

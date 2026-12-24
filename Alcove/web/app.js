@@ -7,7 +7,7 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const PHONE = window.folioPlatform === 'ios';
 const DEV = PHONE ? 'iPhone' : 'Mac';
 const BIO = window.folioBioName || 'Touch ID';
-const OTHER = PHONE ? 'Mac or iPhone' : 'Mac';
+const OTHER = 'other device';
 if (PHONE) document.documentElement.classList.add('phone');
 
 // ---------- icons ----------
@@ -219,7 +219,7 @@ let saveFails = 0, retryTimer = null;
 async function flush() {
   clearTimeout(flushTimer); clearTimeout(retryTimer); retryTimer = null;
   if (flushing) await flushing;
-  let error = null;
+  let error = null; const saved = dirty.size > 0;
   flushing = (async () => {
     const ids = [...dirty]; dirty.clear(); unsaved = 0;
     for (const id of ids) {
@@ -237,6 +237,7 @@ async function flush() {
   })();
   try { await flushing; } catch (e) { error ||= e; }
   flushing = null;
+  if (cloudCalm && saved) nextCloudCheck = Math.min(nextCloudCheck, Date.now() + 2000);
   if (!error) { if (saveFails) toast('Your changes are saved'); saveFails = 0; setSaving(dirty.size > 0); return dirty.size === 0; }
   console.error(error);
   if (!saveFails++) toast("Alcove couldn't save your latest changes. It keeps trying: " + (error.message || error));
@@ -250,7 +251,7 @@ let listQ = null, listFull = false; const listEdits = new Set();
 function queueList(edit) {
   if (!edit) listFull = true;
   clearTimeout(listQ); listQ = setTimeout(() => {
-    if (!cipher) return;
+    if (!cipher || !settings()) return; // locked, or the notes are being read again
     const ids = [...listEdits], full = listFull; listEdits.clear(); listFull = false;
     if (full || !ids.length || !patchList(ids)) renderList();
     renderSide();
@@ -2045,7 +2046,6 @@ function notebookMenu(anchor, id) {
     { label: hasShortcut(id) ? 'Remove from Shortcuts' : 'Add to Shortcuts', act: () => toggleShortcut('notebook', id) },
     '-',
     { label: 'Select Notebooks…', act: () => startPicking(null, id) },
-    ...(pictureH() ? [{ label: 'Download Online Pictures…', act: () => downloadPictures(notesInside([id]).map(n => n.id)) }] : []),
     ...(notesInside([id]).some(n => !n.locked) ? [{ label: 'Lock Notes…', act: () => lockSeveral(notesInside([id]), true) }] : []),
     ...(notesInside([id]).some(n => n.locked) ? [{ label: 'Remove Locks…', act: () => lockSeveral(notesInside([id]), false) }] : []),
     { label: 'Move To…', act: () => moveNotebookDialog(id) },
@@ -2170,7 +2170,7 @@ function renderPickBar() {
   const b = (act, icon, label, cls = '', dis = off) => `<button type="button" data-pick="${act}" class="${cls}"${dis}>${ic(icon, 'currentColor', 17)}<span>${label}</span></button>`;
   bar.innerHTML = `<div class="pickhead"><b aria-live="polite">${some ? pickLabel(picking) + ' selected' : 'Choose notes or notebooks'}</b><button type="button" data-pick="all"${shown.size ? '' : ' disabled'}>${every ? 'Select None' : `Select All ${shown.size || ''}`}</button><button type="button" data-pick="done">Done</button></div><div class="pickacts">`
     + (trash ? b('restore', 'undo', 'Restore') + b('forever', 'trash', 'Delete Forever', 'danger')
-      : b('move', 'folder', 'Move') + b('tag', 'hash', 'Tag') + (allLocked ? b('unlock', 'unlock', 'Unlock') : b('lock', 'lock', 'Lock')) + (pictureH() ? b('pictures', 'dl', 'Pictures') : '') + b('trash', 'trash', 'Delete', 'danger')) + '</div>';
+      : b('move', 'folder', 'Move') + b('tag', 'hash', 'Tag') + (allLocked ? b('unlock', 'unlock', 'Unlock') : b('lock', 'lock', 'Lock')) + b('trash', 'trash', 'Delete', 'danger')) + '</div>';
 }
 document.addEventListener('click', e => {
   const b = e.target.closest?.('#pickbar [data-pick]'); if (!b || !picking || b.disabled) return;
@@ -2187,7 +2187,6 @@ async function bulk(act) {
   // The open note is drawn again, since its notebooks, tags or place may have changed.
   const finish = () => { stopPicking(false); if (sel && !filtered().some(n => n.id === sel)) { sel = null; openLocked = null; } renderAll(); };
   const undoNotes = (list, keys) => { const was = list.map(n => [n.id, Object.fromEntries(keys.map(k => [k, Array.isArray(n[k]) ? [...n[k]] : n[k]]))]); return () => { for (const [id, o] of was) { const n = items.get(id); if (n) { Object.assign(n, o); save(n); } } }; };
-  if (act === 'pictures') { const ids = [...new Set([...ns, ...notesInside(nbs)].map(n => n.id))]; stopPicking(); return downloadPictures(ids); }
   if (act === 'lock' || act === 'unlock') {
     const list = [...new Set([...ns, ...notesInside(nbs)])], locked = list.filter(n => n.locked).length;
     const go = lock => { stopPicking(); lockSeveral(list, lock); };
@@ -3936,10 +3935,11 @@ const syncH = () => window.webkit?.messageHandlers?.folioSync;
 async function syncCall(op) { const h = syncH(); if (!h) return null; return h.postMessage({ op }); }
 async function syncStatus() { try { return await syncCall('status'); } catch { return null; } }
 const cloudCall = (op, args = {}) => syncH().postMessage({ op, ...args });
-let cloudWorking = false, nextCloudCheck = Infinity, cloudReason = '';
+let cloudWorking = false, nextCloudCheck = Infinity, cloudReason = '', cloudCalm = false;
 // A quiet label at the bottom of the sidebar. `detail` shows on hover, and Settings has the full story.
-function cloudNotice(message, detail = message) {
+function cloudNotice(message, detail = message, quiet = false) {
   const banner = $('#cloudNotice');
+  cloudCalm = quiet; banner.setAttribute('aria-live', quiet ? 'off' : 'polite'); // routine syncing isn't read aloud
   banner.textContent = message; banner.title = detail; banner.setAttribute('aria-label', detail);
   banner.hidden = !message;
   banner.onclick = () => openSettings('data');
@@ -3960,7 +3960,8 @@ function cloudState(st) {
   if (!navigator.onLine) cloudNotice('Offline', 'Changes stay on this device until you reconnect.');
   else if (st.error) cloudNotice('Sync paused', 'iCloud paused · ' + st.error);
   else if (st.skipped || !st.on) cloudNotice('Sync paused', 'Open Data settings');
-  else cloudNotice('');
+  else if (st.waiting || !st.last) { nextCloudCheck = Date.now() + 3000; cloudNotice('Syncing…', 'Saving to iCloud Drive', true); }
+  else cloudNotice('Synced', 'All notes saved to iCloud Drive', true);
 }
 async function connectLibrary(enroll = false) {
   if (!cipher || !syncH() || cloudWorking || $('#app').classList.contains('hidden')) return;
@@ -4019,7 +4020,7 @@ async function connectLibrary(enroll = false) {
 async function combineLibraries() {
   if (cloudWorking || !cipher) return;
   const active = cipher, live = notes().filter(n => !n.deletedAt).length;
-  if (!await dialog({ title: 'Combine Your Notes?', text: `iCloud already has Alcove notes from your ${OTHER}. Alcove can add the ${live} note${live === 1 ? '' : 's'} on this ${DEV} to them, and then both devices have all of them. No notes are deleted, exact copies are kept once, and settings and passwords from your ${OTHER} are used. Keep Alcove open until it finishes.`, ok: 'Combine' }) || active !== cipher) return;
+  if (!await dialog({ title: 'Bring Your Notes Together?', text: `Your other device already has notes in iCloud. This adds the ${live} note${live === 1 ? '' : 's'} on this ${DEV} to them, so every device shows all of your notes. Nothing is deleted. Your settings and any Alcove password will match your other device.`, ok: 'Combine' }) || active !== cipher) return;
   if (!dev.stored && !dev.canPresence) return toast(`Turn on a passcode or password for this ${DEV} first.`);
   cloudWorking = true;
   let box = null, rc = null, stopped = false, done = false, handed = false;
@@ -4029,7 +4030,7 @@ async function combineLibraries() {
     await commitBody(); if (!await flush()) throw Error('Some changes are still waiting to save. Try again.');
     if (!dev.stored && !await devSave(true)) throw Error('Device protection was not set up. Nothing was changed.');
     check();
-    void dialog({ title: 'Combining Notes', text: 'Opening your iCloud notes…', ok: null, cancel: 'Stop', stay: true, onOpen: f => { box = f; f.querySelector('p').setAttribute('role', 'status'); } }).then(() => { stopped = true; });
+    void dialog({ title: 'Bringing Your Notes Together', text: 'Opening your iCloud notes…', ok: null, cancel: 'Stop', stay: true, onOpen: f => { box = f; f.querySelector('p').setAttribute('role', 'status'); } }).then(() => { stopped = true; });
     let raw = active.exportRaw(), key; try { key = C.b64e(raw); } finally { raw.fill(0); }
     const { key: newKey, ring: ringText, token, ids } = await cloudCall('cloudJoin', { key });
     const ring = JSON.parse(ringText);
@@ -4038,8 +4039,8 @@ async function combineLibraries() {
     // Every iCloud record is opened first. Attachments are checked and let go, one batch at a time.
     const theirs = new Map(), whole = backupChecker(1, rc);
     for (let i = 0; i < ids.length;) {
-      say(`Checking your iCloud notes… ${Math.floor(i / ids.length * 100)}%`);
-      const got = await cloudCall('cloudRecords', { token, ids: ids.slice(i, i + 500) }); check();
+      say(`Getting your notes from iCloud… ${i.toLocaleString()} of ${ids.length.toLocaleString()} items. Keep Alcove open.`);
+      const got = await cloudCall('cloudRecords', { token, ids: ids.slice(i, i + 25) }); check(); // small groups, so the count moves while iCloud downloads
       if (!Array.isArray(got) || !got.length) throw Error('iCloud has not finished downloading. Try again in a few minutes.');
       for (const text of got) {
         const id = ids[i++]; if (text == null) continue; // deleted on the other device
@@ -5160,17 +5161,6 @@ function picturePlan(ids, known) {
   }
   return { plan, total: plan.reduce((c, [, u]) => c + u.length, 0) };
 }
-async function downloadPictures(ids) {
-  if (!pictureH()) return toast('Update the Alcove app to download pictures.');
-  await commitBody();
-  const session = cipher, { plan, total } = picturePlan(ids);
-  if (!total) return toast('No online pictures to download in these notes.');
-  const hosts = [...new Set(plan.flatMap(([, u]) => u.map(x => new URL(x).hostname)))];
-  const ok = await dialog({ title: `Download ${total} Picture${total === 1 ? '' : 's'}?`, text: `These notes link to pictures on the internet. Alcove will contact ${hosts.slice(0, 3).join(', ')}${hosts.length > 3 ? ` and ${hosts.length - 3} more site${hosts.length === 4 ? '' : 's'}` : ''} to download them, then keep them encrypted inside your notes. Those sites can see that your device asked for them.`, ok: 'Download', cancel: 'Not Now' });
-  if (!ok || cipher !== session) return;
-  const r = await fetchPictures(plan, null); if (!r) return;
-  toast(`${r.done} picture${r.done === 1 ? '' : 's'} downloaded.${r.left ? ` ${r.left} ${r.stopped ? "weren't" : "couldn't be"} downloaded and stay as links.` : ''}`);
-}
 // Downloads a plan's pictures into their notes, showing progress. Answers null if Alcove locked meanwhile.
 async function fetchPictures(plan, known) {
   const h = pictureH(), session = cipher, total = plan.reduce((c, [, u]) => c + u.length, 0);
@@ -5182,11 +5172,12 @@ async function fetchPictures(plan, known) {
   const left = () => { if (document.hidden) away++; };
   document.addEventListener('visibilitychange', left);
   const get = async url => {
-    for (let n = 0; ; n++) {
+    for (let n = 0, again = true; ; n++) {
       const before = away;
       try { return await Promise.race([h.postMessage({ url }), stop]); }
       catch (e) {
-        if (n === 3 || stopped || cipher !== session || before === away && !document.hidden) throw e;
+        if (n === 3 || stopped || cipher !== session) throw e;
+        if (before === away && !document.hidden) { if (!again) throw e; again = false; await Promise.race([new Promise(r => setTimeout(r, 1000)), stop]); if (stopped) throw e; } // one more try for a passing fault
         while (document.hidden && !stopped && cipher === session) await new Promise(r => setTimeout(r, 250));
       }
     }
@@ -5269,24 +5260,21 @@ async function importFiles(fl, pictures = !!pictureH()) {
   const where = r.rootTitles.length === 1 ? `“${r.rootTitles[0]}”` : r.rootTitles.length === 2 ? r.rootTitles.map(t => `“${t}”`).join(' and ') : `${r.rootTitles.length} new notebooks`;
   // Pictures come first, so there is one summary at the end and it says what happened.
   const online = () => pictureH() ? picturePlan(r.pictureNotes, r.pictureURLs) : { plan: [], total: 0 };
-  let done = 0, left = online().total, stopped = false, more = pictures && left > 0, v;
-  do {
-    if (more) {
-      const got = await fetchPictures(online().plan, r.pictureURLs); if (!got) return;
-      done += got.done; left = got.left; stopped = got.stopped; more = false;
-      if (!await flush()) return toast('Some imported notes are still waiting to save. Keep Alcove open and check storage.');
-    }
-    const kept = r.remote - r.pictures + (pictureH() ? 0 : r.pictures);
-    const lines = [`Imported ${count(r.notes, 'note')}${extra ? ' with ' + extra : ''} into ${where}.`,
-      done ? `${count(done, 'online picture')} downloaded.` : '',
-      left ? `${count(left, 'online picture')} ${!pictures && !done ? (left === 1 ? 'stays as a link.' : 'stay as links.') : `${stopped ? (left === 1 ? "wasn't" : "weren't") : "couldn't be"} downloaded and ${left === 1 ? 'stays as a link.' : 'stay as links.'}`}` : '',
-      kept ? `${count(kept, pictureH() ? 'other online picture or PDF' : 'online picture or PDF', pictureH() ? 'other online pictures or PDFs' : 'online pictures or PDFs')} ${kept === 1 ? 'stays as a link.' : 'stay as links.'}` : '',
-      r.large ? `${r.large} attachment(s) exceed the ${megabytes(MAX_FILE)} limit and stay in your export.` : '',
-      r.left ? `${r.left} audio or video file(s) left out, as you chose.` : '', warning].filter(Boolean);
-    const lost = r.lost.length ? `<details class="lost"><summary>${count(r.lost.length, 'attachment')} couldn't be matched</summary><ul>${r.lost.slice(0, 200).map(([note, file, why]) => `<li><b>${esc(note)}</b><span>${esc(file)}: ${why}</span></li>`).join('')}${r.lost.length > 200 ? `<li>and ${r.lost.length - 200} more</li>` : ''}</ul></details>` : '';
-    v = await dialog({ title: 'Import Finished', html: lines.map(l => `<p>${esc(l)}</p>`).join('') + (left ? `<button type="button" class="btn" data-again>${stopped || !pictures && !done ? 'Download Pictures' : 'Try Again'}</button>` : '') + lost, ok: 'Show Notes', cancel: 'Close',
-      onOpen: f => { const b = f.querySelector('[data-again]'); if (b) b.onclick = () => { more = true; f.close(); }; } });
-  } while (more);
+  let done = 0, left = online().total, stopped = false;
+  if (pictures && left > 0) {
+    const got = await fetchPictures(online().plan, r.pictureURLs); if (!got) return;
+    ({ done, left, stopped } = got);
+    if (!await flush()) return toast('Some imported notes are still waiting to save. Keep Alcove open and check storage.');
+  }
+  const kept = r.remote - r.pictures + (pictureH() ? 0 : r.pictures);
+  const lines = [`Imported ${count(r.notes, 'note')}${extra ? ' with ' + extra : ''} into ${where}.`,
+    done ? `${count(done, 'online picture')} downloaded.` : '',
+    left ? `${count(left, 'online picture')} ${!pictures && !done ? (left === 1 ? 'stays as a link.' : 'stay as links.') : `${stopped ? (left === 1 ? "wasn't" : "weren't") : "couldn't be"} downloaded and ${left === 1 ? 'stays as a link.' : 'stay as links.'}`}` : '',
+    kept ? `${count(kept, pictureH() ? 'other online picture or PDF' : 'online picture or PDF', pictureH() ? 'other online pictures or PDFs' : 'online pictures or PDFs')} ${kept === 1 ? 'stays as a link.' : 'stay as links.'}` : '',
+    r.large ? `${r.large} attachment(s) exceed the ${megabytes(MAX_FILE)} limit and stay in your export.` : '',
+    r.left ? `${r.left} audio or video file(s) left out, as you chose.` : '', warning].filter(Boolean);
+  const lost = r.lost.length ? `<details class="lost"><summary>${count(r.lost.length, 'attachment')} couldn't be matched</summary><ul>${r.lost.slice(0, 200).map(([note, file, why]) => `<li><b>${esc(note)}</b><span>${esc(file)}: ${why}</span></li>`).join('')}${r.lost.length > 200 ? `<li>and ${r.lost.length - 200} more</li>` : ''}</ul></details>` : '';
+  const v = await dialog({ title: 'Import Finished', html: lines.map(l => `<p>${esc(l)}</p>`).join('') + lost, ok: 'Show Notes', cancel: 'Close' });
   if (v && r.root) { uiState().sideTab = 'notebooks'; setOpen(r.root, true); await go({ kind: 'notebook', id: r.root }); }
 }
 const isZip = u8 => u8.length > 4 && u8[0] === 0x50 && u8[1] === 0x4b && u8[2] === 0x03 && u8[3] === 0x04;
