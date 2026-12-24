@@ -1,7 +1,7 @@
 """Run at repo root with Playwright and Chromium. Uses disposable data, a local server and a stand-in picture downloader.
 
-Checks selecting several notes and notebooks, large exports, and downloading linked pictures.
-Name parts to run only those, at the same time in separate shells if you like: mac phone large file pictures.
+Checks selecting several notes and notebooks, locking many at once, large exports, and downloading linked pictures.
+Name parts to run only those, at the same time in separate shells if you like: mac phone large file pictures lock many.
 """
 import base64
 import io
@@ -17,11 +17,12 @@ import zipfile
 from playwright.sync_api import sync_playwright
 
 PIC = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
-PARTS = sys.argv[1:] or ['mac', 'phone', 'large', 'file', 'pictures']
+PARTS = sys.argv[1:] or ['mac', 'phone', 'large', 'file', 'pictures', 'lock', 'many']
 SHOTS = os.environ.get('SHOTS')
 API = '''
 window.qa = {items, all, notes, save, renderAll, go, blankNote, flush, runImport, importFiles, importNotes, lock, filtered,
-  picking: () => picking, sel: () => sel, C, tagByName, startPicking,
+  picking: () => picking, sel: () => sel, C, tagByName, startPicking, addFileRecord, snapshot, lockVault, lockSeveral, openVaultBody, notebookMenu, vault: () => vaultC,
+  async reload() { await flush(); await loadAll(); renderAll(); },
   // A file near the size limit is encrypted, saved, dropped from memory, read back and compared.
   // Records are kept as text here, as the apps' SQLite store does. Browsers cap one IndexedDB record at about 128 MB.
   async bigFile() {
@@ -351,8 +352,115 @@ with sync_playwright() as pw:
             p.close()
             print('ok online pictures', 'on the phone' if phone else 'on the Mac')
 
+    # Locking and unlocking several notes with one password: pictures come along, dates stay, nothing readable is left.
+    def lock():
+        for phone in (False, True):
+            p = start(phone=phone)
+            tap = p.tap if phone else p.click
+            touch = lambda r: r.tap() if phone else r.click()
+            d = p.evaluate('qa.seed()')
+            p.evaluate("""async ([ids, pic]) => { const f = qa.addFileRecord('p.png', 'image/png', Uint8Array.from(atob(pic), c => c.charCodeAt(0)));
+                const n = qa.items.get(ids[0]); qa.snapshot(n); n.html = '<p>secret words</p><p><img data-file="' + f.id + '"></p>'; n.text = 'secret words'; qa.save(n); await qa.flush(); }""", [d['ids'], PIC])
+            p.evaluate("document.querySelector('#app').classList.remove('editing')")
+            locked = lambda: p.evaluate('ids => ids.map(i => +!!qa.items.get(i).locked).join("")', d['ids'])
+            idle = lambda: until(p, "!document.querySelector('.dlg')")
+
+            tap('#pickb')
+            touch(row(p, 'Note 0'))
+            touch(row(p, 'Note 1'))
+            assert p.evaluate("[...document.querySelectorAll('#pickbar button')].every(b => b.scrollWidth <= b.clientWidth)")
+            tap('[data-pick=lock]')
+            p.wait_for_selector('text=Lock 2 Notes?')
+            tap('.dlg .btn.primary')
+            p.wait_for_selector('[name=a]')
+            for box in p.locator('.dlg input[type=password]').all():
+                box.fill('vault pass 123')
+            tap('.dlg .btn.primary')
+            p.wait_for_selector('text=Locked 2 notes.')
+            idle()
+            assert locked() == '110000'
+            r = p.evaluate("([id]) => { const n = qa.items.get(id); return [n.html, n.text, n.updatedAt, !!n.fileRefs, qa.all('file').length, qa.all('version').length]; }", d['ids'])
+            assert r == ['', '', 1700000000000, False, 0, 0], r
+            p.evaluate('qa.reload()')
+            assert p.evaluate("async id => { const b = await qa.openVaultBody(qa.vault(), id, qa.items.get(id).lockbox); return [b.text, b.files.length]; }", d['ids'][0]) == ['secret words', 1]
+
+            # A mixed selection offers both. A wrong password or Cancel changes nothing.
+            p.evaluate('qa.lockVault(true)')
+            tap('#pickb')
+            tap('[data-pick=all]')
+            tap('[data-pick=lock]')
+            rest = p.evaluate('qa.picking().notes.size') - 2
+            assert p.locator(f'.pop >> text=Lock {rest} Notes…').count() == 1
+            tap('.pop >> text=Remove Lock From 2 Notes…')
+            p.wait_for_selector('text=Remove Lock From 2 Notes?')
+            tap('.dlg .btn.primary')
+            p.fill('.dlg input[type=password]', 'wrong')
+            tap('.dlg .btn.primary')
+            p.wait_for_timeout(1500)
+            assert locked() == '110000' and p.locator('.dlg').count() == 1
+            p.fill('.dlg input[type=password]', 'vault pass 123')
+            tap('.dlg .btn.primary')
+            p.wait_for_selector('text=Removed the lock from 2 notes.')
+            idle()
+            p.evaluate('qa.reload()')
+            r = p.evaluate("([id]) => { const n = qa.items.get(id), f = qa.all('file'); return [n.text, n.updatedAt, 'lockbox' in n, f.length, n.html.includes(f[0]?.id)]; }", d['ids'])
+            assert locked() == '000000' and r == ['secret words', 1700000000000, False, 1, True], r
+
+            # A notebook locks everything inside it, nested notebooks too. A note sharing a file with another is left and named.
+            p.evaluate("([a, b, id]) => { qa.items.get(b).html = qa.items.get(id).html; qa.save(qa.items.get(b)); qa.notebookMenu(document.querySelector('#list'), a); }", [d['a'], d['ids'][5], d['ids'][0]])
+            tap('.pop >> text=Lock Notes…')
+            p.wait_for_selector('text=Lock 4 Notes?')
+            tap('.dlg .btn.primary')
+            p.wait_for_selector("text=1 Note Couldn't Be Locked")
+            t = p.inner_text('.dlg')
+            assert 'Locked 3 notes.' in t and 'Note 0' in t, t
+            tap('.dlg .btn')
+            assert locked() == '011100' and p.evaluate('id => qa.items.get(id).text', d['ids'][0]) == 'secret words'
+
+            # All locked: one tap goes straight to removing them.
+            p.evaluate("id => qa.go({kind:'notebook', id}).then(() => qa.startPicking())", d['kid'])
+            until(p, "!!document.querySelector('#pickbar')")
+            tap('[data-pick=all]')
+            tap('[data-pick=unlock]')
+            p.wait_for_selector('text=Remove Lock From 1 Note?')
+            tap('.dlg [data-x]')
+            assert locked() == '011100'
+            p.close()
+            print('ok lock several notes', 'on the phone' if phone else 'on the Mac')
+
+    # A large group: Stop keeps what's finished, and continuing does the rest.
+    def many():
+        p = start()
+        p.evaluate("""async () => { for (let i = 0; i < 1000; i++) qa.save(qa.blankNote({title:'N' + i, html:'<p>' + 'words '.repeat(200) + '</p>', text:'words'})); await qa.flush(); qa.renderAll(); }""")
+        go = "window.done = 0; const l = qa.notes().filter(n => /^N\\d/.test(n.title)); void qa.lockSeveral(l, LOCK).then(() => window.done = 1)"
+        count = lambda: p.evaluate("qa.notes().filter(n => n.locked).length")
+        p.evaluate('() => {' + go.replace('LOCK', 'true') + '}')
+        p.click('.dlg .btn.primary')
+        p.wait_for_selector('[name=a]')
+        for box in p.locator('.dlg input[type=password]').all():
+            box.fill('vault pass 123')
+        p.click('.dlg .btn.primary')
+        until(p, 'qa.notes().filter(n => n.locked).length > 20', 20)
+        p.keyboard.press('Escape')
+        assert p.locator('text=Locking Notes').count() == 1
+        p.click('.dlg [data-x]')
+        until(p, 'done')
+        part = count()
+        assert 20 < part < 1000, part
+        for on, end in (('true', 1000), ('false', 0)):
+            began = time.time()
+            p.evaluate('() => {' + go.replace('LOCK', on) + '}')
+            p.click('.dlg .btn.primary')
+            until(p, 'done', 60)
+            assert count() == end
+            print(f'   {time.time() - began:.1f} s')
+        p.evaluate('qa.reload()')
+        assert count() == 0 and p.evaluate("qa.notes().filter(n => n.text === 'words').length") == 1000
+        p.close()
+        print('ok lock 1,000 notes, stop and continue')
+
     for part in PARTS:
-        dict(mac=mac, phone=phone, large=large, file=file, pictures=pictures)[part]()
+        dict(mac=mac, phone=phone, large=large, file=file, pictures=pictures, lock=lock, many=many)[part]()
     browser.close()
     assert not errors, errors
 server.shutdown()

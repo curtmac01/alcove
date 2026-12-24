@@ -2046,6 +2046,8 @@ function notebookMenu(anchor, id) {
     '-',
     { label: 'Select Notebooks…', act: () => startPicking(null, id) },
     ...(pictureH() ? [{ label: 'Download Online Pictures…', act: () => downloadPictures(notesInside([id]).map(n => n.id)) }] : []),
+    ...(notesInside([id]).some(n => !n.locked) ? [{ label: 'Lock Notes…', act: () => lockSeveral(notesInside([id]), true) }] : []),
+    ...(notesInside([id]).some(n => n.locked) ? [{ label: 'Remove Locks…', act: () => lockSeveral(notesInside([id]), false) }] : []),
     { label: 'Move To…', act: () => moveNotebookDialog(id) },
     ...(nb.parentId ? [{ label: 'Move to Top Level', act: () => moveNotebook(id, null) }] : []),
     '-',
@@ -2164,10 +2166,11 @@ function renderPickBar() {
   if (!bar) { bar = document.createElement('div'); bar.id = 'pickbar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Selected notes'); document.body.append(bar); }
   const trash = view.kind === 'trash', some = picking.notes.size + picking.nbs.size > 0, off = some ? '' : ' disabled';
   const every = shown.size > 0 && picking.notes.size === shown.size;
+  const chosen = [...[...picking.notes].map(id => items.get(id)), ...(picking.nbs.size ? notesInside([...picking.nbs]) : [])], allLocked = chosen.length > 0 && chosen.every(n => n?.locked);
   const b = (act, icon, label, cls = '', dis = off) => `<button type="button" data-pick="${act}" class="${cls}"${dis}>${ic(icon, 'currentColor', 17)}<span>${label}</span></button>`;
   bar.innerHTML = `<div class="pickhead"><b aria-live="polite">${some ? pickLabel(picking) + ' selected' : 'Choose notes or notebooks'}</b><button type="button" data-pick="all"${shown.size ? '' : ' disabled'}>${every ? 'Select None' : `Select All ${shown.size || ''}`}</button><button type="button" data-pick="done">Done</button></div><div class="pickacts">`
     + (trash ? b('restore', 'undo', 'Restore') + b('forever', 'trash', 'Delete Forever', 'danger')
-      : b('move', 'folder', 'Move') + b('tag', 'hash', 'Tag') + (pictureH() ? b('pictures', 'dl', 'Pictures') : '') + b('trash', 'trash', 'Delete', 'danger')) + '</div>';
+      : b('move', 'folder', 'Move') + b('tag', 'hash', 'Tag') + (allLocked ? b('unlock', 'unlock', 'Unlock') : b('lock', 'lock', 'Lock')) + (pictureH() ? b('pictures', 'dl', 'Pictures') : '') + b('trash', 'trash', 'Delete', 'danger')) + '</div>';
 }
 document.addEventListener('click', e => {
   const b = e.target.closest?.('#pickbar [data-pick]'); if (!b || !picking || b.disabled) return;
@@ -2185,6 +2188,12 @@ async function bulk(act) {
   const finish = () => { stopPicking(false); if (sel && !filtered().some(n => n.id === sel)) { sel = null; openLocked = null; } renderAll(); };
   const undoNotes = (list, keys) => { const was = list.map(n => [n.id, Object.fromEntries(keys.map(k => [k, Array.isArray(n[k]) ? [...n[k]] : n[k]]))]); return () => { for (const [id, o] of was) { const n = items.get(id); if (n) { Object.assign(n, o); save(n); } } }; };
   if (act === 'pictures') { const ids = [...new Set([...ns, ...notesInside(nbs)].map(n => n.id))]; stopPicking(); return downloadPictures(ids); }
+  if (act === 'lock' || act === 'unlock') {
+    const list = [...new Set([...ns, ...notesInside(nbs)])], locked = list.filter(n => n.locked).length;
+    const go = lock => { stopPicking(); lockSeveral(list, lock); };
+    if (!locked || locked === list.length) return go(act === 'lock');
+    return menu($('#pickbar [data-pick=lock]'), [{ label: `Lock ${countOf(list.length - locked, 'Note')}…`, act: () => go(true) }, { label: `Remove Lock From ${countOf(locked, 'Note')}…`, act: () => go(false) }]);
+  }
   if (act === 'move') {
     // Notes need a notebook to go into; notebooks on their own can also move to the top level.
     const opts = [...(ns.length ? [] : [{ value: '', label: 'Top Level' }]), ...notebookChoices(nbs)];
@@ -3214,10 +3223,11 @@ async function loadFiles(html, lookup = fullItem) {
 const noteData = async (id, n) => n?.locked ? noteFile(id, n) : fullItem(id);
 // Commit the sealed copy before removing any ordinary file or history record.
 // fileRefs marks an incomplete migration so a failed write can be retried.
-async function sealNote(n, d, key) {
+async function sealNote(n, d, key, keepDate = false) {
+  const edited = n.updatedAt;
   const hist = all('version').filter(v => v.noteId === n.id);
   const ids = new Set([...fileRefsIn(d.html), ...hist.flatMap(v => v.stub ? v.fileRefs : fileRefsIn(v.html))]);
-  const shared = () => [...items.values()].some(o => o !== n && !hist.includes(o) &&
+  const shared = () => ids.size > 0 && [...items.values()].some(o => o !== n && !hist.includes(o) &&
     [...fileRefsIn(o.html), ...(o.fileRefs || []), ...(o.syncOthers || []).flatMap(v => fileRefsIn(v.html))].some(id => ids.has(id)));
   if (shared() || n.syncOthers?.length) throw Error('Resolve conflicting versions or shared attachments before securing this note.');
   const old = n.lockbox, html = n.html;
@@ -3227,7 +3237,7 @@ async function sealNote(n, d, key) {
       (sel === n.id && loadedId === n.id && !n.locked && clean(body.innerHTML) !== html))
     throw Error('Note changed. Try locking again.');
   Object.assign(n, {lockbox:box, locked:true, html:'', text:'', fileRefs:[...ids]});
-  lockedTitle(n); touch(n);
+  lockedTitle(n); touch(n); if (keepDate) n.updatedAt = edited;
   if (sel === n.id) { openLocked = null; loadedId = null; body.innerHTML = ""; $("#edcontent").classList.add("hidden"); }
   if (!await flush() || items.get(n.id) !== n || n.lockbox !== box) throw Error('Lock incomplete. Check storage and reopen the note.');
   if (shared() || n.syncOthers?.length) throw Error('A shared file changed while locking. Resolve the conflict and reopen.');
@@ -3279,6 +3289,52 @@ $('#edicons').addEventListener('click', async e => {
   else if (act === 'tpl') templateMenu(b, insertTemplate);
   else if (act === 'share') sendCopy(n);
 });
+// Takes a note out of the vault. Its files become ordinary encrypted attachments again.
+async function unsealNote(n, keepDate = false) {
+  const box = n.lockbox, key = vaultC, edited = n.updatedAt, d = await openVaultBody(key, n.id, box);
+  const files = await loadFiles(d.html, id => d.files?.find(x => x.id === id) || fullItem(id));
+  if (!key || vaultC !== key || !n.locked || items.get(n.id) !== n || n.lockbox !== box) return false;
+  const ids = new Map();
+  for (const f of files) { const id = C.uid(); ids.set(f.id, id); save({ ...f, id }); }
+  if (sel === n.id) { loadedId = null; openLocked = null; }
+  n.html = clean(d.html).replace(/data-file="([\w-]+)"/g, (_, id) => 'data-file="' + ids.get(id) + '"'); n.text = d.text; n.locked = false; delete n.lockbox; delete n.fileRefs;
+  touch(n); if (keepDate) n.updatedAt = edited;
+  return true;
+}
+/** Locks or unlocks many notes with one vault password. Each note is finished before the next, so stopping is safe. */
+async function lockSeveral(list, lock) {
+  await commitBody();
+  const todo = list.filter(n => items.get(n.id) === n && !n.deletedAt && !!n.locked !== lock).map(n => n.id), many = countOf(todo.length, 'note');
+  if (!todo.length) return toast(lock ? 'There are no unlocked notes there.' : 'There are no locked notes there.');
+  const them = todo.length === 1 ? 'it' : 'them';
+  if (!await dialog({ title: `${lock ? 'Lock' : 'Remove Lock From'} ${countOf(todo.length, 'Note')}?`, ok: lock ? 'Lock' : 'Remove Lock',
+    text: lock ? `You'll need your vault password to open ${them}. Earlier versions of ${todo.length === 1 ? 'this note' : 'these notes'} are deleted, and Markdown exports leave ${them} out.`
+      : `${todo.length === 1 ? 'It opens' : 'They open'} without your vault password again. Alcove still keeps ${them} encrypted.` })) return;
+  if (!await ensureVault(`Enter your vault password to ${lock ? 'lock' : 'unlock'} ${many}.`)) return;
+  const session = cipher, key = vaultC, failed = [];
+  let done = 0, stopped = false, box = null;
+  void dialog({ title: lock ? 'Locking Notes' : 'Removing Locks', text: `0 of ${todo.length}`, ok: null, cancel: 'Stop', stay: true, onOpen: f => { box = f; f.querySelector('p').setAttribute('role', 'status'); } }).then(() => { stopped = true; });
+  for (const id of todo) {
+    if (stopped || cipher !== session || vaultC !== key) break;
+    const n = items.get(id);
+    armVault(); lastActive = Date.now(); // working isn't being away
+    if (n && !n.deletedAt && !!n.locked !== lock) {
+      try {
+        if (lock) await sealNote(n, n, key, true); else if (!await unsealNote(n, true)) throw Error('Note changed. Try again.');
+        if (unsaved > 16e6 && !await flush()) throw Error('Not saved yet. Check storage.');
+        done++;
+      } catch (e) { failed.push([n.title || 'Untitled', String(e.message || e)]); }
+    }
+    box.querySelector('p').textContent = `${done + failed.length} of ${todo.length}`;
+    await new Promise(r => setTimeout(r)); // lets Stop and the count through
+  }
+  if (cipher !== session) return;
+  const cut = vaultC !== key ? ' The vault locked before the rest.' : '';
+  box.close(); await flush(); loadedId = null; renderAll();
+  const said = `${lock ? 'Locked' : 'Removed the lock from'} ${countOf(done, 'note')}.${cut}`;
+  if (!failed.length) return toast(said);
+  await dialog({ title: `${countOf(failed.length, 'Note')} Couldn't Be ${lock ? 'Locked' : 'Unlocked'}`, html: `<p>${esc(said)}</p><div class="lost"><ul>${failed.slice(0, 200).map(([a, b]) => `<li><b>${esc(a)}</b><span>${esc(b)}</span></li>`).join('')}</ul></div>`, ok: 'OK', cancel: null });
+}
 async function lockMenu(anchor, n) {
   if (!n.locked) {
     await commitBody();
@@ -3297,15 +3353,7 @@ async function lockMenu(anchor, n) {
     { label: 'Remove Lock', act: async () => {
       if (!(await ensureVault('Enter your vault password to remove the lock.'))) return;
       await commitBody();
-      const box = n.lockbox, d = await openVaultBody(vaultC, n.id, box);
-      const files = await loadFiles(d.html, id => d.files?.find(x => x.id === id) || fullItem(id));
-      if (!vaultC || !n.locked || items.get(n.id) !== n || n.lockbox !== box) return;
-      const ids = new Map();
-      for (const f of files) {
-        const id = C.uid(); ids.set(f.id,id); save({...f,id});
-      }
-      loadedId = null;
-      n.html = clean(d.html).replace(/data-file="([\w-]+)"/g, (_, id) => 'data-file="' + ids.get(id) + '"'); n.text = d.text; n.locked = false; delete n.lockbox; delete n.fileRefs; openLocked = null; touch(n); renderEditor(); toast('Lock removed');
+      if (await unsealNote(n)) { renderEditor(); toast('Lock removed'); }
     } }
   ]);
 }
@@ -4000,7 +4048,7 @@ async function combineLibraries() {
       }
     }
     await whole.finish();
-    if ([...theirs.values()].some(o => o.type === 'vault') && notes().some(n => n.locked)) throw Error(`Both devices have a private vault. On this ${DEV}, unlock your vault notes (Unlock Note), then try again. Nothing was changed.`);
+    if ([...theirs.values()].some(o => o.type === 'vault') && notes().some(n => n.locked)) throw Error(`Both devices have a private vault. On this ${DEV}, remove the lock from your locked notes, then try again. You can select them all at once. Nothing was changed.`);
     if (!await flush()) throw Error('Some changes are still waiting to save. Try again.');
     const began = performance.now(), { keep, drop } = syncMergePlan(theirs), away = new Set(drop), staged = new Set();
     await store._c('stageClear');
@@ -4210,7 +4258,7 @@ async function syncSetup() {
 
 /** The folder holds notes from another device with its own password: open them, then combine both sets. */
 async function syncJoin(remoteKeyring, recs, info) {
-  if (notes().some(n => n.locked)) return dialog({ title: 'Unlock Your Vault Notes First', text: 'That folder already has notes from another device. Before combining them with the notes here, move the notes in your private vault out of it (Unlock Note), then turn on sync again.', ok: 'OK', cancel: null });
+  if (notes().some(n => n.locked)) return dialog({ title: 'Unlock Your Vault Notes First', text: 'That folder already has notes from another device. Before combining them with the notes here, remove the lock from your locked notes, then turn on sync again. You can select them all at once.', ok: 'OK', cancel: null });
   let rc = null;
   const v = await dialog({ title: 'Combine With Your Other Notes?', text: `${recs.length ? `${info.folder} already has ${recs.length} encrypted item${recs.length === 1 ? '' : 's'} from another device.` : `${info.folder} was set up by another device.`} Enter the password you use there. Alcove adds the notes from this ${DEV} to them, and from then on both devices use that password.`,
     fields: Object.assign([{ id: 'pw', label: 'Password on Your Other Device', type: 'password' }], { validate: async v => { try { rc = await C.openKeyring(remoteKeyring, v.pw); return null; } catch (e) { return e.message === 'Wrong password' ? "That password didn't open those notes." : e.message; } } }), ok: 'Combine' });
@@ -5196,20 +5244,20 @@ const IMPORT_APPS = [['Day One', 'Export as JSON (a zip)'], ['Journey', 'Export 
   ['Notesnook', 'Export as Markdown, or a backup without a password'], ['Simplenote', 'Export notes (a zip)'], ['Standard Notes', 'A decrypted backup'], ['Anything else', 'Markdown, HTML or text files']];
 function importNotes() {
   const list = `<div class="implist">${IMPORT_APPS.map(([a, b]) => `<b>${esc(a)}</b><span>${esc(b)}</span>`).join('')}</div>`;
-  dialog({ title: 'Import Notes', text: 'Export your notes from the other app, then choose the file here. Entries keep their original dates, so they show up in the calendar and in Flashback.', html: list + '<label class="chk"><input type="checkbox" id="vaultImport"> Import Markdown, HTML and text into the vault</label>' + (pictureH() ? '<label class="chk"><input type="checkbox" id="netPictures" checked> Download online pictures</label><p class="hint">Alcove contacts the websites your notes link to and keeps the pictures encrypted in your notes. Vault notes keep their links.</p>' : '') + '<label class="btn primary wide pick">Choose Files…<input type="file" multiple hidden accept=".md,.markdown,.txt,.html,.htm,.zip,.json,.enex,.csv,.nnbackup,.nnbackupz"></label>', ok: null, cancel: 'Cancel', wide: true, onOpen: f => {
+  dialog({ title: 'Import Notes', text: 'Export your notes from the other app, then choose the file here. Entries keep their original dates, so they show up in the calendar and in Flashback.', html: list + (pictureH() ? '<label class="chk"><input type="checkbox" id="netPictures" checked> Download online pictures</label><p class="hint">Alcove contacts the websites your notes link to and keeps the pictures encrypted in your notes.</p>' : '') + '<label class="btn primary wide pick">Choose Files…<input type="file" multiple hidden accept=".md,.markdown,.txt,.html,.htm,.zip,.json,.enex,.csv,.nnbackup,.nnbackupz"></label>', ok: null, cancel: 'Cancel', wide: true, onOpen: f => {
     const inp = f.querySelector('input[type=file]');
-    inp.onchange = () => { const fl = [...inp.files], secure = f.querySelector('#vaultImport').checked, pictures = !!f.querySelector('#netPictures')?.checked; f.close(); if (fl.length) importFiles(fl, secure, pictures); };
+    inp.onchange = () => { const fl = [...inp.files], pictures = !!f.querySelector('#netPictures')?.checked; f.close(); if (fl.length) importFiles(fl, pictures); };
   } });
 }
-async function importFiles(fl, secure = false, pictures = !!pictureH()) {
+async function importFiles(fl, pictures = !!pictureH()) {
   const busy = toast('Importing…', null, true);
-  let r; try { r = await runImport(fl, secure); } catch (e) { console.error(e); if (cipher) renderAll(); return toast(e.message || "That file couldn't be imported."); }
+  let r; try { r = await runImport(fl); } catch (e) { console.error(e); if (cipher) renderAll(); return toast(e.message || "That file couldn't be imported."); }
   finally { busy.remove(); }
   const saved = await flush(); renderAll();
   if (!saved) return toast('Some imported notes are still waiting to save. Keep Alcove open and check storage.');
   if (r.stopped) return toast('Import cancelled. Nothing was added.');
   if (r.duplicate) return toast('Already imported. No duplicate notes added.');
-  const warning = [r.locked || r.encrypted ? (r.locked ? r.locked + ' locked or unreadable notes skipped.' : 'Encrypted content skipped.') + ' Open them in the source app, export readable Markdown separately and select the vault checkbox. Keep the source until you verify the import.' : '',
+  const warning = [r.locked || r.encrypted ? (r.locked ? r.locked + ' locked or unreadable notes skipped.' : 'Encrypted content skipped.') + ' Open them in the source app, export them as readable Markdown and import that. You can lock them here afterwards. Keep the source until you verify the import.' : '',
     r.cancelled ? 'Protected imports skipped or cancelled. No unlocked copies were made.' : '',
     r.duplicates ? r.duplicates + ' unchanged notes skipped.' : '',
     r.revisions ? r.revisions + ' changed source files saved as separate notes. Originals kept.' : '',
