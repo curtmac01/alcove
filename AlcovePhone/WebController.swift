@@ -233,6 +233,12 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
                 reply(NSNull(), nil)
             case "all":
                 reply(try database.allRecords(), nil)
+            case "ids":
+                reply(try database.recordIDs(), nil)
+            case "some":
+                // A batch, so a large library is never handed over in one piece (see each() in crypto.js).
+                let ids = body["ids"] as? [String] ?? []
+                reply(try database.records(ids: ids, limit: 8 * 1024 * 1024).map { $0.map { $0 as Any } ?? NSNull() }, nil)
             case "put":
                 try database.put(id: try string("id"), record: try string("rec"))
                 reply(NSNull(), nil)
@@ -269,6 +275,8 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         #if ALCOVE_CLOUD
         case "cloudProbe":
             sync.probeCloud(reply: reply)
+        case "cloudRecords":
+            sync.recoveryRecords(body, reply: reply)
         case "cloudCommit":
             sync.commitRecovery(body, reply: reply)
         case "cloudHistory":
@@ -452,7 +460,72 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         presenter.present(sheet, animated: true)
     }
 
+    // A backup or export too large to hold in memory arrives in pieces: begin, any number of writes, then end.
+    // The pieces wait in a private temporary folder, which goes away once the file is saved or cancelled.
+
+    private var exportFolder: URL?
+    private var exportHandle: FileHandle?
+
+    private func dropExport() {
+        try? exportHandle?.close()
+        exportHandle = nil
+        if let folder = exportFolder { try? FileManager.default.removeItem(at: folder) }
+        exportFolder = nil
+    }
+
+    private static func exportName(_ value: Any?) -> String {
+        let name = (value as? String ?? "")
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty || name.hasPrefix(".") ? "Alcove export" + name : name
+    }
+
+    /// Returns true when the message was one of these steps.
+    private func saveInPieces(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) -> Bool {
+        guard let op = body["op"] as? String else { return false }
+        do {
+            switch op {
+            case "begin":
+                dropExport()
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Export-" + UUID().uuidString, isDirectory: true)
+                exportFolder = folder
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                let file = folder.appendingPathComponent(WebController.exportName(body["name"]))
+                try Data().write(to: file, options: .completeFileProtection)
+                exportHandle = try FileHandle(forWritingTo: file)
+                reply(true, nil)
+            case "write":
+                guard let handle = exportHandle else { throw Database.Failure(message: "The export was interrupted") }
+                let data = (body["text"] as? String).map { Data($0.utf8) } ?? (body["b64"] as? String).flatMap { Data(base64Encoded: $0) }
+                guard let bytes = data else { throw Database.Failure(message: "Nothing to save") }
+                try handle.write(contentsOf: bytes)
+                reply(true, nil)
+            case "end":
+                guard let handle = exportHandle, let folder = exportFolder else { throw Database.Failure(message: "The export was interrupted") }
+                try handle.close()
+                exportHandle = nil
+                let file = folder.appendingPathComponent(WebController.exportName(body["name"]))
+                let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+                Picker.present(picker, from: presenter) { [weak self] urls in
+                    self?.dropExport()
+                    reply(urls?.isEmpty == false, nil)
+                }
+            case "cancel":
+                dropExport()
+                reply(true, nil)
+            default:
+                reply(nil, "Unknown save call: \(op)")
+            }
+        } catch {
+            dropExport()
+            reply(nil, error.localizedDescription)
+        }
+        return true
+    }
+
     private func save(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        if saveInPieces(body, reply) { return }
         let data: Data
         if let text = body["text"] as? String {
             data = Data(text.utf8)

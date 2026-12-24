@@ -100,6 +100,37 @@ final class Database {
         return records
     }
 
+    /// Every record's id, oldest first. Reads no record contents, so it stays quick with large attachments.
+    func recordIDs() throws -> [String] {
+        var ids: [String] = []
+        try run("SELECT id FROM items ORDER BY rowid", []) { ids.append(Database.text($0, 0)) }
+        return ids
+    }
+
+    /// Records for the first of `ids`, in order, stopping once about `limit` bytes are read, so a batch never
+    /// holds a whole library. At least one is always read. An id with no record gives nil. The caller asks again
+    /// from where the answer stopped.
+    func records(ids: [String], limit: Int) throws -> [String?] {
+        var out: [String?] = []
+        var size = 0
+        for id in ids {
+            let record = try self.record(id: id)?.record
+            out.append(record)
+            size += record?.utf8.count ?? 0
+            if size >= limit { break }
+        }
+        return out
+    }
+
+    /// One record and its change time, read together.
+    func record(id: String) throws -> (record: String, t: Int64)? {
+        var found: (record: String, t: Int64)?
+        try run("SELECT rec, t FROM items WHERE id = ?", [id]) {
+            found = (record: Database.text($0, 0), t: sqlite3_column_int64($0, 1))
+        }
+        return found
+    }
+
     func put(id: String, record: String) throws {
         lock.lock(); defer { lock.unlock() }
         // The change time always moves forward, even if another device's clock is ahead of this one.
@@ -201,15 +232,16 @@ final class Database {
         if let id = id { try run("DELETE FROM remote WHERE id = ?", [id]) } else { try exec("DELETE FROM remote;") }
     }
 
-    /// Records and deletions on this Mac that are newer than what the sync folder holds.
-    func pendingUploads() throws -> [(id: String, record: String?, t: Int64)] {
+    /// Records and deletions on this Mac that are newer than what the sync folder holds. Only ids: the caller reads
+    /// one record at a time with record(id:), so attachments never pile up in memory.
+    func pendingUploads() throws -> [(id: String, deleted: Bool, t: Int64)] {
         lock.lock(); defer { lock.unlock() }
-        var out: [(id: String, record: String?, t: Int64)] = []
-        try run("SELECT i.id, i.rec, i.t FROM items i LEFT JOIN remote r ON r.id = i.id WHERE r.id IS NULL OR i.t > r.t", []) {
-            out.append((id: Database.text($0, 0), record: Database.text($0, 1), t: sqlite3_column_int64($0, 2)))
+        var out: [(id: String, deleted: Bool, t: Int64)] = []
+        try run("SELECT i.id, i.t FROM items i LEFT JOIN remote r ON r.id = i.id WHERE r.id IS NULL OR i.t > r.t", []) {
+            out.append((id: Database.text($0, 0), deleted: false, t: sqlite3_column_int64($0, 1)))
         }
         try run("SELECT b.id, b.t FROM tomb b LEFT JOIN remote r ON r.id = b.id WHERE r.id IS NOT NULL AND b.t > r.t", []) {
-            out.append((id: Database.text($0, 0), record: nil, t: sqlite3_column_int64($0, 1)))
+            out.append((id: Database.text($0, 0), deleted: true, t: sqlite3_column_int64($0, 1)))
         }
         return out
     }
@@ -271,17 +303,21 @@ final class Database {
 
 #if ALCOVE_CLOUD
 extension Database {
-    // Only called after native authentication and verification of every sealed item by the editor.
-    func restoreCloud(_ batch: SyncEngine.RecoveryBatch) throws {
+    // Only called after native authentication and verification of every sealed item by the editor. `read` gives one
+    // record at a time. Everything is added in one transaction, so a failure part way leaves the library empty.
+    func restoreCloud(ring: String, time: Int64, ids: [String], read: (String) throws -> (record: String, time: Int64)?) throws {
         lock.lock(); defer { lock.unlock() }
         try exec("BEGIN IMMEDIATE")
         do {
-            guard try getMeta("keyring") == nil, try count() == 0, !batch.records.isEmpty else {
+            guard try getMeta("keyring") == nil, try count() == 0, !ids.isEmpty else {
                 throw Failure(message: "Recovery requires an empty library.")
             }
-            try setSyncedKeyring(batch.ring, time: batch.time)
-            for row in batch.records {
-                try run("INSERT INTO items (id, rec, t) VALUES (?, ?, ?)", [row.id, row.record, String(row.time)])
+            try setSyncedKeyring(ring, time: time)
+            for id in ids {
+                try autoreleasepool {
+                    guard let row = try read(id) else { return }
+                    try run("INSERT INTO items (id, rec, t) VALUES (?, ?, ?)", [id, row.record, String(row.time)])
+                }
             }
             try exec("COMMIT")
         } catch {

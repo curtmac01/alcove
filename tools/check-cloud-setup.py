@@ -18,14 +18,15 @@ window.webkit = {messageHandlers:{
     throw Error('Unexpected device request');
   }},
   folioBio:{postMessage:async()=>({available:true})},
-  folioStore:{postMessage:async ({op,k,v,id,rec})=>{
+  folioStore:{postMessage:async ({op,k,v,id,rec,ids})=>{
     if(op==='setMeta') {local.meta[k]=v;return;}
     if(op==='getMeta') return local.meta[k];
     if(op==='put') {local.records[id]=rec;return;}
-    if(op==='all') return Object.values(local.records);
+    if(op==='ids') return Object.keys(local.records);
+    if(op==='some') return ids.map(i=>local.records[i]??null);
     throw Error('Unexpected database request: '+op);
   }},
-  folioSync:{postMessage: async ({op,key,automatic,token})=>{
+  folioSync:{postMessage: async ({op,key,automatic,token,ids})=>{
     const status=()=>({cloudSetup:true,cloudAvailable:true,cloudPending:local.meta['cloud.pending']==='true',
                      cloudEnabled:!!local.enabled,on:!!local.on});
     if(op==='status') return status();
@@ -39,9 +40,9 @@ window.webkit = {messageHandlers:{
     }
     if(op==='cloudRestore') {
       if(!window.remote) throw Error('Waiting for iCloud Keychain.');
-      const records=Object.entries(remote.records).map(([id,record])=>({id,record}));
-      return {key:remote.key,ring:remote.meta.keyring,records,count:records.length,token:'restore'};
+      return {key:remote.key,ring:remote.meta.keyring,ids:Object.keys(remote.records),token:'restore'};
     }
+    if(op==='cloudRecords' && token==='restore') return ids.slice(0,2).map(i=>remote.records[i]); // a small batch each time
     if(op==='cloudCommit' && token==='restore' && local.key===remote.key) {
       local.records=remote.records;local.meta.keyring=remote.meta.keyring;local.enabled=true;return true;
     }
@@ -86,7 +87,9 @@ with sync_playwright() as p:
     second.evaluate('data=>{window.remote=data}', library)
     second.click('#go')
     second.wait_for_function('local.on')
-    assert second.evaluate('calls') == ['cloudProbe','cloudRestore','cloudCommit','cloudResume']
+    steps = second.evaluate('calls')
+    assert steps.count('cloudRecords') == (len(library['records']) + 1) // 2
+    assert [c for c in steps if c != 'cloudRecords'] == ['cloudProbe','cloudRestore','cloudCommit','cloudResume']
     assert set(second.evaluate('Object.keys(local.records)')) == set(library['records'])
     assert second.is_visible('#app')
     print('New device enrolled, second recovered the same inventory without seeding.')

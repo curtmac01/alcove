@@ -20,10 +20,10 @@ window.checkImports = async () => {
   const note = notes().find(x => x.title === 'Sample');
   const div = document.createElement('div');
   div.innerHTML = note.html;
-  hydrate(div);
+  await hydrate(div);
   const img = div.querySelector('img');
   if (img) await img.decode();
-  return [result, div.innerHTML, fileRefsIn(note.html).map(id => items.get(id).data)];
+  return [result, div.innerHTML, await Promise.all(fileRefsIn(note.html).map(async id => (await fullItem(id)).data))];
 };
 '''
 

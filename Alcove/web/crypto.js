@@ -164,7 +164,20 @@ export async function codeKey(code, saltB64, kdf) { return deriveKey(code, b64d(
 export async function sealJSON(cipher, obj, ad) { return cipher.seal(te.encode(JSON.stringify(obj)), ad); }
 export async function openJSON(cipher, box, ad) { return JSON.parse(td.decode(await cipher.open(box, ad))); }
 
+// SHA-256 of data that arrives in pieces, such as a backup too large to hold at once.
+export function sha256() {
+  if (sodium?.crypto_hash_sha256_init) {
+    const state = sodium.crypto_hash_sha256_init();
+    return { add: u => sodium.crypto_hash_sha256_update(state, u), done: async () => sodium.crypto_hash_sha256_final(state) };
+  }
+  const parts = [];
+  return { add: u => { parts.push(u); }, done: async () => new Uint8Array(await crypto.subtle.digest('SHA-256', await new Blob(parts).arrayBuffer())) };
+}
+
 // ---------- storage: IndexedDB, falling back to memory ----------
+// Both kinds of storage can list ids and read some records at a time:
+//   ids()        every record's id, oldest first, or null when an older app can't do it
+//   some(ids)    the records for the first few of ids, in order (null for one that's gone): as many as fit a batch
 export class Store {
   constructor(db) { this.db = db; this.mem = db ? null : { meta: new Map(), items: new Map() }; }
   static async open() {
@@ -192,6 +205,11 @@ export class Store {
   async getMeta(k) { return this.db ? this._tx('meta', 'readonly', s => s.get(k)) : this.mem.meta.get(k); }
   async setMeta(k, v) { return this.db ? this._tx('meta', 'readwrite', s => s.put(v, k)) : this.mem.meta.set(k, v); }
   async all() { return this.db ? this._tx('items', 'readonly', s => s.getAll()) : [...this.mem.items.values()]; }
+  async ids() { return this.db ? this._tx('items', 'readonly', s => s.getAllKeys()) : [...this.mem.items.keys()]; }
+  async some(ids) {
+    if (!this.db) return ids.map(id => this.mem.items.get(id) || null);
+    return Promise.all(ids.slice(0, 40).map(id => this._tx('items', 'readonly', s => s.get(id)).then(r => r || null)));
+  }
   async put(rec) { return this.db ? this._tx('items', 'readwrite', s => s.put(rec)) : this.mem.items.set(rec.id, rec); }
   async del(id) { return this.db ? this._tx('items', 'readwrite', s => s.delete(id)) : this.mem.items.delete(id); }
   async wipe() {
@@ -209,6 +227,11 @@ class NativeStore {
   async getMeta(k) { const v = await this._c('getMeta', { k }); return v == null ? undefined : JSON.parse(v); }
   async setMeta(k, v) { await this._c('setMeta', { k, v: JSON.stringify(v) }); }
   async all() { return ((await this._c('all')) || []).map(x => JSON.parse(x)); }
+  async ids() {
+    try { return await this._c('ids'); }
+    catch (e) { if (/Unknown store call/.test(e?.message || e)) return null; throw e; }
+  }
+  async some(ids) { return (await this._c('some', { ids: ids.slice(0, 1000) })).map(x => x == null ? null : JSON.parse(x)); }
   async put(rec) { await this._c('put', { id: rec.id, rec: JSON.stringify(rec) }); }
   async del(id) { await this._c('del', { id }); }
   async wipe() { await this._c('wipe'); }
