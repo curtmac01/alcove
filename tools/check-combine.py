@@ -42,13 +42,14 @@ window.webkit = {messageHandlers:{
     }
     if (m.op === 'cloudResume') { if (m.key !== icloud.key) throw Error('Wrong key'); window.on = true; return status(); }
     if (m.op === 'cloudBackup') return 'Alcove 2026-01-02 03.04.05';
+    if (m.op === 'now') return status();
     if (m.op === 'off') { disk.enabled = window.on = false; return status(); }
     throw Error('Unexpected ' + m.op);
   }}
 }};
 '''
 API = '''
-window.qa = {C, items, all, notes, save, removeItem, flush, blankNote, addFileRecord, fileTag, fullItem, openSettings, tagByName, snapshot, lock, ready: () => !!cipher,
+window.qa = {C, items, all, notes, save, removeItem, flush, blankNote, addFileRecord, fileTag, fullItem, select, openSettings, tagByName, snapshot, lock, ready: () => !!cipher,
   vault: async () => { const v = await C.createVault('Vault-Example-456'); save({id:C.uid(), type:'vault', ...v.meta}); vaultC = v.cipher; }};
 '''
 
@@ -138,6 +139,24 @@ with sync_playwright() as pw:
                               ("window.problem = 'Different library detected.'", 'Sync paused'), ("window.problem = ''", 'Synced')):
             p.evaluate(change + '; ' + look)
             until(p, label + f" === '{shown}'")
+        # Leaving an edited note sends it at once, already saved. Reading one sends nothing.
+        ids = p.evaluate("qa.notes().filter(n => /^(mac|phone)/.test(n.title)).map(n => n.id)")
+        sent = "calls.filter(c => c === 'now').length"
+        p.evaluate('id => qa.select(id)', ids[0])
+        p.wait_for_timeout(300)
+        before = p.evaluate(sent)
+        p.evaluate('id => qa.select(id)', ids[1])
+        p.wait_for_timeout(300)
+        assert p.evaluate(sent) == before
+        was = p.evaluate('id => disk.records[id]', ids[1])
+        p.click('#body')
+        p.keyboard.type('fresh words')
+        if phone:
+            p.tap('#back')
+        else:
+            p.evaluate('id => qa.select(id)', ids[2])
+        until(p, sent + f' === {before + 1}', 1)
+        assert p.evaluate('id => disk.records[id]', ids[1]) != was
         if os.environ.get('SHOTS'):
             if phone:
                 p.evaluate("document.querySelector('#app').classList.remove('editing')")

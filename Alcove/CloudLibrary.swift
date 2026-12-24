@@ -581,6 +581,48 @@ extension SyncEngine {
         }
     }
 
+    /// iCloud says when a file from another device arrives, so its changes show in moments instead of at the next
+    /// 30-second check. The check stays, in case iCloud says nothing. Main thread.
+    func watchArrivals() {
+        guard arrivals == nil else { return }
+        let query = NSMetadataQuery()
+        query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
+        query.predicate = NSPredicate(format: "%K LIKE '*.json'", NSMetadataItemFSNameKey)
+        query.notificationBatchingInterval = 0.5
+        arrivalObservers = [NSNotification.Name.NSMetadataQueryDidFinishGathering, .NSMetadataQueryDidUpdate].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: query, queue: .main) { [weak self] note in
+                self?.arrived((note.userInfo?[NSMetadataQueryUpdateAddedItemsKey] as? [NSMetadataItem] ?? [])
+                    + (note.userInfo?[NSMetadataQueryUpdateChangedItemsKey] as? [NSMetadataItem] ?? []))
+            }
+        }
+        arrivals = query
+        query.start()
+    }
+
+    func stopArrivals() {
+        arrivals?.stop()
+        arrivals = nil
+        arrivalObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        arrivalObservers = []
+    }
+
+    private func arrived(_ items: [NSMetadataItem]) {
+        // This device's own files are reported too while they upload. Those need nothing.
+        let theirs = items.filter { $0.value(forAttribute: NSMetadataUbiquitousItemIsUploadingKey) as? Bool != true
+            && $0.value(forAttribute: NSMetadataUbiquitousItemIsUploadedKey) as? Bool != false }
+        guard !theirs.isEmpty else { return }
+        for item in theirs where item.value(forAttribute: NSMetadataUbiquitousItemDownloadingStatusKey) as? String != NSMetadataUbiquitousItemDownloadingStatusCurrent {
+            if let url = item.value(forAttribute: NSMetadataItemURLKey) as? URL { try? FileManager.default.startDownloadingUbiquitousItem(at: url) }
+        }
+        // Reports come in bursts: one pass for each, without putting it off again and again.
+        guard !arrivalPending else { return }
+        arrivalPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.arrivalPending = false
+            self?.syncNow(nil)
+        }
+    }
+
     func commitRecovery(_ body: [String: Any], reply: @escaping (Any?, String?) -> Void) {
         guard let (batch, saved, id) = pendingBatch, body["token"] as? String == batch.token,
               root == nil, !cloudBusy, !running, DeviceKey().isStored else { // the page saves a key first, for either kind

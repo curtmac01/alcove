@@ -139,6 +139,16 @@ async function ease(limit = 16e6) {
   if (unsaved > limit && !await flush()) throw Error('Some items could not be saved. Check that this device has free storage, then try again.');
 }
 
+// Leaving a note sends its changes to the other devices now, instead of after the pause that groups typing together.
+let edited = false, shownNote = null;
+async function sendEdits() {
+  if (!cipher || !edited || !syncH()) return;
+  edited = false; const active = cipher;
+  await commitBody(); if (!await flush() || cipher !== active) return;
+  edited = false;
+  try { const st = await syncCall('now'); if (cipher === active && cloudCalm && st?.on) cloudState(st); } catch { /* the regular check sends it */ }
+}
+
 // ---------- records that stay on disk ----------
 // Attachments and earlier versions can be far larger than all the notes together, so only their details are kept in
 // memory: a "stub" with everything except a file's data or a version's text. fullItem(id) reads and opens the whole
@@ -245,7 +255,7 @@ async function flush() {
   if (cipher) retryTimer = setTimeout(flush, Math.min(60000, 2000 * 2 ** Math.min(saveFails - 1, 5)));
   return false;
 }
-function touch(n) { n.updatedAt = Date.now(); save(n); listEdits.add(n.id); queueList(true); }
+function touch(n) { n.updatedAt = Date.now(); edited = true; save(n); listEdits.add(n.id); queueList(true); }
 // After an edit, a long list changes only the edited rows (see patchList), so typing stays quick with thousands of notes.
 let listQ = null, listFull = false; const listEdits = new Set();
 function queueList(edit) {
@@ -3165,6 +3175,7 @@ $('#meta').addEventListener('click', e => {
 });
 
 function renderEditor() {
+  if (shownNote !== sel) { shownNote = sel; void sendEdits(); }
   renderTabs();
   const n = sel && items.get(sel);
   renderPeriodBar(n);
@@ -3945,7 +3956,13 @@ function cloudNotice(message, detail = message, quiet = false) {
   banner.onclick = () => openSettings('data');
 }
 // Notes from another device are still arriving. Sync carries on by itself, so this isn't a problem to report.
-const cloudArriving = reason => /^(Waiting for (remaining iCloud records|a complete iCloud inventory|the iCloud keyring)|iCloud is still updating)/.test(reason || '');
+const cloudArriving = reason => /^(Waiting for (remaining iCloud records|a complete iCloud inventory|the iCloud keyring|complete, verified iCloud files)|iCloud is still updating)/.test(reason || '') || cloudPassing(reason);
+// The list of notes can arrive just before a note does. That settles in moments, so it's only a problem if it lasts.
+let olderSince = 0;
+function cloudPassing(reason) {
+  if (!/^Older cloud record/.test(reason || '')) { olderSince = 0; return false; }
+  olderSince ||= Date.now(); return Date.now() - olderSince < 120000;
+}
 const showArriving = () => cloudNotice('Syncing…', 'Getting your notes from iCloud. Keep Alcove open.', true);
 function cloudState(st) {
   if (!st?.cloudEnabled && !st?.cloudPending) {
@@ -6342,7 +6359,7 @@ $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
 $('#menu').innerHTML = ic('menu', 'currentColor', 18); $('#back').innerHTML = ic('back', 'currentColor', 18); $('#searchico').innerHTML = ic('search', 'currentColor', 15);
 $('#setbtn').onclick = () => { $('#app').classList.remove('sideopen'); openSettings(); };
 $('#menu').onclick = () => $('#app').classList.toggle('sideopen');
-$('#back').onclick = async () => { if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); };
+$('#back').onclick = async () => { if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); void sendEdits(); };
 // What Option and a letter type on a US Mac keyboard. When Option and a letter type something else (an @ on a German
 // keyboard, ł on a Polish one), the person is typing, so in a text field the Option shortcuts stand aside.
 const US_OPTION = { KeyP: 'π', KeyO: 'ø', KeyN: 'Dead', KeyL: '¬', KeyD: '∂', KeyT: '†', KeyW: '∑', KeyC: 'ç', KeyF: 'ƒ' };
@@ -6386,6 +6403,7 @@ window.folioFlush = async () => { if (cipher) { await commitBody(); await flush(
 addEventListener('pagehide', () => { if (cipher) { commitBody().then(flush); keepStart(); } });
 // Coming back to Alcove on a new day opens the start note, as if Alcove had just been opened.
 addEventListener('focus', () => { if (cipher) startNote(true); });
+addEventListener('blur', () => { if (cipher) void commitBody().then(sendEdits); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && cipher) startNote(true); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && cipher) { commitBody().then(flush); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden) keepSettingsPlace(); });
