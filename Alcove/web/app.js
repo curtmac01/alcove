@@ -122,8 +122,96 @@ const vaultMeta = () => items.firstOf('vault');
 const byTitle = (a, b) => (a.title || '').localeCompare(b.title || '');
 
 // ---------- persistence ----------
-function save(o) { items.set(o.id, o); dirty.add(o.id); scheduleFlush(); }
-function removeItem(id) { items.delete(id); dirty.add(id); scheduleFlush(); }
+function save(o) {
+  items.set(o.id, o); dirty.add(o.id); lastSave.set(o.id, performance.now());
+  if (o.type === 'file' && o.data) unsaved += o.data.length;
+  scheduleFlush();
+}
+function removeItem(id) {
+  if (items.get(id)?.stub) indexSoon();
+  items.delete(id); forget(id); dirty.add(id); lastSave.set(id, performance.now()); scheduleFlush();
+}
+const lastSave = new Map(); // when each record last changed here, so sync can tell a record it read is already old
+let unsaved = 0; // characters of attachment data waiting to be saved
+// Long jobs call this between records, so new attachments are saved and let go rather than piling up in memory.
+async function ease(limit = 16e6) {
+  lastActive = Date.now(); // working isn't being away, so automatic locking waits
+  if (unsaved > limit && !await flush()) throw Error('Some items could not be saved. Check that this device has free storage, then try again.');
+}
+
+// ---------- records that stay on disk ----------
+// Attachments and earlier versions can be far larger than all the notes together, so only their details are kept in
+// memory: a "stub" with everything except a file's data or a version's text. fullItem(id) reads and opens the whole
+// record when something needs it.
+// Every record's type is inside its encryption, so a sealed index (meta "lazyIndex") remembers the stubs. It never
+// leaves this device, and it's only a shortcut: ids it doesn't know are opened normally and added, and ids that are
+// gone are dropped. Losing it, or closing Alcove before it's written, costs one slower start and nothing else.
+let lazy = false; // false when an older app can't read single records; then everything stays in memory as before
+let indexDirty = false, indexTimer = null;
+const INDEX_AD = new TextEncoder().encode('alcove:index:1');
+const opened = new Map(); let openedSize = 0; // whole records used lately, oldest first
+const OPENED_MAX = PHONE ? 24e6 : 96e6;
+const weight = o => (o.data || o.html || '').length;
+// A short fingerprint of a version's text, to tell whether a note changed since. It is only kept encrypted.
+function textSig(s) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return `${s.length}:${(b >>> 0).toString(36)}${(a >>> 0).toString(36)}`;
+}
+const wordsIn = html => (String(html || '').replace(/<\/?(?:b|i|u|s|a|em|strong|span|mark|code|sub|sup)\b[^>]*>/gi, '').replace(/<[^>]*>|&nbsp;/g, ' ').match(/\S+/g) || []).length;
+function slim(o) {
+  if (!lazy || o.stub) return o;
+  if (o.type === 'file') { const { data, ...rest } = o; return { ...rest, stub: true }; }
+  if (o.type === 'version') { const { html, ...rest } = o; return { ...rest, fileRefs: fileRefsIn(html), words: wordsIn(html), sig: textSig(html || ''), stub: true }; }
+  return o;
+}
+function forget(id) { const o = opened.get(id); if (o) { opened.delete(id); openedSize -= weight(o); } }
+function remember(o) {
+  forget(o.id); if (weight(o) > OPENED_MAX) return;
+  opened.set(o.id, o); openedSize += weight(o);
+  for (const id of opened.keys()) { if (openedSize <= OPENED_MAX) break; forget(id); }
+}
+/** The whole record, or undefined if it's missing, damaged, or Alcove locked meanwhile. Never save() a changed stub. */
+async function fullItem(id) {
+  const o = items.get(id); if (!o?.stub) return o;
+  const kept = opened.get(id); if (kept) { remember(kept); return kept; }
+  const active = cipher;
+  try {
+    const [rec] = await store.some([id]); if (!rec || cipher !== active) return;
+    const r = await C.openJSON(active, rec, C.itemAD(id));
+    if (cipher !== active || items.get(id)?.type !== r.type) return;
+    remember(r); return r;
+  } catch { /* reported by whoever asked */ }
+}
+// Saved every few seconds while changes keep coming, so closing Alcove during a long import costs little.
+function indexSoon() { indexDirty = true; indexTimer ||= setTimeout(saveIndex, 3000); }
+async function saveIndex() {
+  clearTimeout(indexTimer); indexTimer = null;
+  const active = cipher; if (!indexDirty || !lazy || !active) return;
+  indexDirty = false;
+  try {
+    const box = await C.sealJSON(active, { v: 1, list: [...all('file'), ...all('version')].filter(o => o.stub) }, INDEX_AD);
+    if (cipher === active) await store.setMeta('lazyIndex', box);
+  } catch { indexDirty = true; /* tried again with the next change, or rebuilt at the next start */ }
+}
+async function readIndex() {
+  try {
+    const box = await store.getMeta('lazyIndex'); if (!box) return new Map();
+    const { v, list } = await C.openJSON(cipher, box, INDEX_AD);
+    return new Map(v === 1 ? list.filter(o => o.stub && (o.type === 'file' || o.type === 'version')).map(o => [o.id, o]) : []);
+  } catch { return new Map(); }
+}
+/** Reads records a batch at a time: fn(id, sealed record or null). Stops if fn returns false. */
+async function eachRecord(ids, fn) {
+  for (let i = 0; i < ids.length;) {
+    const got = await store.some(ids.slice(i, i + 1000));
+    if (!got.length) throw Error('Storage did not answer.');
+    for (const rec of got) if (await fn(ids[i++], rec) === false) return;
+  }
+}
+const emptyStore = async () => { const ids = await store.ids(); return ids ? !ids.length : !(await store.all()).length; };
 function scheduleFlush() { clearTimeout(flushTimer); setSaving(true); flushTimer = setTimeout(flush, 350); }
 // Saves every changed record. A record that fails to save (a full disk, a busy database) stays waiting and is
 // tried again, with longer gaps, until it saves; "Not saved" shows meanwhile. Returns false while anything is unsaved.
@@ -133,12 +221,17 @@ async function flush() {
   if (flushing) await flushing;
   let error = null;
   flushing = (async () => {
-    const ids = [...dirty]; dirty.clear();
+    const ids = [...dirty]; dirty.clear(); unsaved = 0;
     for (const id of ids) {
       try {
         const o = items.get(id);
         if (!o) await store.del(id);
-        else await store.put({ id, ...(await C.sealJSON(cipher, o, C.itemAD(id))) });
+        else if (o.stub) continue; // already saved whole; only its details are in memory
+        else {
+          await store.put({ id, ...(await C.sealJSON(cipher, o, C.itemAD(id))) });
+          const s = slim(o);
+          if (s !== o && items.get(id) === o && !dirty.has(id)) { items.set(id, s); remember(o); indexSoon(); }
+        }
       } catch (e) { error ||= e; dirty.add(id); }
     }
   })();
@@ -165,7 +258,7 @@ function queueList(edit) {
 }
 
 // ---------- sanitizing ----------
-const PUR = { ALLOWED_TAGS: ['p', 'div', 'br', 'h1', 'h2', 'h3', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'a', 'hr', 'span', 'img'], ALLOWED_ATTR: ['href', 'data-checked', 'data-open', 'data-folded', 'class', 'data-note', 'data-file', 'alt'], ALLOW_DATA_ATTR: false };
+const PUR = { ALLOWED_TAGS: ['p', 'div', 'br', 'h1', 'h2', 'h3', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'a', 'hr', 'span', 'img', 'mark', 'table', 'thead', 'tbody', 'tr', 'th', 'td'], ALLOWED_ATTR: ['href', 'data-checked', 'data-open', 'data-folded', 'class', 'data-note', 'data-file', 'alt'], ALLOW_DATA_ATTR: false };
 const REF_ID = /^[\w-]{6,64}$/;
 if (window.DOMPurify) {
   // Pictures are kept only as references to an encrypted attachment; their data is filled in when shown, never stored in the note.
@@ -188,6 +281,8 @@ if (window.DOMPurify) {
     }
   });
 }
+// Many web pages and emails use tables only for layout. Pasting keeps a table when it has header cells, as real ones do.
+const cleanPaste = html => clean(html).replace(/<table>(?:(?!<th>)[\s\S])*?<\/table>/g, m => m.replace(/<\/tr>/g, '<br>').replace(/<\/td>/g, ' ').replace(/<\/?(?:table|thead|tbody|tr|td)>/g, ''));
 function clean(html) {
   if (window.DOMPurify) return DOMPurify.sanitize(html || '', PUR);
   const t = new DOMParser().parseFromString(html || '', 'text/html').body.textContent || '';
@@ -526,8 +621,9 @@ async function devForget() {
 // Is this the key for these notes? The keyring's check says so; older keyrings are tested against a few records.
 async function fits(c) {
   const r = await C.keyFits(keyring, c); if (r !== null) return r;
-  const recs = await store.all(); if (!recs.length) return true;
-  for (const x of recs.slice(0, 8)) { try { await C.openJSON(c, x, C.itemAD(x.id)); return true; } catch { /* try the next one */ } }
+  const ids = await store.ids(), recs = ids ? ids.length ? (await store.some(ids.slice(0, 8))).filter(Boolean) : [] : (await store.all()).slice(0, 8);
+  if (!recs.length) return true;
+  for (const x of recs) { try { await C.openJSON(c, x, C.itemAD(x.id)); return true; } catch { /* try the next one */ } }
   return false;
 }
 async function devUnlock() {
@@ -555,61 +651,123 @@ async function readBackup(file) {
   let b; try { b = JSON.parse(await file.text()); } catch { return null; }
   return b?.format === 'folio-backup' && b.keyring?.wrap && Array.isArray(b.items) ? b : null;
 }
-async function verifiedBackupItems(b, bc) {
-  if (![1,2].includes(b.v) || !b.items.length) throw Error('Unsupported or empty backup.');
-  const seen = new Set(), objects = [];
-  for (const rec of b.items) {
-    if (typeof rec?.id !== 'string' || !rec.id || seen.has(rec.id)) throw Error('Invalid backup ID.');
-    seen.add(rec.id);
-    const obj = await C.openJSON(bc, rec, C.itemAD(rec.id));
-    if (obj?.id !== rec.id) throw Error('Mismatched backup ID.');
-    objects.push(obj);
+/** Opens a backup without reading it all into memory. scan(fn) gives fn each sealed record, then returns the manifest. */
+async function openBackup(file) {
+  const mark = '"items":[', first = await file.slice(0, 1 << 20).text(), at = first.indexOf(mark);
+  let head = null; try { head = at > 0 ? JSON.parse(first.slice(0, at) + '"items":[]}') : null; } catch { /* laid out differently: read whole below */ }
+  if (!head) {
+    const b = await readBackup(file); if (!b) return null;
+    return { v: b.v, keyring: b.keyring, scan: async fn => { for (const rec of b.items) await fn(rec); return b.manifest; } };
   }
-  if (b.v === 2) {
-    const manifest = await C.openJSON(bc, b.manifest, new TextEncoder().encode('alcove:backup:2'));
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(b.items)));
-    if (manifest.digest !== String(new Uint8Array(digest))) throw Error('Incomplete backup.');
-  }
-  const vaults = objects.filter(o => o.type === 'vault');
-  if (vaults.length > 1 || objects.some(o => o.type === 'note' && o.locked && (!vaults.length || !o.lockbox?.c || !o.lockbox?.n))) throw Error('Invalid vault.');
-  const files = new Map(objects.filter(o => o.type === 'file').map(o => [o.id,o]));
-  for (const o of objects) if (o.type === 'note') {
-    for (const m of String(o.html || '').matchAll(/data-file="([\w-]+)"/g)) {
-      const f = files.get(m[1]);
-      if (!f || atob(f.data).length !== f.size) throw Error('Missing attachment.');
+  if (head.format !== 'folio-backup' || !head.keyring?.wrap) return null;
+  const start = new TextEncoder().encode(first.slice(0, at + mark.length)).length;
+  return { v: head.v, keyring: head.keyring, scan: fn => scanBackup(file, start, fn) };
+}
+// Walks the list of sealed records in a backup file a few megabytes at a time.
+async function scanBackup(file, offset, fn) {
+  const td = new TextDecoder(), STEP = 4 * 1024 * 1024, bad = () => { throw Error('Damaged backup.'); };
+  let buf = '', pos = 0;
+  const more = async () => {
+    if (offset >= file.size) bad();
+    const u8 = await file.slice(offset, offset + STEP).arrayBuffer(); offset += u8.byteLength;
+    buf = buf.slice(pos) + td.decode(u8, { stream: offset < file.size }); pos = 0;
+  };
+  for (;;) {
+    while (pos >= buf.length || /[\s,]/.test(buf[pos])) { if (pos >= buf.length) await more(); else pos++; }
+    if (buf[pos] === ']') break;
+    if (buf[pos] !== '{') bad();
+    // Find the end of this record. Text inside quotes is skipped, however long it is.
+    let i = pos + 1, depth = 1, quoted = false;
+    while (depth) {
+      if (i >= buf.length) { i -= pos; await more(); continue; }
+      if (quoted) {
+        const q = buf.indexOf('"', i); if (q < 0) { i = buf.length; continue; }
+        let k = q - 1; while (k > pos && buf[k] === '\\') k--;
+        if ((q - k) % 2) quoted = false; i = q + 1;
+      } else { const c = buf[i++]; if (c === '"') quoted = true; else if (c === '{') depth++; else if (c === '}') depth--; }
     }
+    let rec; try { rec = JSON.parse(buf.slice(pos, i)); } catch { bad(); }
+    pos = i; await fn(rec);
   }
+  let tail = buf.slice(pos + 1);
+  if (offset < file.size) { if (file.size - offset > STEP) bad(); tail += td.decode(await file.slice(offset).arrayBuffer()); }
+  try { return JSON.parse('{"tail":0' + tail).manifest; } catch { bad(); }
+}
+/** Checks sealed records one at a time: add(record) returns the opened item, and finish(manifest) checks the whole set. */
+function backupChecker(v, bc) {
+  const te = new TextEncoder(), seen = new Set(), sizes = new Map(), refs = new Set(), hash = v === 2 ? C.sha256() : null;
+  let vaults = 0, lockedNotes = false;
+  return {
+    seen,
+    async add(rec) {
+      if (typeof rec?.id !== 'string' || !rec.id || seen.has(rec.id)) throw Error('Invalid backup ID.');
+      hash?.add(te.encode((seen.size ? ',' : '[') + JSON.stringify(rec)));
+      seen.add(rec.id);
+      const o = await C.openJSON(bc, rec, C.itemAD(rec.id));
+      if (o?.id !== rec.id) throw Error('Mismatched backup ID.');
+      if (o.type === 'vault' && ++vaults > 1) throw Error('Invalid vault.');
+      if (o.type === 'file') sizes.set(o.id, typeof o.data === 'string' && b64Size(o.data) === o.size);
+      if (o.type === 'note') {
+        if (o.locked) { lockedNotes = true; if (!o.lockbox?.c || !o.lockbox?.n) throw Error('Invalid vault.'); }
+        for (const id of fileRefsIn(o.html)) refs.add(id);
+      }
+      return o;
+    },
+    async finish(manifest) {
+      if (![1,2].includes(v) || !seen.size) throw Error('Unsupported or empty backup.');
+      if (hash) {
+        hash.add(te.encode(']'));
+        const m = await C.openJSON(bc, manifest, te.encode('alcove:backup:2'));
+        if (m.digest !== String(new Uint8Array(await hash.done()))) throw Error('Incomplete backup.');
+      }
+      if (lockedNotes && !vaults) throw Error('Invalid vault.');
+      for (const id of refs) if (!sizes.get(id)) throw Error('Missing attachment.');
+    }
+  };
+}
+async function verifiedBackupItems(b, bc) {
+  const check = backupChecker(b.v, bc), objects = [];
+  for (const rec of b.items) objects.push(await check.add(rec));
+  await check.finish(b.manifest);
   return objects;
 }
 async function restoreFromStart() {
   const msg = $('#lockmsg'); msg.textContent = '';
   const file = await pickFile('.json,application/json'); if (!file) return;
-  const b = await readBackup(file); if (!b) { msg.textContent = "That file isn't an Alcove backup."; return; }
+  const b = await openBackup(file); if (!b) { msg.textContent = "That file isn't an Alcove backup."; return; }
   if (b.keyring.suite === 'xchacha20poly1305' && !hasSodium) { msg.textContent = 'The encryption library failed to load. Reload and try again.'; return; }
   let bc = null;
   const fields = Object.assign([{ id: 'pw', label: "The backup's password", type: 'password' }], { validate: async v => { try { bc = await C.openKeyring(b.keyring, v.pw); return null; } catch (e) { return e.message === 'Wrong password' ? "That password didn't open this backup." : e.message; } } });
   const v = await dialog({ title: 'Restore a Backup', text: `Alcove opens the notes in ${file.name}. Enter the password the backup was made with.`, fields, ok: 'Restore' });
   if (!v || !bc) return;
-  try { await verifiedBackupItems(b, bc); }
-  catch { bc.wipe(); msg.textContent = 'Backup verification failed. Nothing was replaced.'; return; }
+  busy(true, 'Checking the backup…');
+  let total = 0;
+  try { const check = backupChecker(b.v, bc); await check.finish(await b.scan(check.add)); total = check.seen.size; }
+  catch { bc.wipe(); busy(false); msg.textContent = 'Backup verification failed. Nothing was replaced.'; return; }
   try {
-    if (await store.getMeta('keyring') || (await store.all()).length) {
+    // A restore that was cut short left records with no keyring: clear them before starting again.
+    if (!await store.getMeta('keyring') && await store.getMeta('restoring')) for (const id of await store.ids() || []) await store.del(id);
+    if (await store.getMeta('keyring') || !await emptyStore()) {
       bc.wipe(); msg.textContent = 'Open your existing library and restore through Settings.'; return;
     }
     await bioOff(); await devForget();
     const written = [];
+    await store.setMeta('restoring', true);
     try {
-      for (const rec of b.items) { await store.put(rec); written.push(rec.id); }
+      await b.scan(async rec => { await store.put(rec); written.push(rec.id); if (written.length % 100 === 0) msg.textContent = `Restoring ${written.length} of ${total}…`; });
+      if (written.length !== total) throw Error('The backup file changed while it was being read.');
     } catch (e) {
       for (const id of written) await store.del(id);
       bc.wipe(); throw e;
     }
-    keyring = b.keyring; cipher = bc; await store.setMeta('keyring', keyring);
+    msg.textContent = '';
+    keyring = b.keyring; cipher = bc; await store.setMeta('keyring', keyring); await store.setMeta('restoring', null);
     await loadAll();
     startInfo = { day: dayKey(new Date()) }; try { await store.setMeta('start', startInfo); } catch { /* storage may be blocked */ }
     enterApp(); await adoptDevice();
     toast(`Your notes are back. The backup's password now opens them on a new device or from sync.`);
   } catch (e) { cipher = null; keyring = null; msg.textContent = e?.message || String(e); }
+  finally { busy(false); }
 }
 // ---------- Touch ID (Mac app only) ----------
 // When it's on, the Mac app keeps a sealed copy of your data key that only a fingerprint can open.
@@ -649,9 +807,26 @@ addEventListener('focus', () => { if (!cipher && keyring && $('#bio') && !docume
 function busy(on, label) { const b = $('#go'); if (!b) return; b.disabled = on; if (on) { b.dataset.l = b.innerHTML; b.textContent = label; } else if (b.dataset.l) { b.innerHTML = b.dataset.l; delete b.dataset.l; } }
 
 async function loadAll() {
-  items.clear(); let bad = 0;
-  for (const rec of await store.all()) {
-    try { const o = await C.openJSON(cipher, rec, C.itemAD(rec.id)); items.set(rec.id, o); } catch { bad++; }
+  items.clear(); opened.clear(); openedSize = 0; lastSave.clear(); let bad = 0, learned = 0, big = 0;
+  const ids = await store.ids(); lazy = !!ids;
+  const open = async (id, rec) => {
+    if (!rec) return;
+    try {
+      const o = await C.openJSON(cipher, rec, C.itemAD(id)), s = slim(o);
+      items.set(id, s);
+      if (s !== o) {
+        learned++; big += rec.c.length;
+        // The first start after an update can have a lot to read. Noting progress means an interrupted one carries on.
+        if (big > 64e6) { big = 0; indexDirty = true; await saveIndex(); }
+      }
+    } catch { bad++; }
+  };
+  if (!ids) for (const rec of await store.all()) await open(rec.id, rec);
+  else {
+    const index = await readIndex(), want = []; let known = 0;
+    for (const id of ids) { const s = index.get(id); if (s) { items.set(id, s); known++; } else want.push(id); }
+    await eachRecord(want, open);
+    if (learned || known !== index.size) { indexDirty = true; await saveIndex(); }
   }
   if (bad) toast(`${bad} record${bad > 1 ? 's' : ''} failed integrity checks and were skipped.`);
 }
@@ -709,7 +884,8 @@ async function lock(auto) {
   if (!cipher) return;
   await keepStart(); await keepSettingsPlace(); setPlace = null; stopPicking(false);
   lockVault(true);
-  cipher.wipe(); cipher = null; items.clear(); sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
+  await saveIndex(); if (!cipher) return;
+  cipher.wipe(); cipher = null; items.clear(); opened.clear(); openedSize = 0; sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
   $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; $('#periodBar').replaceChildren(); historyOrigin = null; calMonth = null;
   $('#banner')?.remove(); closePop(); document.querySelectorAll('#scrim').forEach(s => s.remove());
   clearInterval(ticker); shareForgetKeys(); devAuto = false; showLock(dev.stored ? 'device' : 'unlock');
@@ -1604,7 +1780,7 @@ function templateList() {
   return alive().filter(n => !n.locked && (t ? n.notebooks.includes(t) : !n.daily && !n.period)).sort(byTitle);
 }
 function htmlText(html) {
-  return new DOMParser().parseFromString(html.replace(/<\/(p|li|h[1-6]|blockquote|pre|div)>|<br\s*\/?>/gi, '$&\n'), 'text/html').body.textContent.replace(/\n{3,}/g, '\n\n').trim();
+  return new DOMParser().parseFromString(html.replace(/<\/(p|li|h[1-6]|blockquote|pre|div|tr)>|<br\s*\/?>/gi, '$&\n').replace(/<\/t[dh]>/gi, '$&\t'), 'text/html').body.textContent.replace(/\n{3,}/g, '\n\n').trim();
 }
 // Template variables: {{title}}, {{date}}, {{date:FORMAT}}, {{time}}, {{time:FORMAT}}, {{weekstart:FORMAT}}, {{weekend:FORMAT}} and day names like {{monday:FORMAT}}.
 function fillTemplate(src, ctx = {}) {
@@ -2753,7 +2929,7 @@ body.addEventListener('paste', e => {
   const files = [...(e.clipboardData.files || [])];
   if (files.length) return attachFiles(files);
   const html = e.clipboardData.getData('text/html'), text = e.clipboardData.getData('text/plain');
-  if (html) document.execCommand('insertHTML', false, clean(html)); else document.execCommand('insertText', false, text);
+  if (html) document.execCommand('insertHTML', false, cleanPaste(html)); else document.execCommand('insertText', false, text);
   setTimeout(() => hydrate(), 0);
 });
 body.addEventListener('dragover', e => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
@@ -3007,24 +3183,32 @@ function noteFile(id, n) {
   if (!n?.locked) return items.get(id);
   if (vaultC && openLocked?.id === n.id) return openLocked.files.find(f => f.id === id);
 }
+const b64Size = s => s.length % 4 ? -1 : s.length / 4 * 3 - (s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0);
 function requiredFiles(html, lookup) {
   return fileRefsIn(html).map(id => {
     const f = lookup(id);
-    if (f?.type !== 'file' || typeof f.data !== 'string' || fromB64(f.data).length !== f.size)
+    if (f?.type !== 'file' || typeof f.data !== 'string' || b64Size(f.data) !== f.size)
       throw Error('An attachment is missing or damaged. Check sync and try again.');
     return f;
   });
 }
+// The same for notes outside the vault, whose files may still be on disk.
+async function loadFiles(html, lookup = fullItem) {
+  const got = new Map();
+  for (const id of fileRefsIn(html)) got.set(id, await lookup(id));
+  return requiredFiles(html, id => got.get(id));
+}
+const noteData = async (id, n) => n?.locked ? noteFile(id, n) : fullItem(id);
 // Commit the sealed copy before removing any ordinary file or history record.
 // fileRefs marks an incomplete migration so a failed write can be retried.
 async function sealNote(n, d, key) {
   const hist = all('version').filter(v => v.noteId === n.id);
-  const ids = new Set([...fileRefsIn(d.html), ...hist.flatMap(v => fileRefsIn(v.html))]);
+  const ids = new Set([...fileRefsIn(d.html), ...hist.flatMap(v => v.stub ? v.fileRefs : fileRefsIn(v.html))]);
   const shared = () => [...items.values()].some(o => o !== n && !hist.includes(o) &&
     [...fileRefsIn(o.html), ...(o.fileRefs || []), ...(o.syncOthers || []).flatMap(v => fileRefsIn(v.html))].some(id => ids.has(id)));
   if (shared() || n.syncOthers?.length) throw Error('Resolve conflicting versions or shared attachments before securing this note.');
-  const files = requiredFiles(d.html, id => d.files?.find(f => f.id === id) || items.get(id));
   const old = n.lockbox, html = n.html;
+  const files = await loadFiles(d.html, id => d.files?.find(f => f.id === id) || fullItem(id));
   const box = await sealVaultBody(key, n.id, { html:d.html, text:d.text, files });
   if (!key || vaultC !== key || items.get(n.id) !== n || old !== n.lockbox || html !== n.html ||
       (sel === n.id && loadedId === n.id && !n.locked && clean(body.innerHTML) !== html))
@@ -3052,7 +3236,8 @@ async function openLockedNote(n) {
       catch (e) {
         if (vaultC !== key || items.get(n.id) !== n || !n.locked || sel !== n.id) return;
         // Leave the original protected body available even when migration is incomplete.
-        d.files ||= fileRefsIn(d.html).map(id => items.get(id)).filter(f => f?.type === 'file');
+        d.files ||= (await Promise.all(fileRefsIn(d.html).map(fullItem))).filter(f => f?.type === 'file');
+        if (vaultC !== key || items.get(n.id) !== n) return;
         d.readOnly = true;
         toast(e.message + ' This note is read only until protection finishes.');
       }
@@ -3099,10 +3284,11 @@ async function lockMenu(anchor, n) {
     { label: 'Remove Lock', act: async () => {
       if (!(await ensureVault('Enter your vault password to remove the lock.'))) return;
       await commitBody();
-      const d = await openVaultBody(vaultC, n.id, n.lockbox);
-      if (!vaultC || !n.locked || items.get(n.id) !== n) return;
+      const box = n.lockbox, d = await openVaultBody(vaultC, n.id, box);
+      const files = await loadFiles(d.html, id => d.files?.find(x => x.id === id) || fullItem(id));
+      if (!vaultC || !n.locked || items.get(n.id) !== n || n.lockbox !== box) return;
       const ids = new Map();
-      for (const f of requiredFiles(d.html, id => d.files?.find(x => x.id === id) || items.get(id))) {
+      for (const f of files) {
         const id = C.uid(); ids.set(f.id,id); save({...f,id});
       }
       loadedId = null;
@@ -3153,6 +3339,12 @@ function toMD(html, paths = new Map()) {
       else if (t === 'B' || t === 'STRONG') o += '**' + inner() + '**';
       else if (t === 'I' || t === 'EM') o += '_' + inner() + '_';
       else if (t === 'S' || t === 'DEL' || t === 'STRIKE') o += '~~' + inner() + '~~';
+      else if (t === 'MARK') o += '==' + inner() + '==';
+      else if (t === 'TABLE') {
+        const rows = [...c.querySelectorAll('tr')].map(r => [...r.children].map(x => walk(x).trim().replace(/\s*\n+\s*/g, ' ').replace(/\|/g, '\\|'))), wide = Math.max(0, ...rows.map(r => r.length));
+        const line = r => '| ' + Array.from({ length: wide }, (_, k) => r[k] || ' ').join(' | ') + ' |\n';
+        if (rows.length) o += '\n' + line(rows[0]) + '|' + ' --- |'.repeat(wide) + '\n' + rows.slice(1).map(line).join('') + '\n';
+      }
       else if (t === 'CODE') o += '`' + c.textContent + '`';
       else if (t === 'PRE') o += '\n```\n' + c.textContent.replace(/\n$/, '') + '\n```\n\n';
       else if (t === 'BLOCKQUOTE') o += inner().trim().split('\n').map(l => '> ' + l).join('\n') + '\n\n';
@@ -3180,13 +3372,15 @@ const fname = n => (n.title || 'Untitled').replace(/[\\/:*?"<>|]+/g, '-').slice(
 async function exportNote(n, kind) {
   await commitBody();
   if (!n || n.locked) return toast('Use a password-protected web page for vault notes.');
-  try { requiredFiles(n.html, id => items.get(id)); } catch (e) { return toast(e.message); }
+  if (fileRefsIn(n.html).some(id => items.get(id)?.type !== 'file')) return toast('An attachment is missing or damaged. Check sync and try again.');
   if (kind === 'md' && fileRefsIn(n.html).length) return portableZip([n]);
   if (kind === 'txt' && fileRefsIn(n.html).length && !await dialog({title:'Text only?',text:'This leaves out attachments. Choose Markdown ZIP to keep them.',ok:'Text Only'})) return;
   if (n.locked || items.get(n.id) !== n) return;
   if (kind === 'md') return saveFile(fname(n) + '.md', noteMD(n));
   if (kind === 'txt') return saveFile(fname(n) + '.txt', (n.title || 'Untitled') + '\n\n' + new DOMParser().parseFromString(clean(htmlOf(n)), 'text/html').body.innerText);
-  saveFile(fname(n) + '.html', `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(n.title || 'Untitled')}</title></head><body><h1>${esc(n.title || 'Untitled')}</h1>${embedFiles(clean(htmlOf(n)), n)}</body></html>`);
+  let page; try { page = await embedFiles(clean(htmlOf(n)), n); } catch (e) { return toast(e.message); }
+  if (n.locked || items.get(n.id) !== n) return;
+  return saveFile(fname(n) + '.html', `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(n.title || 'Untitled')}</title></head><body><h1>${esc(n.title || 'Untitled')}</h1>${page}</body></html>`);
 }
 
 // ---------- web page export ----------
@@ -3220,11 +3414,12 @@ ul.checklist li[data-checked=true]{color:var(--ink2);text-decoration:line-throug
 .box input{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--fill);color:var(--ink);outline:none}.box input:focus{border-color:var(--blue)}
 .box button{margin-top:10px;width:100%;font:inherit;font-weight:600;padding:10px;border:0;border-radius:9px;background:var(--blue);color:#fff;cursor:pointer}.box button:disabled{opacity:.6}
 .err{color:#f2455f!important;margin-top:10px!important}.exp{color:var(--ink2);font-size:13px;margin-top:32px}
+table{border-collapse:collapse;margin:14px 0;display:block;overflow-x:auto}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}mark{background:#fff0a0;color:#1d1d1f}
 footer{max-width:720px;margin:0 auto;padding:0 24px 40px;color:var(--ink2);font-size:12px}`;
-const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const b64 = C.b64e;
 async function leafletHTML(n, { pw, exp }) {
   if (n.locked && (!vaultC || openLocked?.id !== n.id || !pw || pw.length < 8)) throw Error('Open the vault and set an export password.');
-  const te = new TextEncoder(), title = n.title || 'Untitled', html = embedFiles(clean(htmlOf(n)), n);
+  const te = new TextEncoder(), title = n.title || 'Untitled', html = await embedFiles(clean(htmlOf(n)), n);
   let data;
   if (pw) {
     const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
@@ -3394,8 +3589,9 @@ async function sendCopy(n) {
   let name, text;
   if (n.locked || items.get(n.id) !== n) return;
   if (v.as === 'page') {
-    try { requiredFiles(n.html, id => items.get(id)); } catch (e) { return toast(e.message); }
-    name = v.pw ? 'Protected Note.html' : `${fname(n)}.html`; text = await leafletHTML(n, { pw: v.pw, exp: +v.exp ? Date.now() + +v.exp * 864e5 : 0 }); }
+    name = v.pw ? 'Protected Note.html' : `${fname(n)}.html`;
+    try { text = await leafletHTML(n, { pw: v.pw, exp: +v.exp ? Date.now() + +v.exp * 864e5 : 0 }); } catch (e) { return toast(e.message); }
+    if (n.locked || items.get(n.id) !== n) return; }
   else text = title + '\n\n' + htmlText(clean(htmlOf(n)));
   const h = sendH();
   if (!h) return saveFile(name || `${fname(n)}.txt`, text);
@@ -3450,23 +3646,59 @@ async function exportBackup() {
     kr = await C.rewrapKeyring(keyring, cipher, v.a);
   }
   if (!active || active !== cipher || !await flush()) return toast('Backup stopped. Reopen and retry.');
-  let backup;
+  toast('Preparing the backup…');
+  let out = null;
   try {
-    backup = { format:'folio-backup', v:2, exportedAt:new Date().toISOString(), keyring:kr, items:await store.all() };
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(backup.items)));
-    backup.manifest = await C.sealJSON(active, {digest:String(new Uint8Array(digest))}, new TextEncoder().encode('alcove:backup:2'));
-    const records = await verifiedBackupItems(backup, active);
-    if (records.some(o => o.locked && (o.fileRefs?.length || o.syncOthers?.length))) throw Error();
-    if (records.length !== items.size || records.some(o => !items.has(o.id)) || active !== cipher || dirty.size || flushing) throw Error();
-  } catch { return toast('Backup stopped. Check saved notes and attachments and retry.'); }
-  await saveFile(`alcove-backup-${toLocalInput(Date.now()).slice(0, 10)}.json`, JSON.stringify(backup));
+    // Written a record at a time, in the same layout as always: the digest covers the list exactly as it's stored.
+    out = await openSink(`alcove-backup-${toLocalInput(Date.now()).slice(0, 10)}.json`);
+    const te = new TextEncoder(), hash = C.sha256(), check = backupChecker(1, active);
+    await out.write(JSON.stringify({ format:'folio-backup', v:2, exportedAt:new Date().toISOString(), keyring:kr }).slice(0, -1) + ',"items":[');
+    let count = 0;
+    const add = async (id, rec) => {
+      if (!rec || active !== cipher) throw Error();
+      const o = await check.add(rec), text = (count++ ? ',' : '') + JSON.stringify(rec);
+      if (!items.has(o.id) || o.locked && (o.fileRefs?.length || o.syncOthers?.length)) throw Error();
+      hash.add(te.encode(count === 1 ? '[' + text : text)); await out.write(text);
+    };
+    const ids = await store.ids();
+    if (ids) await eachRecord(ids, add); else for (const rec of await store.all()) await add(rec.id, rec);
+    await check.finish(); hash.add(te.encode(']'));
+    if (count !== items.size || active !== cipher || dirty.size || flushing) throw Error();
+    const manifest = await C.sealJSON(active, { digest:String(new Uint8Array(await hash.done())) }, te.encode('alcove:backup:2'));
+    await out.write('],"manifest":' + JSON.stringify(manifest) + '}');
+  } catch { await out?.cancel(); return toast('Backup stopped. Check saved notes and attachments and retry.'); }
+  await out.end();
+}
+/** A file being saved in pieces, so its size isn't limited by memory. Takes text or bytes. Older apps and browsers get it whole at the end. */
+async function openSink(name) {
+  const h = window.webkit?.messageHandlers?.folioSave;
+  if (!h || !lazy) {
+    const parts = [];
+    return { limit: 512 * 1024 * 1024, write: async x => { parts.push(x); }, cancel: async () => {}, end: () => saveFile(name, parts.every(x => typeof x === 'string') ? parts.join('') : new Blob(parts, { type: 'application/zip' })) };
+  }
+  await h.postMessage({ op: 'begin', name });
+  let text = '', dead = false;
+  const push = async () => { if (text) { const x = text; text = ''; await h.postMessage({ op: 'write', text: x }); } };
+  return {
+    limit: 0xfffffffe,
+    async write(x) {
+      if (typeof x === 'string') { text += x; if (text.length > 2e6) await push(); return; }
+      await push();
+      for (let i = 0; i < x.length; i += 3 << 20) await h.postMessage({ op: 'write', b64: b64(x.subarray(i, i + (3 << 20))) });
+    },
+    async cancel() { dead = true; text = ''; try { await h.postMessage({ op: 'cancel' }); } catch { /* already gone */ } },
+    async end() {
+      if (dead) return;
+      try { await push(); if (await h.postMessage({ op: 'end', name })) toast('Saved ' + name); }
+      catch (e) { toast(`Couldn't save ${name}. ${e?.message || ''}`.trim()); }
+    }
+  };
 }
 function restoreBackup() {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
   inp.onchange = async () => {
     const f = inp.files[0]; if (!f) return;
-    let b; try { b = JSON.parse(await f.text()); } catch { return toast("That file isn't an Alcove backup."); }
-    if (b?.format !== 'folio-backup' || !b.keyring?.wrap || !Array.isArray(b.items)) return toast("That file isn't an Alcove backup.");
+    const b = await openBackup(f); if (!b) return toast("That file isn't an Alcove backup.");
     let bc = null;
     const fields = [{ id: 'pw', label: "The backup's password", type: 'password' }];
     fields.validate = async v => { try { bc = await C.openKeyring(b.keyring, v.pw); return null; } catch (e) { return e.message === 'Wrong password' ? "That password didn't open this backup." : e.message; } };
@@ -3474,9 +3706,17 @@ function restoreBackup() {
     if (!v || !bc) return;
     await commitBody();
     if (!await flush()) { bc.wipe(); return toast('Save pending changes before restoring.'); } // the open note's last typing is saved first, so it can't overwrite a restored copy later
-    let added = 0, skipped = 0, objs;
+    let added = 0, skipped = 0; const objs = [], session = cipher;
     const curVault = vaultMeta(), restored = new Set();
-    try { objs = await verifiedBackupItems(b, bc); }
+    // Everything is checked first, keeping only what the checks below need. Then the file is read again and merged.
+    toast('Checking the backup…');
+    try {
+      const check = backupChecker(b.v, bc);
+      await check.finish(await b.scan(async rec => {
+        const o = await check.add(rec);
+        objs.push({ id: o.id, type: o.type, locked: o.locked, fileRefs: o.fileRefs, salt: o.salt });
+      }));
+    }
     catch { bc.wipe(); return toast('Backup verification failed. Nothing was merged.'); }
     const bVault = objs.find(o => o.type === 'vault');
     const vaultClash = curVault && bVault && bVault.salt !== curVault.salt;
@@ -3486,13 +3726,19 @@ function restoreBackup() {
     if (vaultClash || objs.some(o => o.type === 'note' && items.has(o.id) && !!items.get(o.id).locked !== !!o.locked)) {
       bc.wipe(); return toast('Restore stopped. Vault or note protection differs. Restore to an empty library instead.');
     }
-    for (const o of objs) {
-      if (o.type === 'settings') continue;
-      if (o.type === 'vault') { if (!curVault) { save(o); added++; } continue; }
-      if (o.type === 'note' && o.locked && vaultClash) { skipped++; continue; }
-      const ex = items.get(o.id);
-      if (!ex || (o.updatedAt || 0) > (ex.updatedAt || 0)) { save(o); restored.add(o.id); added++; }
-    }
+    const checked = new Set(objs.map(o => o.id));
+    try {
+      await b.scan(async rec => {
+        const o = await C.openJSON(bc, rec, C.itemAD(rec.id));
+        if (cipher !== session || !checked.has(o.id)) throw Error('Restore interrupted. Restore the same backup again to finish.');
+        if (o.type === 'settings') return;
+        if (o.type === 'vault') { if (!curVault) { save(o); added++; } return; }
+        if (o.type === 'note' && o.locked && vaultClash) { skipped++; return; }
+        const ex = items.get(o.id);
+        if (!ex || (o.updatedAt || 0) > (ex.updatedAt || 0)) { save(o); restored.add(o.id); added++; }
+        await ease();
+      });
+    } catch (e) { bc.wipe(); if (cipher === session) renderAll(); return toast(e?.message || 'Restore interrupted. Restore the same backup again to finish.'); }
     // Old versions of a note that is locked now stay out: a locked note keeps no readable history outside the vault.
     for (const x of all('version')) if (items.get(x.noteId)?.locked) removeItem(x.id);
     bc.wipe();
@@ -3507,62 +3753,82 @@ const crcTable = Uint32Array.from({length:256}, (_, i) => {
   for (let j=0; j<8; j++) i = (i >>> 1) ^ (i & 1 ? 0xedb88320 : 0);
   return i;
 });
+const crcTables = [Int32Array.from(crcTable)];
+for (let k = 1; k < 4; k++) crcTables[k] = crcTables[k - 1].map(v => crcTable[v & 255] ^ (v >>> 8));
 function zipCRC(bytes) {
-  let value = -1;
-  for (const byte of bytes) value = crcTable[(value ^ byte) & 255] ^ (value >>> 8);
+  let value = -1, i = 0;
+  // Four bytes at a time, with the tables below, so large recordings check quickly.
+  for (const end = bytes.length - 3; i < end; i += 4) {
+    value ^= bytes[i] | bytes[i + 1] << 8 | bytes[i + 2] << 16 | bytes[i + 3] << 24;
+    value = crcTables[3][value & 255] ^ crcTables[2][value >>> 8 & 255] ^ crcTables[1][value >>> 16 & 255] ^ crcTables[0][value >>> 24];
+  }
+  for (; i < bytes.length; i++) value = crcTable[(value ^ bytes[i]) & 255] ^ (value >>> 8);
   return (value ^ -1) >>> 0;
 }
-// Classic ZIP, stored entries, UTF-8 names.
-function storedZip(entries) {
-  const encoder = new TextEncoder(), local = [], central = [];
+// Classic ZIP, stored entries, UTF-8 names. Each file is written as it's added, and the index at the end.
+function zipWriter(out) {
+  const encoder = new TextEncoder(), central = [];
   let offset = 0, length = 0;
-  if (entries.size >= 65535) throw Error('Too many files. Export smaller groups.');
-  for (const [path,bytes] of entries) {
-    const name = encoder.encode(path), crc = zipCRC(bytes);
-    if (name.length > 65535 || bytes.length > MAX_FILE) throw Error('File too large for portable export.');
-    function header(dir) {
-      const data = new Uint8Array((dir ? 46 : 30) + name.length), v = new DataView(data.buffer);
-      const short = (i,x) => v.setUint16(i,x,true), long = (i,x) => v.setUint32(i,x,true);
-      long(0, dir ? 0x02014b50 : 0x04034b50);
-      if (dir) { short(4,20); long(42,offset); }
-      const start = dir ? 6 : 4;
-      short(start,20); short(start+2,0x800); short(start+8,33);
-      long(start+10,crc); long(start+14,bytes.length); long(start+18,bytes.length);
-      short(start+22,name.length); data.set(name,data.length-name.length);
-      return data;
+  return {
+    async add(path, bytes) {
+      const name = encoder.encode(path), crc = zipCRC(bytes);
+      if (central.length >= 65534) throw Error('Too many files. Export smaller groups.');
+      if (name.length > 65535 || bytes.length > MAX_FILE) throw Error('File too large for portable export.');
+      const header = dir => {
+        const data = new Uint8Array((dir ? 46 : 30) + name.length), v = new DataView(data.buffer);
+        const short = (i,x) => v.setUint16(i,x,true), long = (i,x) => v.setUint32(i,x,true);
+        long(0, dir ? 0x02014b50 : 0x04034b50);
+        if (dir) { short(4,20); long(42,offset); }
+        const start = dir ? 6 : 4;
+        short(start,20); short(start+2,0x800); short(start+8,33);
+        long(start+10,crc); long(start+14,bytes.length); long(start+18,bytes.length);
+        short(start+22,name.length); data.set(name,data.length-name.length);
+        return data;
+      };
+      const a = header(false), b = header(true);
+      if (offset + a.length + bytes.length + length + b.length + 22 > out.limit) throw Error('ZIP too large. Export smaller groups.');
+      await out.write(a); await out.write(bytes);
+      central.push(b); length += b.length; offset += a.length + bytes.length;
+    },
+    async finish() {
+      for (const b of central) await out.write(b);
+      const end = new DataView(new ArrayBuffer(22));
+      end.setUint32(0,0x06054b50,true); end.setUint16(8,central.length,true); end.setUint16(10,central.length,true);
+      end.setUint32(12,length,true); end.setUint32(16,offset,true);
+      await out.write(new Uint8Array(end.buffer));
     }
-    const a = header(false), b = header(true);
-    local.push(a,bytes); central.push(b); length += b.length; offset += a.length + bytes.length;
-    if (length + offset > 512*1024*1024) throw Error('ZIP too large. Export smaller groups.');
-  }
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0,0x06054b50,true); end.setUint16(8,entries.size,true); end.setUint16(10,entries.size,true);
-  end.setUint32(12,length,true); end.setUint32(16,offset,true);
-  return new Blob([...local,...central,end], {type:'application/zip'});
+  };
 }
 async function portableZip(list) {
-  const parts = new Map(), paths = new Map(), encoder = new TextEncoder();
+  const paths = new Map(), encoder = new TextEncoder(), active = cipher;
   const safe = x => String(x || '').replace(/[\\/:*?"<>|\x00-\x1f]/g,'-').replace(/^[. ]+|[. ]+$/g,'').slice(0,80) || 'Untitled';
+  let out = null;
   try {
+    out = await openSink('Alcove Notes.zip');
+    const zip = zipWriter(out);
     for (const [i,n] of list.entries()) {
+      if (cipher !== active) throw Error('Alcove locked.');
       if (n.locked) throw Error('Vault notes require an encrypted backup.');
-      const dirs = [];
+      const html = n.html, dirs = [];
       for (let b = items.get(n.notebooks?.[0]); b?.type === 'notebook' && dirs.length < 64; b = items.get(b.parentId)) dirs.unshift(safe(b.title));
       const links = new Map();
-      for (const f of requiredFiles(n.html,id => items.get(id))) {
-        if (!paths.has(f.id)) {
+      for (const id of fileRefsIn(html)) {
+        if (!paths.has(id)) {
+          const [f] = await loadFiles(`<a data-file="${id}">`); // one attachment in memory at a time
           const path = 'assets/' + (paths.size + 1) + '/' + safe(f.name);
-          paths.set(f.id,path); parts.set(path,fromB64(f.data));
+          await zip.add(path, fromB64(f.data)); paths.set(id,path);
         }
-        links.set(f.id,'../'.repeat(dirs.length+1) + paths.get(f.id).split('/').map(x => encodeURIComponent(x).replace(/\(/g,'%28').replace(/\)/g,'%29')).join('/'));
+        links.set(id,'../'.repeat(dirs.length+1) + paths.get(id).split('/').map(x => encodeURIComponent(x).replace(/\(/g,'%28').replace(/\)/g,'%29')).join('/'));
       }
+      if (n.locked) throw Error('Vault notes require an encrypted backup.');
       const fields = {title:n.title || 'Untitled', tags:(n.tags || []).map(id => items.get(id)?.title || items.get(id)?.name).filter(Boolean),
         created:n.createdAt, updated:n.updatedAt, favorite:!!n.favorite, pinned:!!n.pinned, color:n.color || ''};
       const meta = Object.entries(fields).map(([k,v]) => k + ': ' + JSON.stringify(v)).join('\n');
-      parts.set(['Notes',...dirs,safe(n.title)+' '+(i+1)+'.md'].join('/'), encoder.encode('---\n'+meta+'\n---\n'+toMD(n.html,links)+'\n'));
+      await zip.add(['Notes',...dirs,safe(n.title)+' '+(i+1)+'.md'].join('/'), encoder.encode('---\n'+meta+'\n---\n'+toMD(html,links)+'\n'));
     }
-    await saveFile('Alcove Notes.zip',storedZip(parts));
-  } catch (e) { toast('Export stopped. '+e.message); }
+    await zip.finish();
+  } catch (e) { await out?.cancel(); return toast('Export stopped. '+e.message); }
+  await out.end();
 }
 
 async function exportAll() {
@@ -3692,22 +3958,29 @@ async function recoverLibrary() {
     const raw = C.b64d(response.key);
     try { c = await C.makeCipher(ring.suite, raw); } finally { raw.fill(0); }
     if (!(await C.keyFits(ring, c))) throw Error('The iCloud key does not match these notes.');
-    if (keyring || cipher || await store.getMeta('keyring') || (await store.all()).length) throw Error('This device already has notes.');
-    if (!response.token || !Array.isArray(response.records) || response.count !== response.records.length) {
-      throw Error('iCloud has not finished downloading this library.');
+    if (keyring || cipher || await store.getMeta('keyring') || !await emptyStore()) throw Error('This device already has notes.');
+    const { token, ids } = response;
+    if (!token || !Array.isArray(ids) || !ids.length) throw Error('iCloud has not finished downloading this library.');
+    // The sealed records come a batch at a time and are opened to check them, then let go. The app remembers a
+    // fingerprint of each one, and only saves records that still match it.
+    const check = backupChecker(1, c);
+    for (let i = 0; i < ids.length;) {
+      $('#lockmsg').textContent = `Verifying encrypted notes… ${Math.floor(i / ids.length * 100)}%`;
+      const got = await cloudCall('cloudRecords', { token, ids: ids.slice(i, i + 500) });
+      if (!Array.isArray(got) || !got.length) throw Error('iCloud has not finished downloading this library.');
+      for (const text of got) {
+        const id = ids[i++]; if (text == null) continue; // deleted on another device
+        const rec = JSON.parse(text);
+        if (rec.id !== id) throw Error('Mismatched iCloud record.');
+        await check.add(rec);
+      }
     }
-    $('#lockmsg').textContent = 'Verifying encrypted notes…';
-    const sealed = response.records.map(row => {
-      const rec = JSON.parse(row.record);
-      if (rec.id !== row.id) throw Error('Mismatched iCloud record.');
-      return rec;
-    });
-    await verifiedBackupItems({ v: 1, items: sealed }, c);
-    if (keyring || cipher || lockMode !== 'setup' || await store.getMeta('keyring') || (await store.all()).length) {
+    await check.finish();
+    if (keyring || cipher || lockMode !== 'setup' || await store.getMeta('keyring') || !await emptyStore()) {
       throw Error('Library changed. Recovery stopped.');
     }
     if (!await devH().postMessage({ op: 'save', key: response.key, presence: true })) throw Error('Device protection unavailable.');
-    if (!await cloudCall('cloudCommit', { token: response.token })) throw Error('Recovery was interrupted. Retry.');
+    if (!await cloudCall('cloudCommit', { token })) throw Error('Recovery was interrupted. Retry.');
     keyring = ring;
     cipher = c;
     await devStatus();
@@ -3730,16 +4003,40 @@ async function cloudHistory() {
     const options = days.map(d => ({ value: String(d), label: new Date(d * 86400000).toISOString().slice(0, 10) }));
     const choice = await dialog({ title: 'Daily snapshots', fields: [{ id: 'day', type: 'select', label: 'Date (UTC)', options }], ok: 'Browse' });
     if (!choice || active !== cipher) return;
-    const backup = await cloudCall('cloudHistory', { day: Number(choice.day) });
-    const records = await verifiedBackupItems(backup, active);
-    const available = records.filter(o => o.type === 'note' && !o.locked && !items.get(o.id)?.locked);
+    const day = Number(choice.day), backup = await cloudCall('cloudHistory', { day });
+    if (active !== cipher) return;
+    if (![1,2].includes(backup?.v) || !Array.isArray(backup.items)) throw Error('Update Alcove to open this snapshot.');
+    const found = new Map(), shared = new Map((backup.shared || []).map(x => [x.id, x.h]));
+    const read = async rec => {
+      const o = await C.openJSON(active, rec, C.itemAD(rec.id));
+      if (o?.id !== rec.id) throw Error('Mismatched snapshot record.');
+      return o;
+    };
+    const fetchShared = async id => { const rec = JSON.parse(await cloudCall('cloudHistory', { day, file: shared.get(id) })); if (rec.id !== id) throw Error('Mismatched snapshot record.'); return read(rec); };
+    for (const rec of backup.items) { const o = await read(rec); if (o.type === 'note' || o.type === 'file') found.set(o.id, o); }
+    // Large records are stored apart. Ones this library already knows as attachments don't need opening to find notes.
+    for (const id of shared.keys()) {
+      if (['file', 'version'].includes(items.get(id)?.type)) continue;
+      try { const o = await fetchShared(id); if (o.type === 'note') found.set(id, o); } catch { /* one missing record doesn't hide the others */ }
+      if (active !== cipher) return;
+    }
+    const available = [...found.values()].filter(o => o.type === 'note' && !o.locked && !items.get(o.id)?.locked);
     if (active !== cipher || !available.length) return toast('No unlocked notes available.');
     const pick = await dialog({ title: 'Restore a copy', text: 'Current notes stay unchanged. Locked notes are excluded.', fields: [{ id: 'note', type: 'select', label: 'Note', options: available.map(o => ({ value: o.id, label: o.title || 'Untitled' })) }], ok: 'Restore Copy' });
     const note = available.find(n => n.id === pick?.note);
     if (!note || active !== cipher || items.get(note.id)?.locked) return;
+    // Pictures and files that are no longer in this library come back with the note.
+    let lost = 0;
+    for (const id of fileRefsIn(note.html)) {
+      if (items.get(id)?.type === 'file') continue;
+      let f = found.get(id); if (!f && shared.has(id)) try { f = await fetchShared(id); } catch { /* counted below */ }
+      if (active !== cipher) return;
+      if (f?.type === 'file' && typeof f.data === 'string' && b64Size(f.data) === f.size) save(f); else lost++;
+    }
     delete note.deletedAt;
     await duplicateNote(note);
     await flush();
+    if (lost) toast(`Copy restored. ${lost} attachment${lost === 1 ? '' : 's'} could not be found in that snapshot.`);
   } catch (e) { toast('Unable to restore snapshot. ' + (e.message || e)); }
 }
 
@@ -3804,7 +4101,10 @@ async function syncJoin(remoteKeyring, recs, info) {
   for (const r of recs) { try { theirs.set(r.id, await C.openJSON(rc, r, C.itemAD(r.id))); } catch { /* not readable with that password: left alone */ } }
   if (recs.length && !theirs.size) { rc.wipe(); return dialog({ title: "Couldn't Open Those Notes", text: "The password worked, but the notes in that folder didn't open with it. Nothing was changed.", ok: 'OK', cancel: null }); }
   const { keep, drop } = syncMergePlan(theirs);
-  for (const o of keep) await store.put({ id: o.id, ...(await C.sealJSON(rc, o, C.itemAD(o.id))) });
+  for (const o of keep) {
+    const full = o.stub ? await fullItem(o.id) : o; // never write a stub over the record it stands for
+    if (full) await store.put({ id: o.id, ...(await C.sealJSON(rc, full, C.itemAD(o.id))) });
+  }
   for (const id of drop) await store.del(id);
   await store.setMeta('keyring', remoteKeyring);
   const hadDev = dev.stored, pres = dev.presence;
@@ -3813,6 +4113,7 @@ async function syncJoin(remoteKeyring, recs, info) {
   lockVault(true); items.clear();
   for (const [id, o] of theirs) items.set(id, o);
   for (const o of keep) items.set(o.id, o);
+  opened.clear(); openedSize = 0; indexSoon();
   await bioOff();
   sel = null; tabs = []; act = -1; loadedId = null; $('#tabbar').innerHTML = '';
   enterApp();
@@ -3894,22 +4195,28 @@ async function syncJoinFromLock() {
 window.folioSyncChanged = async (ids, keyChanged, others) => {
   if (keyChanged) { try { keyring = await store.getMeta('keyring') || keyring; } catch { /* keep the one we have */ } }
   if (!cipher || (!ids?.length && !others?.length)) return;
-  const recs = new Map((await store.all()).map(r => [r.id, r]));
-  const kept = new Set(); // changed here but not yet saved: this device's copy wins, and the folder's becomes the other version
+  const active = cipher, rival = new Set((others || []).map(o => o.id));
+  const kept = new Map(); // changed here but not yet saved: this device's copy wins, and the folder's becomes the other version
   let changed = false, openChanged = false;
-  for (const id of ids || []) {
-    // Not yet saved here, or being typed in right now: this device's copy is newer and goes out next.
-    if (dirty.has(id) || (id === sel && bodyTimer)) { kept.add(id); continue; }
-    const r = recs.get(id);
-    if (!r) { if (items.delete(id)) changed = true; } else {
-      try { items.set(id, await C.openJSON(cipher, r, C.itemAD(id))); changed = true; } catch { continue; }
-    }
+  const take = started => async (id, r) => {
+    let o = null, bad = false;
+    if (r) try { o = await C.openJSON(active, r, C.itemAD(id)); } catch { bad = true; }
+    if (cipher !== active) return false;
+    // Not yet saved here, being typed in right now, or saved since this copy was read: this device's copy is newer and goes out next.
+    if (dirty.has(id) || (id === sel && bodyTimer) || lastSave.get(id) >= started) { kept.set(id, rival.has(id) ? r : null); return; }
+    if (bad) return;
+    forget(id);
+    if (!r) { if (items.get(id)?.stub) indexSoon(); if (items.delete(id)) changed = true; }
+    else { const s = slim(o); items.set(id, s); if (s !== o) indexSoon(); changed = true; }
     if (id === sel) openChanged = true;
-  }
+  };
+  const list = ids || [];
+  if (lazy) for (let i = 0; i < list.length; i += 200) { await eachRecord(list.slice(i, i + 200), take(performance.now())); if (cipher !== active) return; }
+  else { const started = performance.now(), recs = new Map((await store.all()).map(r => [r.id, r])), one = take(started); for (const id of list) if (await one(id, recs.get(id)) === false) return; }
   for (const { id, rec } of others || []) {
     let o;
     try {
-      const box = kept.has(id) ? recs.get(id) : JSON.parse(rec);
+      const box = kept.has(id) ? kept.get(id) : JSON.parse(rec);
       if (box) o = await C.openJSON(cipher, box, C.itemAD(id));
     } catch { /* unreadable: nothing to keep */ }
     if (o && await addSyncOthers(items.get(id), o)) { changed = true; if (id === sel) openChanged = true; }
@@ -4337,7 +4644,7 @@ async function openSettings(pane) {
       f.close();
       const v = await dialog({ title: 'Erase Everything?', text: 'All notes, notebooks, tags and reminders in this browser will be deleted. Encrypted backups you exported are not affected.', fields: [{ id: 'sure', label: 'I understand this cannot be undone', type: 'checkbox' }], ok: 'Erase Everything', danger: true });
       if (!v?.sure) return;
-      clearInterval(ticker); lockVault(true); cipher.wipe(); cipher = null; items.clear(); dirty.clear(); sel = null; await store.wipe(); await bioOff(); await devForget(); keyring = null; applyTheme(); applyType({}); $('#banner')?.remove(); showLock('setup');
+      clearInterval(ticker); lockVault(true); cipher.wipe(); cipher = null; items.clear(); opened.clear(); openedSize = 0; dirty.clear(); sel = null; await store.wipe(); await bioOff(); await devForget(); keyring = null; applyTheme(); applyType({}); $('#banner')?.remove(); showLock('setup');
     };
   } }).then(() => { setPlace = null; store.setMeta('resumeSettings', null).catch(() => {}); });
 }
@@ -4453,6 +4760,7 @@ body.addEventListener('input', e => {
 });
 // Makes links and attachments in the editor (or another element) ready to show: link text follows the current title, pictures get their data.
 function hydrate(root = body) {
+  const later = []; // pictures still on disk: shown one after another as they open
   for (const a of root.querySelectorAll('a.wikilink[data-note]')) {
     const t = items.get(a.dataset.note), ok = t?.type === 'note';
     a.setAttribute('contenteditable', 'false');
@@ -4462,7 +4770,7 @@ function hydrate(root = body) {
   }
   for (const img of root.querySelectorAll('img[data-file]')) {
     const f = noteFile(img.dataset.file, root === body ? items.get(sel) : null);
-    if (f?.type === 'file' && IMG_TYPES.test(f.mime)) { if (!img.getAttribute('src')) img.setAttribute('src', fileURL(f)); img.title = `${f.name} · ${fsize(f.size)}`; }
+    if (f?.type === 'file' && IMG_TYPES.test(f.mime)) { if (!img.getAttribute('src')) { if (f.stub) later.push(img); else img.setAttribute('src', fileURL(f)); } img.title = `${f.name} · ${fsize(f.size)}`; }
     else { img.removeAttribute('src'); img.classList.add('broken'); img.alt = img.alt || 'Missing picture'; }
   }
   for (const a of root.querySelectorAll('a.attach[data-file]')) {
@@ -4470,6 +4778,15 @@ function hydrate(root = body) {
     a.setAttribute('contenteditable', 'false');
     a.classList.toggle('broken', f?.type !== 'file');
     a.title = f?.type === 'file' ? `${f.name} · ${fsize(f.size)} · click for options` : 'This attachment is missing';
+  }
+  return showPictures(later);
+}
+async function showPictures(list) {
+  for (const img of list) {
+    if (!img.isConnected && !img.parentNode) continue;
+    const id = img.dataset.file, f = await fullItem(id);
+    if (img.getAttribute('src') || img.dataset.file !== id) continue;
+    if (f) img.setAttribute('src', fileURL(f)); else if (cipher) { img.classList.add('broken'); img.alt = img.alt || 'Missing picture'; }
   }
 }
 // Keeps the text of links to a note in step with its title, so search and export read right.
@@ -4534,8 +4851,8 @@ function snapshot(n, force) {
   const h = n.html || '';
   if (n.locked || (!h.replace(/<[^>]*>|&nbsp;/g, '').trim() && !/data-file=/.test(h))) return;
   const vs = versionsOf(n.id), last = vs[0];
-  if (last && last.html === (n.html || '') && last.title === (n.title || '')) return;
   if (!force && last && Date.now() - last.savedAt < VERSION_GAP) return;
+  if (last && last.title === (n.title || '') && (last.stub ? last.sig === textSig(h) : last.html === h)) return;
   save({ id: C.uid(), type: 'version', noteId: n.id, title: n.title || '', html: n.html || '', at: n.updatedAt || Date.now(), savedAt: Date.now() });
   for (const v of vs.slice(VERSION_MAX - 1)) removeItem(v.id);
 }
@@ -4547,15 +4864,18 @@ async function showHistory(n) {
   const vs = versionsOf(n.id);
   if (!vs.length) return toast('No earlier versions yet. Alcove keeps one each time you come back to edit after 5 minutes.');
   let cur = vs[0];
-  const html = `<div class="vh"><div class="vh-list" role="listbox" aria-label="Versions">${vs.map((v, i) => `<button type="button" role="option" data-v="${esc(v.id)}" class="${i ? '' : 'on'}" aria-selected="${!i}"><b>${esc(longWhen(v.at))}</b><small>${esc(rel(v.at))} · ${(htmlText(v.html).match(/\S+/g) || []).length} words</small></button>`).join('')}</div><div class="vh-prev"><h3></h3><div class="vh-body"></div></div></div>`;
+  const html = `<div class="vh"><div class="vh-list" role="listbox" aria-label="Versions">${vs.map((v, i) => `<button type="button" role="option" data-v="${esc(v.id)}" class="${i ? '' : 'on'}" aria-selected="${!i}"><b>${esc(longWhen(v.at))}</b><small>${esc(rel(v.at))} · ${v.words ?? wordsIn(v.html)} words</small></button>`).join('')}</div><div class="vh-prev"><h3></h3><div class="vh-body"></div></div></div>`;
   const ok = await dialog({ title: 'Version History', text: `Earlier copies of “${n.title || 'Untitled'}”. Restoring keeps your current text as a version too.`, html, ok: 'Restore This Version', cancel: 'Close', wide: 'wide xwide', onOpen: f => {
-    const show = v => { cur = v; f.querySelector('.vh-prev h3').textContent = v.title || 'Untitled'; const b = f.querySelector('.vh-body'); b.innerHTML = clean(v.html) || '<p class="bl-none">This version was empty.</p>'; hydrate(b); b.querySelectorAll('[contenteditable]').forEach(x => x.removeAttribute('contenteditable')); f.querySelectorAll('[data-v]').forEach(x => { const on = x.dataset.v === v.id; x.classList.toggle('on', on); x.setAttribute('aria-selected', on); }); };
+    const show = async v => { cur = v; f.querySelector('.vh-prev h3').textContent = v.title || 'Untitled'; const b = f.querySelector('.vh-body'), full = await fullItem(v.id); if (cur !== v) return; b.innerHTML = full ? clean(full.html) || '<p class="bl-none">This version was empty.</p>' : '<p class="bl-none">This version couldn’t be opened.</p>'; hydrate(b); b.querySelectorAll('[contenteditable]').forEach(x => x.removeAttribute('contenteditable')); f.querySelectorAll('[data-v]').forEach(x => { const on = x.dataset.v === v.id; x.classList.toggle('on', on); x.setAttribute('aria-selected', on); }); };
     f.querySelector('.vh-list').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) show(vs.find(v => v.id === b.dataset.v)); });
     show(cur);
   } });
   if (!ok || !cur) return;
+  const chosen = await fullItem(cur.id);
+  if (!chosen) return toast('That version couldn’t be opened.');
+  if (items.get(n.id) !== n || n.locked) return;
   snapshot(n, true);
-  n.html = clean(cur.html); n.text = htmlText(n.html); n.title = cur.title; loadedId = null; touch(n); renderAll();
+  n.html = clean(chosen.html); n.text = htmlText(n.html); n.title = cur.title; loadedId = null; touch(n); renderAll();
   toast(`Restored the version from ${longWhen(cur.at)}`);
 }
 
@@ -4568,6 +4888,8 @@ const fileURL = f => `data:${f.mime};base64,${f.data}`;
 const fromB64 = s => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
 const EXT_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', svg: 'image/svg+xml', pdf: 'application/pdf', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', zip: 'application/zip' };
 const mimeOf = name => EXT_MIME[(name.split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
+// A file whose bytes are read only when it's saved (see importEntries).
+const pendingFile = (name, mime, from) => ({ id: C.uid(), type: 'file', name: String(name || 'File').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 120), mime: mime || 'application/octet-stream', size: from.size, createdAt: Date.now(), from });
 function addFileRecord(name, mime, u8, vault = null) {
   const rec = { id: C.uid(), type: 'file', name: String(name || 'File').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 120), mime: mime || 'application/octet-stream', size: u8.length, data: b64(u8), createdAt: Date.now() };
   if (vault) vault.files.push(rec); else save(rec); return rec;
@@ -4603,7 +4925,7 @@ function attachmentMenu(anchor, id) {
   const f = noteFile(id, curNote()); if (f?.type !== 'file') return toast('This attachment is missing.');
   const node = anchor;
   menu(anchor, [
-    { label: `Download ${f.name}`, icon: ic('dl', 'currentColor', 14), act: async () => { if (curNote()?.locked && !await dialog({title:"Download unencrypted copy?", text:"The downloaded file will be outside your vault.", ok:"Download"})) return; if (noteFile(id,curNote()) === f) await saveFile(f.name, fromB64(f.data)); } },
+    { label: `Download ${f.name}`, icon: ic('dl', 'currentColor', 14), act: async () => { if (curNote()?.locked && !await dialog({title:"Download unencrypted copy?", text:"The downloaded file will be outside your vault.", ok:"Download"})) return; const whole = noteFile(id, curNote())?.id === f.id && await noteData(id, curNote()); if (!whole?.data) return toast('This attachment is missing or damaged. Check sync and try again.'); await saveFile(f.name, fromB64(whole.data)); } },
     ...(body.isContentEditable && body.contains(node) ? [{ label: 'Remove from Note', danger: true, act: () => { node.remove(); bodyChanged(); } }] : [])
   ]);
 }
@@ -4617,7 +4939,7 @@ async function gcFiles() {
   if (!cipher) return 0;
   const used = new Set(), scan = h => { for (const m of String(h || '').matchAll(/data-file="([\w-]+)"/g)) used.add(m[1]); };
   for (const n of notes()) { scan(n.html); (n.fileRefs || []).forEach(x => used.add(x)); }
-  for (const v of all('version')) scan(v.html);
+  for (const v of all('version')) { scan(v.html); (v.fileRefs || []).forEach(x => used.add(x)); }
   if (openLocked) scan(openLocked.html);
   if (sel && body.isConnected) scan(body.innerHTML);
   const now = Date.now(), next = {}; let c = 0;
@@ -4631,9 +4953,9 @@ async function gcFiles() {
 }
 const fileRefsIn = html => [...new Set([...String(html || '').matchAll(/data-file="([\w-]+)"/g)].map(m => m[1]))];
 // Include file bytes inside the protected payload when passworded.
-function embedFiles(html, n) {
+async function embedFiles(html, n) {
   const d = new DOMParser().parseFromString(html, 'text/html');
-  const files = new Map(requiredFiles(html, id => noteFile(id,n)).map(f => [f.id,f]));
+  const files = new Map((await loadFiles(html, id => noteData(id, n))).map(f => [f.id,f]));
   for (const el of d.querySelectorAll('img[data-file],a.attach[data-file]')) {
     const f = files.get(el.dataset.file);
     if (el.tagName === 'IMG' && IMG_TYPES.test(f.mime)) el.src = fileURL(f);
@@ -4729,7 +5051,7 @@ function importNotes() {
 }
 async function importFiles(fl, secure = false) {
   toast('Importing…');
-  let r; try { r = await runImport(fl, secure); } catch (e) { console.error(e); return toast(e.message || "That file couldn't be imported."); }
+  let r; try { r = await runImport(fl, secure); } catch (e) { console.error(e); if (cipher) renderAll(); return toast(e.message || "That file couldn't be imported."); }
   const saved = await flush(); renderAll();
   if (!saved) return toast('Some imported notes are still waiting to save. Keep Alcove open and check storage.');
   if (r.stopped) return toast('Import cancelled. Nothing was added.');
@@ -4755,7 +5077,8 @@ const isZip = u8 => u8.length > 4 && u8[0] === 0x50 && u8[1] === 0x4b && u8[2] =
 async function inflateRaw(raw, size) {
   if (typeof DecompressionStream === 'undefined') throw new Error("This browser can't open zip files. Unzip it and import the files instead.");
   const ds = new DecompressionStream('deflate-raw');
-  const reader = new Blob([raw]).stream().pipeThrough(ds).getReader(), result = new Uint8Array(size);
+  const reader = ds.readable.getReader(), result = new Uint8Array(size), writer = ds.writable.getWriter();
+  writer.write(raw).then(() => writer.close()).catch(() => { /* the reader below reports damaged data */ });
   let offset = 0;
   for (;;) {
     const {done,value} = await reader.read();
@@ -4767,23 +5090,39 @@ async function inflateRaw(raw, size) {
 // Attachments Alcove can hold. Anything else in an export (JSON, ENEX, Markdown, nested exports) is always read in full.
 const AV_FILE = /\.(m4a|mp3|wav|aac|ogg|opus|flac|aiff?|caf|amr|mp4|m4v|mov|webm|mkv|avi)$/i;
 const MEDIA_FILE = /\.(png|jpe?g|gif|webp|avif|bmp|svg|tiff?|heic|pdf|docx?|xlsx?|pptx?|m4a|mp3|wav|aac|ogg|opus|flac|aiff?|caf|amr|mp4|m4v|mov|webm|mkv|avi)$/i;
-const BIG_IMPORT = 150 * 1024 * 1024, MAX_IMPORT = 512 * 1024 * 1024;
-const megabytes = n => Math.round(n / 1048576) + ' MB';
-const tooBig = e => e.big || e.u8.length > MAX_FILE;
-// Every attachment is held in memory while Alcove is open, so a very large export asks before bringing in recordings.
-async function askMedia(media, av, total) {
-  if (media <= BIG_IMPORT || !av) return 'all';
-  const fits = total <= MAX_IMPORT;
-  const v = await dialog({ title: 'Large Import', text: `This export has ${megabytes(media)} of attachments, and ${megabytes(av)} of that is audio and video. ${fits ? 'Keeping everything can make Alcove slow, or close by itself on iPhone.' : `That is more than the ${megabytes(MAX_IMPORT)} Alcove can bring in at once, so audio and video will be left out. To bring them in, export fewer notebooks at a time.`} Notes always come in, and your export file is not changed.`,
-    fields: !fits ? [] : [{ id: 'media', label: 'Bring In', type: 'select', value: 'noav', options: [{ value: 'noav', label: 'Pictures and documents' }, { value: 'all', label: 'Everything, with audio and video' }] }], ok: 'Import' });
-  return v ? v.media || 'noav' : null;
+const BIG_IMPORT = 150 * 1024 * 1024, MAX_TEXT = 512 * 1024 * 1024;
+const megabytes = n => n >= 1e9 ? (n / 1073741824).toFixed(1) + ' GB' : Math.round(n / 1048576) + ' MB';
+const tooBig = e => e.big || e.size > MAX_FILE;
+// Attachments are encrypted and saved one at a time, so an import can be any size. A large one says how much room it takes first:
+// sealed records are stored as text, about 1.8 times the size of the file, and iCloud keeps one copy for sync and one for snapshots.
+async function askMedia(media, av) {
+  if (media <= BIG_IMPORT) return 'all';
+  const cloud = syncH() ? (await syncStatus())?.cloudEnabled : false;
+  const room = n => `about ${megabytes(n * 1.8)} on each device${cloud ? ` and ${megabytes(n * 4.2)} in iCloud` : ''}`;
+  const v = await dialog({ title: 'Large Import', text: `This export has ${megabytes(media)} of attachments. Encrypted, they take ${room(media)}.${av ? ` Audio and video are ${megabytes(av)} of that. Without them it's ${room(media - av)}.` : ''} Keep Alcove open until the import finishes.`,
+    fields: !av ? [] : [{ id: 'media', label: 'Bring In', type: 'select', value: 'all', options: [{ value: 'all', label: 'Everything, with audio and video' }, { value: 'noav', label: 'Pictures and documents' }] }], ok: 'Import' });
+  return v ? v.media || 'all' : null;
 }
-async function unzip(u8, ask = askMedia) {
-  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), td = new TextDecoder();
+// Reading a file can fail for a moment while the device is short of memory or storage, so it's tried three times.
+async function steady(name, read) {
+  for (let n = 1; ; n++) {
+    try { return await read(); }
+    catch (e) {
+      console.warn('Import read failed', n, e?.message);
+      if (n === 3) throw Error(`“${name.split('/').pop()}” couldn't be read from the export. Check that this device has free storage. If it happens again, export from the other app again.`);
+      await new Promise(r => setTimeout(r, 300 * n));
+    }
+  }
+}
+// Reads a zip's list of files. Nothing is unpacked here: each entry has read(), which unpacks and checks that one file.
+async function unzip(file, ask = askMedia) {
+  const td = new TextDecoder(), at = async (a, b) => new Uint8Array(await file.slice(a, b).arrayBuffer());
+  const bad = () => { throw new Error('ZIP directory is incomplete or unsupported. Extract the folder and compress it again.'); };
+  // The list is at the end of the file. Offsets below are within `u8`, which starts at `base`.
+  let base = Math.max(0, file.size - 1024 * 1024), u8 = await at(base, file.size), dv = new DataView(u8.buffer);
   let eocd = -1, total = 0;
   for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50 && i + 22 + dv.getUint16(i + 20, true) === u8.length) { eocd = i; break; }
   if (eocd < 0) throw new Error('That zip file looks damaged.');
-  const bad = () => { throw new Error('ZIP directory is incomplete or unsupported. Extract the folder and compress it again.'); };
   const u64 = at => {
     if (at < 0 || at + 8 > u8.length) bad();
     const value = Number(dv.getBigUint64(at, true));
@@ -4792,11 +5131,14 @@ async function unzip(u8, ask = askMedia) {
   };
   let count = dv.getUint16(eocd + 10, true), p = dv.getUint32(eocd + 16, true);
   if (eocd >= 20 && dv.getUint32(eocd - 20, true) === 0x07064b50) {
-    const end64 = u64(eocd - 12);
-    if (end64 + 56 > eocd - 20 || dv.getUint32(end64, true) !== 0x06064b50 || dv.getUint32(eocd - 4, true) !== 1) bad();
+    const end64 = u64(eocd - 12) - base;
+    if (end64 < 0 || end64 + 56 > eocd - 20 || dv.getUint32(end64, true) !== 0x06064b50 || dv.getUint32(eocd - 4, true) !== 1) bad();
     count = u64(end64 + 32); p = u64(end64 + 48);
   }
-  if (p > eocd || count > (eocd - p) / 46) bad();
+  const limit = base + eocd; // where the files and their list end
+  if (p > limit || count > (limit - p) / 46) bad();
+  if (p < base) { if (limit - p > 256 * 1024 * 1024) bad(); u8 = await at(p, limit); dv = new DataView(u8.buffer); eocd = u8.length; p = 0; }
+  else p -= base;
   const out = [], found = [];
   let media = 0, av = 0;
   for (let i = 0; i < count; i++) {
@@ -4825,7 +5167,7 @@ async function unzip(u8, ask = askMedia) {
       }
       if (!found) bad();
     }
-    if (loff + 30 > eocd || dv.getUint32(loff, true) !== 0x04034b50) bad();
+    if (loff + 30 + csize > limit) bad();
     const crc = dv.getUint32(p+16,true);
     const name = td.decode(u8.subarray(p + 46, extra)); p = end + clen;
     if (name.endsWith('/') || /(^|\/)(__MACOSX|\.DS_Store)/.test(name)) continue;
@@ -4834,23 +5176,31 @@ async function unzip(u8, ask = askMedia) {
     const big = MEDIA_FILE.test(name) && usize > MAX_FILE;
     if (!big && usize > (MEDIA_FILE.test(name) ? MAX_FILE : 64 * 1024 * 1024)) throw Error(`“${name.split('/').pop()}” is ${megabytes(usize)}. Alcove can't read a file that large.`);
     if (!big && MEDIA_FILE.test(name)) { media += usize; if (AV_FILE.test(name)) av += usize; }
-    if (!big) total += usize;
-    const start = loff + 30 + dv.getUint16(loff + 26, true) + dv.getUint16(loff + 28, true), raw = u8.subarray(start, start + csize);
-    if (start + csize > eocd) bad();
+    if (!big && !MEDIA_FILE.test(name)) total += usize;
     if (method !== 0 && method !== 8) throw new Error('Unsupported ZIP compression. Extract and compress the folder again.');
-    found.push({ name, big, method, raw, usize, crc });
+    let checked = false;
+    found.push({ name, big, usize, crc, read: () => steady(name, async () => {
+      // The local header repeats the name and can have its own extra field, so usually one read covers both.
+      let part = await at(loff, Math.min(limit, loff + 30 + nlen + 512 + csize));
+      if (part.length < Math.min(limit - loff, 30 + csize)) throw Error('Short read');
+      const h = new DataView(part.buffer);
+      if (h.getUint32(0, true) !== 0x04034b50) bad();
+      const start = 30 + h.getUint16(26, true) + h.getUint16(28, true);
+      if (loff + start + csize > limit) bad();
+      if (start + csize > part.length) part = await at(loff, loff + start + csize);
+      const raw = part.subarray(start, start + csize), bytes = method === 0 ? raw : await inflateRaw(raw, usize);
+      if (bytes.length !== usize || !checked && zipCRC(bytes) !== crc) bad();
+      checked = true;
+      return bytes;
+    }) });
   }
-  const choice = await ask(media, av, total);
+  const choice = await ask(media, av);
   if (!choice) return null;
-  if (total - (choice === 'noav' ? av : 0) > MAX_IMPORT) throw Error(`This export is ${megabytes(total)} unpacked and Alcove can read up to ${megabytes(MAX_IMPORT)} at once. Export fewer notebooks at a time.`);
-  for (const { name, big, method, raw, usize, crc } of found) {
+  if (total > MAX_TEXT) throw Error(`This export has ${megabytes(total)} of notes and Alcove can read up to ${megabytes(MAX_TEXT)} at once. Export fewer notebooks at a time.`);
+  return found.map(({ name, big, usize, crc, read }) => {
     const left = !big && choice === 'noav' && AV_FILE.test(name);
-    if (big || left) { out.push({ path: name, u8: new Uint8Array(), big, left, mark: `${usize}:${crc}:${left ? 'left' : 'big'}` }); continue; }
-    const bytes = method === 0 ? raw : await inflateRaw(raw,usize);
-    if (bytes.length !== usize || zipCRC(bytes) !== crc) bad();
-    out.push({ path: name, u8: bytes });
-  }
-  return out;
+    return big || left ? { path: name, size: usize, big, left, mark: `${usize}:${crc}:${left ? 'left' : 'big'}` } : { path: name, size: usize, read };
+  });
 }
 // Read only the data block. Never execute an imported page or load its resources.
 async function readAlcovePage(src) {
@@ -4891,20 +5241,26 @@ async function runImport(fileList, secure = false) {
   const initialCipher = cipher;
   const entries = [];
   for (const f of fileList) {
-    const u8 = new Uint8Array(await f.arrayBuffer());
-    if (isZip(u8)) {
-      const files = await unzip(u8);
+    if (isZip(new Uint8Array(await f.slice(0, 8).arrayBuffer()))) {
+      const files = await unzip(f);
       if (!files) return { notes: 0, stopped: true };
       for (const e of files) entries.push({ ...e, zip: f.name, source: f });
     }
-    else entries.push({ path: f.name, u8 });
+    else entries.push({ path: f.name, size: f.size, read: async () => new Uint8Array(await f.arrayBuffer()) });
   }
   const active = cipher;
   if (!initialCipher || initialCipher !== active) throw Error('Reopen Alcove to import.');
   const hash = async bytes => b64(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)));
   const keys = secure ? ['vault'] : [];
+  // Every file is read once here to fingerprint it. Notes stay in memory; an attachment is read again when it's saved.
+  let step = 0;
   for (const e of entries) {
-    e.digest = e.mark || await hash(e.u8);
+    lastActive = Date.now();
+    if (++step % 200 === 0) toast(`Reading ${step} of ${entries.length} files…`);
+    if (e.mark) e.digest = e.mark;
+    else if (tooBig(e) && MEDIA_FILE.test(e.path)) { e.big = true; e.digest = `${e.size}:big`; }
+    else { const u8 = await e.read(); e.digest = await hash(u8); if (!MEDIA_FILE.test(e.path)) e.u8 = u8; }
+    if (cipher !== initialCipher) throw Error('Reopen Alcove to import.');
     keys.push(JSON.stringify([e.path,e.digest]));
   }
   if (secure && entries.some(e => /\.(json|nnbackupz?|enex|csv)$/i.test(e.path) && !/(^|\/)(?:assets|attachments|files)\//i.test(e.path)))
@@ -4931,26 +5287,49 @@ async function runImport(fileList, secure = false) {
   if (active !== cipher) throw Error('Reopen Alcove to import.');
   return importEntries(entries,batch,secure);
 }
-// Markdown to the editor's HTML. Covers headings, lists, checklists, quotes, code, rules, links, pictures, bold, italic and strikethrough.
-function mdToHTML(md, imgFor, attachment) {
-  const lines = String(md).replace(/\r\n?/g, '\n').split('\n'), out = [];
+// Markdown to the editor's HTML. Covers headings, lists, checklists, quotes, code, rules, links, pictures, tables, bold, italic,
+// strikethrough and highlights, and what Obsidian adds: [[links]], ![[embeds]], callouts, footnotes, comments and block names.
+// Links to notes become markers that importEntries resolves once every note is in. `tags` collects #tags found in the text.
+const noteMark = (to, label) => `\uE000${esc(to)}\uE001${esc(label)}\uE002`;
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+function mdToHTML(md, imgFor, attachment, tags) {
+  const lines = String(md).replace(/\r\n?/g, '\n').split('\n'), out = [], feet = [];
+  // A cell can hold a pipe when it's written \\| or sits inside a link or code.
+  const cells = l => {
+    const row = l.trim().replace(/\\\||\[\[[^\]]*\]\]|`[^`]*`/g, m => m.replace(/\\?\|/g, '\uE003')).replace(/^\||\|$/g, '');
+    return row.split('|').map(c => c.trim().replace(/\uE003/g, '\\|'));
+  };
+  const linkTo = (raw, embed) => {
+    const [to, ...rest] = raw.split(/\\?\|/).map(x => x.trim()), alias = rest.join('|'), file = to.split('#')[0];
+    if (embed && imgFor && (MEDIA_FILE.test(file) || /\.(zip|csv|txt|json)$/i.test(file))) return imgFor('', file);
+    if (!embed && attachment && MEDIA_FILE.test(file)) return attachment(alias || file.split('/').pop(), file) ?? esc(alias || to);
+    const label = (embed && /^\d+(x\d+)?$/.test(alias) ? '' : alias) || (file ? to.replace(/^.*\/(?=[^#]*(#|$))/, '') : to.slice(1)).replace(/\.md(?=#|$)/i, '').replace(/#\^?/g, ' > ');
+    return file ? noteMark(to, label) : esc(label);
+  };
   const fmt = s => {
     const ph = [], hold = h => `\u0000${ph.push(h) - 1}\u0000`;
     s = s.replace(/`([^`]+)`/g, (m, c) => hold(`<code>${esc(c)}</code>`));
+    s = s.replace(/(!?)\[\[([^\]\n]+)\]\]/g, (m, embed, to) => hold(linkTo(to, !!embed)));
+    s = s.replace(/%%([^%\n]+)%%/g, (m, c) => `_${c.trim()}_`).replace(/\s\^[a-z0-9]{6}$/, '');
     s = s.replace(/\\([\\`*_{}[\]()#+\-.!~|>=<])/g, (m, c) => hold(esc(c)));
     // Handle angle-bracket destinations, spaces, a title, and filenames with parentheses.
     const destination = u => u.trim().replace(/^<(.+)>$/, '$1').replace(/\\([() ])/g, '$1');
-    s = s.replace(/!\[\[([^\]]+)\]\]/g, (m, src) => hold(imgFor ? imgFor('', src.split('|')[0]) : esc(src)));
     s = s.replace(/(!?)\[([^\]]*)\]\(\s*(<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))*?)(?:\s+["'][^"'\n]*["'])?\s*\)/g, (m, img, label, raw) => {
       const src = destination(raw);
-      if (img) return hold(imgFor ? imgFor(label, src) : esc(label));
+      if (img) return hold(imgFor ? imgFor(label.replace(/\|\d+(x\d+)?$/, ''), src) : esc(label));
+      if (/^(?![a-z][a-z0-9+.-]*:)[^?]*\.md(#.*)?$/i.test(src)) { let to = src; try { to = decodeURIComponent(src); } catch { /* a plain percent sign */ } return hold(noteMark(to, label)); }
       const tag = attachment?.(label, src);
       return hold(tag ?? (/^(https?:|mailto:)/i.test(src) ? `<a href="${esc(src)}">${esc(label)}</a>` : esc(label)));
     });
+    if (tags) for (const m of s.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu)) {
+      const tag = m[1].replace(/^\/+|\/+$/g, '');
+      if (/[\p{L}_]/u.test(tag) && !/^(?=.*\d)(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(tag)) tags.add(tag); // not #12, and not a color such as #a1b2c3
+    }
+    s = s.replace(/\[\^([^\]\s]+)\]/g, '[$1]');
     s = esc(s)
       .replace(/\*\*(?=\S)(.+?)\*\*|__(?=\S)(.+?)__/g, (m, a, b) => `<b>${a ?? b}</b>`)
       .replace(/(^|[^*\w])\*(?=\S)([^*]+?)\*(?!\w)/g, '$1<i>$2</i>').replace(/(^|[^_\w])_(?=\S)([^_]+?)_(?!\w)/g, '$1<i>$2</i>')
-      .replace(/~~(?=\S)(.+?)~~/g, '<s>$1</s>').replace(/==(?=\S)(.+?)==/g, '$1').replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (m, a, b) => `\uE000${a}\uE001${b || a}\uE002`);
+      .replace(/~~(?=\S)(.+?)~~/g, '<s>$1</s>').replace(/==(?=[^\s=])(.+?)==/g, '<mark>$1</mark>');
     return s.replace(/\u0000(\d+)\u0000/g, (m, k) => ph[+k]);
   };
   const LI = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
@@ -4962,7 +5341,19 @@ function mdToHTML(md, imgFor, attachment) {
     const h = l.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
     if (h) { const k = Math.min(3, h[1].length); out.push(`<h${k}>${fmt(h[2])}</h${k}>`); i++; continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out.push('<hr>'); i++; continue; }
-    if (/^\s*>/.test(l)) { const q = []; while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, '')); out.push(`<blockquote>${mdToHTML(q.join('\n'), imgFor, attachment) || '<br>'}</blockquote>`); continue; }
+    if (/^\s*%%\s*$/.test(l)) { i++; continue; } // the edges of a comment block; its text stays in the note
+    const foot = l.match(/^\[\^([^\]\s]+)\]:\s*(.*)$/);
+    if (foot) { let text = foot[2]; i++; while (i < lines.length && /^\s{2,}\S/.test(lines[i])) text += ' ' + lines[i++].trim(); feet.push(`<p>[${esc(foot[1])}] ${fmt(text)}</p>`); continue; }
+    if (l.includes('|') && i + 1 < lines.length && lines[i + 1].includes('|') && TABLE_RULE.test(lines[i + 1])) {
+      const head = cells(l), rows = []; i += 2;
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) rows.push(cells(lines[i++]));
+      const row = (r, tag) => `<tr>${head.map((_, k) => `<${tag}>${fmt(r[k] || '') || '<br>'}</${tag}>`).join('')}</tr>`;
+      out.push(`<table><thead>${row(head, 'th')}</thead><tbody>${rows.map(r => row(r, 'td')).join('')}</tbody></table>`); continue;
+    }
+    if (/^\s*>/.test(l)) { const q = []; while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ''));
+      const call = q[0].match(/^\[!([\w-]+)(?:\|[^\]]*)?\][+-]?\s*(.*)$/); // a callout: its title in bold, then its text
+      if (call) q.splice(0, 1, `**${call[2].trim() || call[1][0].toUpperCase() + call[1].slice(1).toLowerCase()}**`, '');
+      out.push(`<blockquote>${mdToHTML(q.join('\n'), imgFor, attachment, tags) || '<br>'}</blockquote>`); continue; }
     if (LI.test(l)) {
       const its = [];
       while (i < lines.length) {
@@ -4988,9 +5379,11 @@ function mdToHTML(md, imgFor, attachment) {
       continue;
     }
     const para = [];
-    while (i < lines.length && lines[i].trim() && !LI.test(lines[i]) && !/^(#{1,6})\s|^\s*>|^\s*(`{3,}|~{3,})/.test(lines[i])) para.push(fmt(lines[i++].replace(/\s+$/, '')));
+    while (i < lines.length && lines[i].trim() && !LI.test(lines[i]) && !/^(#{1,6})\s|^\s*>|^\s*(`{3,}|~{3,})|^\[\^[^\]\s]+\]:|^\s*%%\s*$/.test(lines[i]) && !(para.length && lines[i].includes('|') && TABLE_RULE.test(lines[i + 1] || '') && lines[i + 1].includes('|'))) para.push(fmt(lines[i++].replace(/\s+$/, '')));
     if (para.length) out.push(`<p>${para.join('<br>')}</p>`); else i++;
   }
+  if (feet.length) out.push('<hr>', ...feet);
+  if (/^<table>/.test(out[out.length - 1] || '')) out.push('<p><br></p>'); // somewhere to type below it
   return out.join('');
 }
 function frontMatter(src) {
@@ -5053,6 +5446,18 @@ async function importEntries(entries,batch,secure = false) {
   for (const n of notes()) if (n.importPath) { previous.add(n.importPath); fingerprints.add(n.importKey); }
   const digest = async value => b64(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))));
   const td = new TextDecoder(), now = Date.now(), r = { notes: 0, files: 0, notebooks: 0, locked: 0, encrypted: false, root: null, rootTitles: [] }, made = [];
+  // Attachments wait here with only their details, then each is read, encrypted and saved in turn.
+  const waiting = [];
+  const filled = async ({ from, ...rec }) => {
+    if (!from) return rec;
+    const u8 = await from.read(); checkSession();
+    if (u8.length !== rec.size) throw Error(`“${rec.name}” changed while it was being imported. Try again.`);
+    return { ...rec, data: b64(u8) };
+  };
+  const settle = async () => {
+    while (waiting.length) { save(await filled(waiting.shift())); await ease(); checkSession(); }
+    await ease(); checkSession();
+  };
   const norm = p => p.replace(/\\/g, '/').replace(/^\.?\//, '');
   const canonical = path => norm(path).normalize('NFC').toLowerCase();
   const byPath = new Map(), byName = new Map();
@@ -5077,7 +5482,7 @@ async function importEntries(entries,batch,secure = false) {
   const SKIPDIR = /^(attachments?|_attachments|assets|media|images|files|resources)$/i;
   const fileOf = e => {
     if (!e || e.protected || e.left || tooBig(e)) return null;
-    if (!e.rec) { e.rec = addFileRecord(e.path.split('/').pop(), mimeOf(e.path), e.u8); r.files++; } e.used = true;
+    if (!e.rec) { e.rec = pendingFile(e.path.split('/').pop(), mimeOf(e.path), e); waiting.push(e.rec); r.files++; } e.used = true;
     return e.rec;
   };
   const fileNamed = (name, near = '') => { const n = String(name).toLowerCase(); const l = entries.filter(x => norm(x.path).split('/').pop().toLowerCase() === n); return fileOf(l.find(x => norm(x.path).startsWith(near)) || l[0]); };
@@ -5103,7 +5508,7 @@ async function importEntries(entries,batch,secure = false) {
     if (owner) {
       const entry = matches[0];
       owner.links.push([entry.path,entry.digest]);
-      if (!owner.staged.has(entry)) owner.staged.set(entry,addFileRecord(entry.path.split('/').pop(),mimeOf(entry.path),entry.u8,owner));
+      if (!owner.staged.has(entry)) { const f = pendingFile(entry.path.split('/').pop(), mimeOf(entry.path), entry); owner.files.push(f); owner.staged.set(entry, f); }
       entry.used = true;
       return owner.staged.get(entry);
     }
@@ -5157,6 +5562,7 @@ async function importEntries(entries,batch,secure = false) {
     }
     e.used = true;
   }
+  await settle();
   // 2. Journey: one JSON file per entry, with photos listed by file name.
   for (const e of entries) {
     const o = json(e), l = Array.isArray(o) ? o : o ? [o] : [];
@@ -5167,6 +5573,7 @@ async function importEntries(entries,batch,secure = false) {
     }
     e.used = true;
   }
+  await settle();
   // 3. Google Keep from Google Takeout: a JSON file per note, next to an HTML copy of the same note.
   const KEEP_COLORS = { RED: 'red', ORANGE: 'orange', YELLOW: 'yellow', GREEN: 'green', TEAL: 'green', BLUE: 'blue', CERULEAN: 'blue', PURPLE: 'purple', PINK: 'purple', GRAY: 'gray', BROWN: 'gray' };
   for (const e of entries) {
@@ -5182,6 +5589,7 @@ async function importEntries(entries,batch,secure = false) {
     const first = String(x.textContent || x.listContent?.[0]?.text || '').trim().split('\n')[0].slice(0, 80);
     addNote({ title: x.title || first || 'Untitled', tags: tagNames(x.labels), color: KEEP_COLORS[x.color], pinned: x.isPinned, created: x.createdTimestampUsec ? Math.round(x.createdTimestampUsec / 1000) : null, updated: x.userEditedTimestampUsec ? Math.round(x.userEditedTimestampUsec / 1000) : null }, html, rootNb('Google Keep'));
   }
+  await settle();
   // 4. Simplenote: notes.json with active and trashed notes. The first line is the title.
   for (const e of entries) {
     const o = json(e); if (!o || !Array.isArray(o.activeNotes)) continue;
@@ -5266,8 +5674,10 @@ async function importEntries(entries,batch,secure = false) {
       html += res.filter(y => !y.taken).map(fileFor).filter(Boolean).map(fileTag).join('');
       const ts = (kid(nt, 'title')?.textContent || '').trim();
       addNote({ title: ts || 'Untitled', tags: kids(nt, 'tag').map(t => t.textContent.trim()).filter(Boolean), created: dateFrom(kid(nt, 'created')?.textContent), updated: dateFrom(kid(nt, 'updated')?.textContent) }, html, nb);
+      await settle();
     }
   }
+  await settle();
   // 9. Backups: JSON from Notesnook, plain or inside an .nnbackupz zip.
   const nn = [];
   for (const e of entries) {
@@ -5318,6 +5728,13 @@ async function importEntries(entries,batch,secure = false) {
     }
     return soles.get(zip);
   };
+  // Only Obsidian writes #tags in the text of a note, so they're read just from exports that look like a vault.
+  const vaults = new Map();
+  const obsidian = e => {
+    if (!vaults.has(e.source)) vaults.set(e.source, entries.some(x => x.source === e.source && (/(^|\/)\.obsidian\//.test(norm(x.path)) || /\.(md|markdown)$/i.test(x.path) && x.u8 && /\[\[[^\]\n]+\]\]/.test(td.decode(x.u8)))));
+    return vaults.get(e.source);
+  };
+  const madeFrom = []; // [path without its extension, note id], for links that name a file or folder
   // 10. Markdown, HTML and text files, including Bear's TextBundles. Folders become notebooks under the import notebook.
   for (const e of [...entries].sort((a,b) => Number(b.protected)-Number(a.protected))) {
     if (e.page?.skip) { r.cancelled++; continue; }
@@ -5373,7 +5790,9 @@ async function importEntries(entries,batch,secure = false) {
       o = { title: meta.title || stem, tags, color: meta.color, favorite: truthy(meta.favorite), pinned: truthy(meta.pinned), created: dateFrom(meta.created_at || meta.created || meta.date), updated: dateFrom(meta.updated_at || meta.updated || meta.modified) };
       let mdb = md; const h1 = mdb.match(/^\s*#\s+(.+)\s*\n/);
       if (h1 && (!meta.title || h1[1].trim() === String(meta.title).trim())) { if (!meta.title) o.title = h1[1].trim(); mdb = mdb.slice(h1[0].length); }
-      html = mdToHTML(mdb, imgFor, attachment);
+      const found = obsidian(e) ? new Set() : null;
+      html = mdToHTML(mdb, imgFor, attachment, found);
+      if (found) { const have = new Set(tags.map(x => String(x).replace(/^#/, '').toLowerCase())); o.tags = [...tags.map(x => String(x).replace(/^#/, '')), ...[...found].filter(x => !have.has(x.toLowerCase()))]; }
     } else if (/\.html?$/i.test(file)) {
       const d = new DOMParser().parseFromString(src, 'text/html');
       d.querySelectorAll('[data-file],[data-note]').forEach(x => { x.removeAttribute('data-file'); x.removeAttribute('data-note'); });
@@ -5401,16 +5820,18 @@ async function importEntries(entries,batch,secure = false) {
     const refs = new Set(fileRefsIn(html)), files = e.files.filter(f => refs.has(f.id));
     if (e.protected) {
       if (!vault || vault !== vaultC) throw Error('Vault locked. Reopen it and retry the import.');
-      const lockbox = await sealVaultBody(vault,id,{html,text:htmlText(html),files});
+      const whole = []; for (const f of files) whole.push(await filled(f));
+      const lockbox = await sealVaultBody(vault,id,{html,text:htmlText(html),files:whole});
       checkSession();
       if (vault !== vaultC) throw Error('Vault locked. Reopen it and retry the import.');
       Object.assign(fields,{locked:true,lockbox});
       html = ''; r.secured++;
-    } else files.forEach(save);
+    } else { waiting.push(...files); await settle(); }
     r.files += files.length;
     fingerprints.add(importKey);
     const added = addNote(o, html, dirs.length ? nbForDirs(dirs, stemOver ? 'Bear' : '') : rootNb(stemOver ? 'Bear' : ''),fields);
     if (e.pictures && !e.protected) r.pictureNotes.push(added.id);
+    madeFrom.push([canonical(e.path).replace(/\.[^.\/]+$/, ''), added.id]);
     e.files = []; e.staged.clear();
   }
   // Links between notes, written [[Title]] in Markdown, become note links once every note is in. A link to a note
@@ -5419,10 +5840,17 @@ async function importEntries(entries,batch,secure = false) {
   if (!r.cancelled && !r.locked && !r.encrypted) for (const n of made) { n.importBatch = batch; n.importCount = made.length; save(n); }
   for (const n of made) { const k = n.title.trim().toLowerCase(); if (!titled.has(k)) titled.set(k, n.id); }
   const plain = h => new DOMParser().parseFromString(h, 'text/html').body.textContent;
+  // A link can name a file, part of its path, or a note's title. The file's own name wins, as it does in Obsidian.
+  const byFile = new Map();
+  for (const [path, id] of madeFrom) { const bits = path.split('/'); for (let k = bits.length - 1; k >= 0; k--) { const key = bits.slice(k).join('/'); if (!byFile.has(key)) byFile.set(key, id); } }
+  const noteFor = to => {
+    const name = canonical(to.split('#')[0].trim()).replace(/^(\.\.?\/)+/, '').replace(/\.md$/, '');
+    return byFile.get(name) || titled.get(name) || (name.includes('/') ? titled.get(name.split('/').pop()) : null);
+  };
   for (const n of made) {
     if (!n.html.includes('\uE000')) continue;
     n.html = n.html.replace(/\uE000([^\uE001]*)\uE001([^\uE002]*)\uE002/g, (m, to, label) => {
-      const id = titled.get(plain(to).split('#')[0].trim().toLowerCase());
+      const id = noteFor(plain(to));
       return id ? `<a class="wikilink" data-note="${esc(id)}">${label}</a>` : label;
     });
     n.text = htmlText(n.html); save(n);

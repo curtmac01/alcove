@@ -266,7 +266,7 @@ final class SyncEngine {
                         if prior != times {
                             try self.writeJSON(auth.seal(["times": times], scope: "inventory"), to: index)
                         }
-                        try self.snapshot(picked, auth: auth)
+                        try self.snapshot(picked, auth: auth, identity: identity)
                     }
                 }
                 #endif
@@ -360,35 +360,38 @@ final class SyncEngine {
         let known = try db.remoteStamps()
         var seen = Set<String>()
         var unreadable = Set<String>()
+        // Each file gets its own pool, so a large attachment is let go before the next one is read.
         for url in try recordFiles(records) {
-            guard let id = SyncEngine.id(fromFileName: url.lastPathComponent) else { continue }
-            seen.insert(id)
-            let stamp = SyncEngine.stamp(url)
-            if let k = known[id], k.stamp == stamp {
-                #if ALCOVE_CLOUD
-                if identity == nil || k.t >= (expected[id] ?? 0) { continue }
-                #else
-                continue
-                #endif
-            }
-            guard let obj = try? checkedRead(url, "record/" + id), (obj["id"] as? String) == id, let t = (obj["t"] as? NSNumber)?.int64Value else {
-                unreadable.insert(id)
-                continue
-            }
-            #if ALCOVE_CLOUD
-            if let identity = identity {
-                try checkAccount(identity)
-                guard t >= max(known[id]?.t ?? 0, expected[id] ?? 0) else {
-                    throw cloudError("Older cloud record detected. Sync paused.")
+            try autoreleasepool {
+                guard let id = SyncEngine.id(fromFileName: url.lastPathComponent) else { return }
+                seen.insert(id)
+                let stamp = SyncEngine.stamp(url)
+                if let k = known[id], k.stamp == stamp {
+                    #if ALCOVE_CLOUD
+                    if identity == nil || k.t >= (expected[id] ?? 0) { return }
+                    #else
+                    return
+                    #endif
                 }
+                guard let obj = try? checkedRead(url, "record/" + id), (obj["id"] as? String) == id, let t = (obj["t"] as? NSNumber)?.int64Value else {
+                    unreadable.insert(id)
+                    return
+                }
+                #if ALCOVE_CLOUD
+                if let identity = identity {
+                    try checkAccount(identity)
+                    guard t >= max(known[id]?.t ?? 0, expected[id] ?? 0) else {
+                        throw cloudError("Older cloud record detected. Sync paused.")
+                    }
+                }
+                #endif
+                let rec = obj["rec"] as? String
+                if rec == nil && (obj["del"] as? Bool) != true { unreadable.insert(id); return }
+                let result = try db.applyRemote(id: id, record: rec, time: t, lastSeen: known[id]?.t)
+                if result.changed { changed.append(id) }
+                if let other = result.other { conflicts.append(["id": id, "rec": other]) }
+                try db.setRemote(id: id, time: t, stamp: SyncEngine.stamp(url))
             }
-            #endif
-            let rec = obj["rec"] as? String
-            if rec == nil && (obj["del"] as? Bool) != true { unreadable.insert(id); continue }
-            let result = try db.applyRemote(id: id, record: rec, time: t, lastSeen: known[id]?.t)
-            if result.changed { changed.append(id) }
-            if let other = result.other { conflicts.append(["id": id, "rec": other]) }
-            try db.setRemote(id: id, time: t, stamp: SyncEngine.stamp(url))
         }
         // A record file that disappeared from the folder is sent again from this iPhone, if it still has the record.
         #if ALCOVE_CLOUD
@@ -406,14 +409,27 @@ final class SyncEngine {
 
         // 3. This iPhone's changes. A file that couldn't be read is left alone, so a newer copy there is never overwritten.
         for up in try db.pendingUploads() where !unreadable.contains(up.id) {
-            #if ALCOVE_CLOUD
-            if let identity = identity { try checkAccount(identity) }
-            #endif
-            let url = records.appendingPathComponent(SyncEngine.fileName(for: up.id))
-            var obj: [String: Any] = ["id": up.id, "t": up.t]
-            if let rec = up.record { obj["rec"] = rec } else { obj["del"] = true }
-            try checkedWrite(obj, url, "record/" + up.id)
-            try db.setRemote(id: up.id, time: up.t, stamp: SyncEngine.stamp(url))
+            try autoreleasepool {
+                #if ALCOVE_CLOUD
+                if let identity = identity { try checkAccount(identity) }
+                #endif
+                let url = records.appendingPathComponent(SyncEngine.fileName(for: up.id))
+                var obj: [String: Any] = ["id": up.id]
+                var time = up.t
+                if up.deleted {
+                    // Saved again since the list was made: the next pass sends the record.
+                    guard try db.localTime(id: up.id)?.deleted == true else { return }
+                    obj["del"] = true
+                } else {
+                    // Deleted since the list was made: the next pass sends the deletion.
+                    guard let now = try db.record(id: up.id) else { return }
+                    obj["rec"] = now.record
+                    time = now.t
+                }
+                obj["t"] = time
+                try checkedWrite(obj, url, "record/" + up.id)
+                try db.setRemote(id: up.id, time: time, stamp: SyncEngine.stamp(url))
+            }
         }
     }
 

@@ -26,13 +26,16 @@ window.qa = {items, all, notes, save, renderAll, go, blankNote, flush, runImport
   // Records are kept as text here, as the apps' SQLite store does. Browsers cap one IndexedDB record at about 128 MB.
   async bigFile() {
     await flush(); const kept = new Map((await store.all()).map(r => [r.id, JSON.stringify(r)]));
-    store.put = async r => { kept.set(r.id, JSON.stringify(r)); }; store.all = async () => [...kept.values()].map(x => JSON.parse(x));
+    store.put = async r => { kept.set(r.id, JSON.stringify(r)); }; store.ids = async () => [...kept.keys()];
+    store.some = async l => [JSON.parse(kept.get(l[0]))];
     const u8 = new Uint8Array(96 * 1024 * 1024); for (let i = 0; i < u8.length; i += 65536) crypto.getRandomValues(u8.subarray(i, i + 65536));
     const sum = zipCRC(u8), id = addFileRecord('talk.m4a', 'audio/mp4', u8).id;
     if (!await flush()) return 'not saved';
     await loadAll();
-    const f = items.get(id), zip = f && storedZip(new Map([['talk.m4a', fromB64(f.data)]]));
-    if (zip && zip.size < f.size) return 'export lost data';
+    if (!items.get(id)?.stub || items.get(id).data) return 'kept in memory';
+    const f = await fullItem(id), parts = [], zip = f && zipWriter({limit:512 * 1024 * 1024, write:async x => parts.push(x)});
+    if (f) { await zip.add('talk.m4a', fromB64(f.data)); await zip.finish(); }
+    if (f && new Blob(parts).size < f.size) return 'export lost data';
     return f ? [f.size, zipCRC(fromB64(f.data)) === sum] : 'missing';
   },
   async seed() {

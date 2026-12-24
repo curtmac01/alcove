@@ -97,12 +97,13 @@ try{await verifiedBackupItems({...b,items:b.items.slice(1)},k)}catch{rejected=tr
 if (!rejected) throw Error('Truncation accepted');
 const locked=list.find(x=>x.locked), vm=list.find(x=>x.type==='vault');
 let wrong=false;try{await C.openVault(vm,'incorrect')}catch{wrong=true}
-return {wrong,bodyVisible:JSON.stringify(list).includes('HiddenMarker'),fileVisible:list.some(x=>x.type==='file'&&atob(x.data)==='SECRET-FILE-BYTES'),title:locked.title,refs:locked.fileRefs};
+return {wrong,bodyVisible:JSON.stringify(list).includes('HiddenMarker'),fileVisible:list.some(x=>x.type==='file'&&atob(x.data||'')==='SECRET-FILE-BYTES'),title:locked.title,refs:locked.fileRefs};
 },
 async restored(){
 const vc=await C.openVault(vaultMeta(),'Vault-Example-456');
 const l=notes().find(x=>x.locked), n=notes().find(x=>x.title==='PlainTitle'),d=await openVaultBody(vc,l.id,l.lockbox);
-return [d.html,n.html,[...fileRefsIn(n.html),...fileRefsIn(d.html)].map(id=>[...(f=>[f.name,f.data])(items.get(id)||d.files.find(x=>x.id===id))])]
+const whole=new Map();for(const id of fileRefsIn(n.html)) whole.set(id,await fullItem(id));
+return [d.html,n.html,[...fileRefsIn(n.html),...fileRefsIn(d.html)].map(id=>[...(f=>[f.name,f.data])(d.files?.find(x=>x.id===id)||whole.get(id))])]
 },
 async testZip(){
 const f=document.querySelector('#fixture').files[0];let r=await runImport([f]);return [r.notes,r.files,notes().filter(n=>n.title==='Notebook sample').map(n=>[n.tags.length,n.html])];

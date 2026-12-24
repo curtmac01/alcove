@@ -164,7 +164,7 @@ extension SyncEngine {
                     try self.checkAccount(saved)
                     let local = try self.db.getMeta("keyring")
                     if restoring {
-                        guard local == nil, try self.db.allRecords().isEmpty, !DeviceKey().isStored || self.defaults.bool(forKey: Self.restorePending) else {
+                        guard local == nil, try self.db.count() == 0, !DeviceKey().isStored || self.defaults.bool(forKey: Self.restorePending) else {
                             throw self.cloudError("Recovery requires an empty installation.")
                         }
                     } else {
@@ -200,9 +200,9 @@ extension SyncEngine {
                         DispatchQueue.main.async {
                             self.defaults.set(true, forKey: Self.restorePending)
                             self.pendingBatch = (batch, saved, id)
+                            // Only ids here. The page asks for the sealed records a few megabytes at a time (cloudRecords).
                             finish(["key": key.base64EncodedString(), "ring": batch.ring,
-                                    "token": batch.token, "count": batch.records.count,
-                                    "records": batch.records.map { ["id": $0.id, "record": $0.record] }], nil)
+                                    "token": batch.token, "ids": batch.ids], nil)
                         }
                         return
                     }
@@ -255,19 +255,94 @@ extension SyncEngine {
         return check.isEqual(other) && left?["suite"] as? String == right?["suite"] as? String
     }
 
-    private func snapshot(_ folder: URL, auth: CloudAuth) throws {
+    /// Records at least this long (attachments, mostly) are kept once in Snapshots/Files and shared by every day.
+    private static let sharedSize = 256 * 1024
+
+    private static func hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func readData(_ url: URL) throws -> Data {
+        var coordError: NSError?
+        var result: Result<Data, Error> = .failure(cloudError("Couldn't read \(url.lastPathComponent)"))
+        NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &coordError) { u in
+            result = Result { try Data(contentsOf: u) }
+        }
+        if let e = coordError { throw e }
+        return try result.get()
+    }
+
+    private func writeData(_ data: Data, to url: URL) throws {
+        var coordError: NSError?
+        var failure: Error?
+        NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: url, options: .forReplacing, error: &coordError) { u in
+            do { try data.write(to: u, options: .atomic) } catch { failure = error }
+        }
+        if let e = coordError { throw e }
+        if let f = failure { throw f }
+    }
+
+    /// One snapshot a day, seven kept. Notes go in the day's own file. A large sealed record is written once, named by
+    /// the SHA-256 of its ciphertext, and each day only lists that name inside its authenticated file. An interrupted
+    /// snapshot carries on where it stopped, because the day's file is written last.
+    private func snapshot(_ folder: URL, auth: CloudAuth, identity: Data) throws {
         let day = Int(Date().timeIntervalSince1970 / 86400)
         let dir = folder.appendingPathComponent("Snapshots", isDirectory: true)
+        let files = dir.appendingPathComponent("Files", isDirectory: true)
         let fm = FileManager.default
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: files, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("\(day).json")
         guard !Self.exists(url) else { return }
-        let records = try db.allRecords()
-        guard !records.isEmpty else { return }
-        let payload: [String: Any] = ["v": 1, "items": try records.map { try JSONSerialization.jsonObject(with: Data($0.utf8)) }]
-        try writeJSON(auth.seal(payload, scope: "snapshot/\(day)"), to: url)
+        var items: [Any] = []
+        var shared: [[String: String]] = []
+        for id in try db.recordIDs() {
+            try autoreleasepool {
+                guard let record = try db.record(id: id)?.record else { return }
+                let bytes = Data(record.utf8)
+                if bytes.count < Self.sharedSize {
+                    items.append(try JSONSerialization.jsonObject(with: bytes))
+                    return
+                }
+                let name = Self.hex(bytes)
+                let file = files.appendingPathComponent(name + ".rec")
+                if !Self.exists(file) {
+                    try checkAccount(identity)
+                    try writeData(bytes, to: file)
+                }
+                shared.append(["id": id, "h": name])
+            }
+        }
+        guard !items.isEmpty || !shared.isEmpty else { return }
+        try checkAccount(identity)
+        try writeJSON(auth.seal(["v": 2, "items": items, "shared": shared], scope: "snapshot/\(day)"), to: url)
         for old in Set(try snapshotDays(dir)).sorted(by: >).dropFirst(7) where old < day {
             try fm.removeItem(at: dir.appendingPathComponent("\(old).json"))
+        }
+        // Tidying never fails a sync: anything uncertain keeps every shared file until another day.
+        try? pruneShared(dir, files: files, auth: auth)
+    }
+
+    /// Removes shared records that no kept snapshot lists. Every kept day must be readable first, and a new file is
+    /// left for two days, in case another device wrote it for a snapshot that hasn't arrived here yet.
+    private func pruneShared(_ dir: URL, files: URL, auth: CloudAuth) throws {
+        let fm = FileManager.default
+        var used = Set<String>()
+        for day in Set(try snapshotDays(dir)) {
+            try autoreleasepool {
+                let url = dir.appendingPathComponent("\(day).json")
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                guard size < 200 * 1024 * 1024 else { throw cloudError("A snapshot is too large to check.") }
+                let snapshot = try auth.open(readJSON(url), scope: "snapshot/\(day)")
+                for row in snapshot["shared"] as? [[String: String]] ?? [] { if let h = row["h"] { used.insert(h) } }
+            }
+        }
+        for url in try fm.contentsOfDirectory(at: files, includingPropertiesForKeys: [.contentModificationDateKey], options: []) {
+            var name = url.lastPathComponent
+            if name.hasPrefix("."), name.hasSuffix(".icloud") { name = String(name.dropFirst().dropLast(7)) }
+            guard name.hasSuffix(".rec"), !used.contains(String(name.dropLast(4))),
+                  let changed = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  Date().timeIntervalSince(changed) > 2 * 86400 else { continue }
+            try fm.removeItem(at: files.appendingPathComponent(name))
         }
     }
 }
@@ -290,6 +365,16 @@ extension SyncEngine {
                 let days = try self.snapshotDays(dir)
                 if let day = body["day"] as? Int, days.contains(day) {
                     let auth = try self.cloudAuth(url, saved)
+                    if let name = body["file"] as? String {
+                        // One shared record. Its name came from the authenticated snapshot, and must match its contents.
+                        guard name.count == 64, name.allSatisfy({ $0.isHexDigit }) else { throw self.cloudError("Unknown snapshot file.") }
+                        let bytes = try self.readData(dir.appendingPathComponent("Files/\(name).rec"))
+                        guard Self.hex(bytes) == name, let record = String(data: bytes, encoding: .utf8) else {
+                            throw self.cloudError("Unverified snapshot file.")
+                        }
+                        DispatchQueue.main.async { reply(record, nil) }
+                        return
+                    }
                     let snapshot = try auth.open(self.readJSON(dir.appendingPathComponent("\(day).json")), scope: "snapshot/\(day)")
                     DispatchQueue.main.async { reply(snapshot, nil) }
                 } else {
@@ -327,11 +412,23 @@ private struct CloudAuth {
 
 extension SyncEngine {
     static let restorePending = "cloud.restorePending.v2"
-    struct RecoveryBatch {
+    /// A recovery in progress: what iCloud's inventory lists, and a fingerprint of each record the page has checked.
+    /// `seen` is only used on the sync queue.
+    final class RecoveryBatch {
         let token = UUID().uuidString
+        let folder: URL
         let ring: String
         let time: Int64
-        var records: [(id: String, record: String, time: Int64)] = []
+        let expected: [String: Int64]
+        var ids: [String] { expected.keys.sorted() }
+        /// nil for a record that was deleted.
+        var seen: [String: Data?] = [:]
+        init(folder: URL, ring: String, time: Int64, expected: [String: Int64]) {
+            self.folder = folder
+            self.ring = ring
+            self.time = time
+            self.expected = expected
+        }
     }
     private func cloudAuth(_ folder: URL, _ identity: Data) throws -> CloudAuth {
         try checkAccount(identity)
@@ -362,22 +459,44 @@ extension SyncEngine {
         guard let ring = remote["v"] as? String, let t = remote["t"] as? NSNumber else {
             throw cloudError("Waiting for the library keyring.")
         }
-        var batch = RecoveryBatch(ring: ring, time: t.int64Value)
-        let dir = folder.appendingPathComponent("records", isDirectory: true)
-        for (id, time) in expected {
-            let file = dir.appendingPathComponent(Self.fileName(for: id))
-            let obj = try auth.open(readJSON(file), scope: "record/" + id)
-            guard obj["id"] as? String == id, (obj["t"] as? NSNumber)?.int64Value == time else {
-                throw cloudError("iCloud is still updating. Retry recovery shortly.")
-            }
-            if let record = obj["rec"] as? String {
-                batch.records.append((id, record, time))
-            } else if obj["del"] as? Bool != true { throw cloudError("Incomplete iCloud record.") }
+        return RecoveryBatch(folder: folder, ring: ring, time: t.int64Value, expected: expected)
+    }
+
+    /// One authenticated record at exactly the time the inventory lists, or nil if it was deleted.
+    private func recoveryRecord(_ id: String, _ batch: RecoveryBatch, auth: CloudAuth) throws -> String? {
+        let file = batch.folder.appendingPathComponent("records", isDirectory: true).appendingPathComponent(Self.fileName(for: id))
+        let obj = try auth.open(readJSON(file), scope: "record/" + id)
+        guard let time = batch.expected[id], obj["id"] as? String == id, (obj["t"] as? NSNumber)?.int64Value == time else {
+            throw cloudError("iCloud is still updating. Retry recovery shortly.")
         }
-        guard !batch.records.isEmpty, try inventory(folder, auth: auth) == expected else {
-            throw cloudError("Library is empty or changing. Retry recovery later.")
+        if let record = obj["rec"] as? String { return record }
+        guard obj["del"] as? Bool == true else { throw cloudError("Incomplete iCloud record.") }
+        return nil
+    }
+
+    /// The first of the asked-for records, up to about 8 MB, so the page can check a library of any size.
+    func recoveryRecords(_ body: [String: Any], reply: @escaping (Any?, String?) -> Void) {
+        guard let (batch, saved, id) = pendingBatch, body["token"] as? String == batch.token,
+              let ids = body["ids"] as? [String], root == nil else {
+            reply(nil, "Recovery expired. Try again."); return
         }
-        return batch
+        queue.async {
+            do {
+                try self.checkAccount(saved)
+                let auth = CloudAuth(try self.recoveryKey(enroll: nil, expected: id))
+                var out: [Any] = []
+                var size = 0
+                for id in ids where size < 8 * 1024 * 1024 {
+                    try autoreleasepool {
+                        let record = try self.recoveryRecord(id, batch, auth: auth)
+                        batch.seen.updateValue(record.map { Data(SHA256.hash(data: Data($0.utf8))) }, forKey: id)
+                        out.append(record.map { $0 as Any } ?? NSNull())
+                        size += record?.utf8.count ?? 0
+                    }
+                }
+                DispatchQueue.main.async { reply(out, nil) }
+            } catch { DispatchQueue.main.async { reply(nil, error.localizedDescription) } }
+        }
     }
 
     func commitRecovery(_ body: [String: Any], reply: @escaping (Any?, String?) -> Void) {
@@ -386,14 +505,37 @@ extension SyncEngine {
             reply(nil, "Recovery expired. Try again."); return
         }
         pendingBatch = nil
-        do {
-            try checkAccount(saved)
-            _ = try recoveryKey(enroll: nil, expected: id)
-            try db.restoreCloud(batch)
-            defaults.set(saved, forKey: Self.accountKey)
-            defaults.set(id, forKey: Self.libraryKey)
-            defaults.removeObject(forKey: Self.restorePending)
-            reply(true, nil)
-        } catch { reply(nil, error.localizedDescription) }
+        cloudBusy = true
+        queue.async {
+            let result = Result {
+                try self.checkAccount(saved)
+                let auth = CloudAuth(try self.recoveryKey(enroll: nil, expected: id))
+                guard try self.inventory(batch.folder, auth: auth) == batch.expected else {
+                    throw self.cloudError("Library is changing. Retry recovery later.")
+                }
+                guard batch.seen.count == batch.expected.count, batch.seen.values.contains(where: { $0 != nil }) else {
+                    throw self.cloudError("Recovery was not fully checked. Try again.")
+                }
+                // Records are read again one at a time, and each must be exactly what the page checked.
+                try self.db.restoreCloud(ring: batch.ring, time: batch.time, ids: batch.ids) { id in
+                    let record = try self.recoveryRecord(id, batch, auth: auth)
+                    guard let known = batch.seen[id], known == record.map({ Data(SHA256.hash(data: Data($0.utf8))) }) else {
+                        throw self.cloudError("Library is changing. Retry recovery later.")
+                    }
+                    return record.map { (record: $0, time: batch.expected[id] ?? 0) }
+                }
+            }
+            DispatchQueue.main.async {
+                self.cloudBusy = false
+                switch result {
+                case .success:
+                    self.defaults.set(saved, forKey: Self.accountKey)
+                    self.defaults.set(id, forKey: Self.libraryKey)
+                    self.defaults.removeObject(forKey: Self.restorePending)
+                    reply(true, nil)
+                case .failure(let error): reply(nil, error.localizedDescription)
+                }
+            }
+        }
     }
 }
