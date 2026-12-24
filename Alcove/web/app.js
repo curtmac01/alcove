@@ -707,7 +707,7 @@ async function lock(auto) {
     if (!(await dialog({ title: 'Lock With Unsaved Changes?', text: "Alcove couldn't save your latest changes. If you lock now, they're lost.", ok: 'Lock Anyway', danger: true }))) return;
   }
   if (!cipher) return;
-  await keepStart(); await keepSettingsPlace(); setPlace = null;
+  await keepStart(); await keepSettingsPlace(); setPlace = null; stopPicking(false);
   lockVault(true);
   cipher.wipe(); cipher = null; items.clear(); sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
   $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; $('#periodBar').replaceChildren(); historyOrigin = null; calMonth = null;
@@ -1000,7 +1000,7 @@ function renderSide() {
     }).join('') || '<div class="muted">Add a notebook, tag or note with +</div>';
   } else if (tab === 'notebooks') {
     const nbs = all('notebook');
-    h += `<div class="spacehead droproot" data-drop-root title="Drop a notebook here to move it to the top level"><span class="lbl">Notebooks</span>${hb('collapse', 'collapse', 'Collapse All') + hb('newnb', 'newfolder', 'New Notebook')}</div>`;
+    h += `<div class="spacehead droproot" data-drop-root title="Drop a notebook here to move it to the top level"><span class="lbl">Notebooks</span>${hb('picknb', 'checks', 'Select Notebooks') + hb('collapse', 'collapse', 'Collapse All') + hb('newnb', 'newfolder', 'New Notebook')}</div>`;
     const jn = journalNb(), dn = defaultNb(), hp = settings().homepage;
     const periodIds = new Set([dailyNb(), ...Object.keys(PERIODS).map(p => pcfg(p).nb)].filter(Boolean));
     const rank = n => { const i = JOURNAL_ORDER.indexOf(n.title); return i < 0 ? 99 : i; };
@@ -1023,6 +1023,7 @@ function renderSide() {
     h += used.map(c => navRow({ kind: 'color', id: c.id, icon: `<span class="dot" style="background:${c.hex}"></span>`, label: c.name, count: cnt(colC.get(c.id)) })).join('') || `<div class="muted">Give a note a color and it shows here.</div>`;
   }
   $('#sidescroll').innerHTML = h;
+  if (picking) markPicks();
   markNavigation();
   $('#sidescroll').querySelectorAll('[data-sc]').forEach(b => b.dataset.pin = b.dataset.id);
   renderCal();
@@ -1036,23 +1037,26 @@ $('#sidescroll').addEventListener('click', e => {
       '-', {label:'Browse Notebooks…',act:()=>sidePage('notebooks')}, {label:'Browse Tags…',act:()=>sidePage('tags')}
     ]);
     if (a.dataset.act === 'addsc') return openShortcutPicker();
+    if (a.dataset.act === 'picknb') return picking ? stopPicking() : startPicking();
     if (a.dataset.act === 'newnb') return newNotebook();
     if (a.dataset.act === 'newtag') return newTag();
     if (a.dataset.act === 'collapse') { const s = uiState(); s.expanded = []; save(s); return renderSide(); }
   }
   const b = e.target.closest('.nav'); if (!b) return;
   const { kind, id } = b.dataset;
-  const more = e.target.closest('[data-more]');
+  const more = !picking && e.target.closest('[data-more]');
   if (kind === 'daily' && !('sc' in b.dataset)) return openDaily(dayKey(new Date()), false, true);
   if (more && b.dataset.pin) return pinMenu(b);
   if (b.dataset.pin && id.startsWith('view:')) return go({kind});
   if (more) { e.stopPropagation(); return kind === 'notebook' ? notebookMenu(more, id) : tagMenu(more, id); }
   if (kind === 'file') return openNoteInNotebook(id);
   if (kind === 'notebook' && !('sc' in b.dataset) && e.target.closest('[data-chev]')) { setOpen(id, !isOpen(id)); return renderSide(); }
+  if (picking && kind === 'notebook' && !('sc' in b.dataset)) { picking.nbs.has(id) ? picking.nbs.delete(id) : picking.nbs.add(id); return markPicks(); }
   go({ kind, id });
 });
 $('#sidescroll').addEventListener('contextmenu', e => {
   const b = e.target.closest('.nav');
+  if (picking) return e.preventDefault();
   if (b?.dataset.pin) { e.preventDefault(); return pinMenu(b); }
   if (!b || !['notebook', 'tag'].includes(b.dataset.kind)) return;
   e.preventDefault(); b.dataset.kind === 'notebook' ? notebookMenu(b, b.dataset.id) : tagMenu(b, b.dataset.id);
@@ -1065,7 +1069,7 @@ let drag = null, dropEl = null, dropTimer = null;
 function clearDrop() { dropEl?.classList.remove('drop'); dropEl = null; clearTimeout(dropTimer); }
 document.addEventListener('dragstart', e => {
   const el = e.target.closest?.('#listbody .row[draggable], #sidescroll .nav[draggable]');
-  if (!el || !cipher) return;
+  if (!el || !cipher || picking) return;
   drag = el.dataset.pin ? { kind:'pin', ids:[el.dataset.pin] } : el.classList.contains('row') ? { kind: 'note', ids: [el.dataset.id] } : { kind: 'nb', ids: [el.dataset.id] };
   const o = items.get(drag.ids[0]);
   e.dataTransfer.effectAllowed = 'copyMove';
@@ -1851,20 +1855,27 @@ function notebookMenu(anchor, id) {
     { label: 'Set as Homepage', check: st.homepage === id, act: () => { st.homepage = st.homepage === id ? '' : id; save(st); renderSide(); toast(st.homepage ? `Alcove opens on ${nb.title}` : 'Alcove opens on Notes'); } },
     { label: hasShortcut(id) ? 'Remove from Shortcuts' : 'Add to Shortcuts', act: () => toggleShortcut('notebook', id) },
     '-',
+    { label: 'Select Notebooks…', act: () => startPicking(null, id) },
+    ...(pictureH() ? [{ label: 'Download Online Pictures…', act: () => downloadPictures(notesInside([id]).map(n => n.id)) }] : []),
     { label: 'Move To…', act: () => moveNotebookDialog(id) },
     ...(nb.parentId ? [{ label: 'Move to Top Level', act: () => moveNotebook(id, null) }] : []),
     '-',
     { label: 'Delete Notebook', danger: true, act: async () => {
       const v = await dialog({ title: `Delete “${nb.title}”?`, text: 'Its sub-notebooks move up a level. Notes stay in Notes unless you also move them to Trash.', fields: [{ id: 'tr', label: 'Also move its notes to Trash', type: 'checkbox' }], ok: 'Delete', danger: true });
       if (!v) return;
-      for (const c of all('notebook').filter(c => c.parentId === id)) { c.parentId = nb.parentId || null; save(c); }
-      for (const n of notes().filter(n => n.notebooks.includes(id))) { n.notebooks = n.notebooks.filter(x => x !== id); if (v.tr && !n.deletedAt) n.deletedAt = Date.now(); save(n); }
-      dropShortcut(id);
-      for (const k of ['dailyNb', 'journalNb', 'defaultNb', 'homepage', 'templatesNb']) if (st[k] === id) st[k] = '';
-      for (const p of Object.keys(PERIODS)) if (st.periodic?.[p]?.nb === id) st.periodic[p].nb = '';
-      save(st); removeItem(id); if (view.id === id) view = { kind: 'notes' }; renderAll();
+      removeNotebook(id, v.tr); renderAll();
     } }
   ]);
+}
+// Deletes one notebook. Its sub-notebooks move up a level; its notes stay unless they go to the Trash too.
+function removeNotebook(id, trashNotes) {
+  const nb = items.get(id), st = settings(); if (nb?.type !== 'notebook') return;
+  for (const c of all('notebook').filter(c => c.parentId === id)) { c.parentId = nb.parentId || null; save(c); }
+  for (const n of notes().filter(n => n.notebooks.includes(id))) { n.notebooks = n.notebooks.filter(x => x !== id); if (trashNotes && !n.deletedAt) n.deletedAt = Date.now(); save(n); }
+  dropShortcut(id);
+  for (const k of ['dailyNb', 'journalNb', 'defaultNb', 'homepage', 'templatesNb']) if (st[k] === id) st[k] = '';
+  for (const p of Object.keys(PERIODS)) if (st.periodic?.[p]?.nb === id) st.periodic[p].nb = '';
+  save(st); removeItem(id); if (view.id === id) view = { kind: 'notes' };
 }
 // Moves a notebook under another one, or to the top level when parentId is null. Refuses to put a notebook inside itself.
 function moveNotebook(id, parentId) {
@@ -1878,10 +1889,12 @@ function moveNotebook(id, parentId) {
   toast(parentId ? `Moved ${nb.title} into ${items.get(parentId).title}` : `Moved ${nb.title} to the top level`, { label: 'Undo', run: () => { nb.parentId = was; save(nb); renderSide(); } });
   return true;
 }
+const notebookPath = n => { const t = []; for (let x = n, i = 0; x && i < 64; x = items.get(x.parentId), i++) t.unshift(x.title); return t.join(' / '); };
+// Every notebook as a choice for a dialog, leaving out the given ones and anything inside them.
+const notebookChoices = (without = []) => all('notebook').filter(n => !without.some(id => within(n.id, id))).map(n => ({ value: n.id, label: notebookPath(n) })).sort((a, b) => a.label.localeCompare(b.label));
 async function moveNotebookDialog(id) {
   const nb = items.get(id);
-  const path = n => { const t = []; for (let x = n, i = 0; x && i < 64; x = items.get(x.parentId), i++) t.unshift(x.title); return t.join(' / '); };
-  const opts = [{ value: '', label: 'Top Level' }, ...all('notebook').filter(n => !within(n.id, id)).map(n => ({ value: n.id, label: path(n) })).sort((a, b) => a.label.localeCompare(b.label))];
+  const opts = [{ value: '', label: 'Top Level' }, ...notebookChoices([id])];
   const v = await dialog({ title: `Move “${nb.title}”`, fields: [{ id: 'to', label: 'Move Into', type: 'select', value: nb.parentId || '', options: opts }], ok: 'Move' });
   if (v) moveNotebook(id, v.to || null);
 }
@@ -1913,6 +1926,123 @@ function tagMenu(anchor, id) {
     { label: 'Rename', act: async () => { const v = await dialog({ title: 'Rename Tag', fields: [{ id: 't', label: 'Name', value: t.title }], ok: 'Rename' }); if (v?.t.trim()) { t.title = v.t.trim().replace(/^#/, '').replace(/\s+/g, '-').toLowerCase(); save(t); renderAll(); } } },
     { label: 'Delete Tag', danger: true, act: async () => { const v = await dialog({ title: `Delete #${t.title}?`, text: 'The tag is removed from every note. The notes stay.', ok: 'Delete', danger: true }); if (!v) return; for (const n of notes().filter(n => n.tags.includes(id))) { n.tags = n.tags.filter(x => x !== id); save(n); } dropShortcut(id); removeItem(id); if (view.id === id) view = { kind: 'notes' }; renderAll(); } }
   ]);
+}
+
+// ---------- selecting several ----------
+// Select, in the list or a notebook's menu, turns rows into checkboxes. The bar at the bottom moves, tags or deletes them together.
+// These changes keep each note's own dates, so tidying up an import doesn't mark everything as edited today.
+let picking = null; // { notes: Set, nbs: Set, last }
+const noteDone = new Set(['reminders', 'leaflets']);
+function startPicking(noteId, nbId) {
+  if (noteDone.has(view.kind) && !nbId) return;
+  picking = { notes: new Set(noteId ? [noteId] : []), nbs: new Set(nbId ? [nbId] : []), last: noteId || null };
+  if (PHONE) $('#app').classList.remove('editing');
+  document.documentElement.classList.add('picking'); renderList(); renderSide();
+}
+function stopPicking(draw = true) {
+  if (!picking) return;
+  picking = null; document.documentElement.classList.remove('picking'); $('#pickbar')?.remove();
+  if (draw && cipher) { renderList(); renderSide(); }
+}
+function pickNote(id, range) {
+  const p = picking, ids = filtered().map(n => n.id), order = listRows.seq.filter(([n]) => n).map(([n]) => n.id);
+  const a = order.indexOf(p.last), b = order.indexOf(id);
+  if (range && a >= 0 && b >= 0) for (const x of order.slice(Math.min(a, b), Math.max(a, b) + 1)) p.notes.add(x);
+  else if (p.notes.has(id)) p.notes.delete(id); else if (ids.includes(id)) p.notes.add(id);
+  p.last = id; markPicks();
+}
+// Lights the chosen rows without drawing the list again, so it doesn't jump.
+function markPicks() {
+  if (!picking) return;
+  document.querySelectorAll('#listbody .row[data-id]').forEach(r => { const on = picking.notes.has(r.dataset.id); r.classList.toggle('picked', on); r.setAttribute('aria-pressed', on); });
+  document.querySelectorAll('#sidescroll .nav[data-kind=notebook]:not([data-sc])').forEach(r => { const on = picking.nbs.has(r.dataset.id); r.classList.toggle('picked', on); r.setAttribute('aria-pressed', on); });
+  renderPickBar();
+}
+const countOf = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const pickLabel = p => [p.notes.size && countOf(p.notes.size, 'note'), p.nbs.size && countOf(p.nbs.size, 'notebook')].filter(Boolean).join(', ');
+// The notes in these notebooks and everything nested inside them.
+function notesInside(nbIds) {
+  const inside = new Set(all('notebook').filter(b => nbIds.some(id => within(b.id, id))).map(b => b.id));
+  return alive().filter(n => n.notebooks.some(id => inside.has(id)));
+}
+function renderPickBar() {
+  if (!picking) return;
+  // Only what is on screen stays chosen: a search or another notebook can't leave hidden notes in the selection.
+  const shown = new Set(noteDone.has(view.kind) ? [] : filtered().map(n => n.id));
+  for (const id of picking.notes) if (!shown.has(id)) picking.notes.delete(id);
+  for (const id of picking.nbs) if (!items.has(id)) picking.nbs.delete(id);
+  let bar = $('#pickbar');
+  if (!bar) { bar = document.createElement('div'); bar.id = 'pickbar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Selected notes'); document.body.append(bar); }
+  const trash = view.kind === 'trash', some = picking.notes.size + picking.nbs.size > 0, off = some ? '' : ' disabled';
+  const every = shown.size > 0 && picking.notes.size === shown.size;
+  const b = (act, icon, label, cls = '', dis = off) => `<button type="button" data-pick="${act}" class="${cls}"${dis}>${ic(icon, 'currentColor', 17)}<span>${label}</span></button>`;
+  bar.innerHTML = `<div class="pickhead"><b aria-live="polite">${some ? pickLabel(picking) + ' selected' : 'Choose notes or notebooks'}</b><button type="button" data-pick="all"${shown.size ? '' : ' disabled'}>${every ? 'Select None' : `Select All ${shown.size || ''}`}</button><button type="button" data-pick="done">Done</button></div><div class="pickacts">`
+    + (trash ? b('restore', 'undo', 'Restore') + b('forever', 'trash', 'Delete Forever', 'danger')
+      : b('move', 'folder', 'Move') + b('tag', 'hash', 'Tag') + (pictureH() ? b('pictures', 'dl', 'Pictures') : '') + b('trash', 'trash', 'Delete', 'danger')) + '</div>';
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('#pickbar [data-pick]'); if (!b || !picking || b.disabled) return;
+  const act = b.dataset.pick;
+  if (act === 'done') return stopPicking();
+  if (act === 'all') { const ids = filtered().map(n => n.id), every = ids.length === picking.notes.size; picking.notes = new Set(every ? [] : ids); return markPicks(); }
+  void bulk(act);
+});
+async function bulk(act) {
+  await commitBody();
+  if (!picking) return;
+  const label = pickLabel(picking), nbs = [...picking.nbs].filter(id => items.has(id));
+  const ns = [...picking.notes].map(id => items.get(id)).filter(n => n?.type === 'note');
+  // The open note is drawn again, since its notebooks, tags or place may have changed.
+  const finish = () => { stopPicking(false); if (sel && !filtered().some(n => n.id === sel)) { sel = null; openLocked = null; } renderAll(); };
+  const undoNotes = (list, keys) => { const was = list.map(n => [n.id, Object.fromEntries(keys.map(k => [k, Array.isArray(n[k]) ? [...n[k]] : n[k]]))]); return () => { for (const [id, o] of was) { const n = items.get(id); if (n) { Object.assign(n, o); save(n); } } }; };
+  if (act === 'pictures') { const ids = [...new Set([...ns, ...notesInside(nbs)].map(n => n.id))]; stopPicking(); return downloadPictures(ids); }
+  if (act === 'move') {
+    // Notes need a notebook to go into; notebooks on their own can also move to the top level.
+    const opts = [...(ns.length ? [] : [{ value: '', label: 'Top Level' }]), ...notebookChoices(nbs)];
+    if (!opts.length) return toast('Make a notebook to move them into first.');
+    const v = await dialog({ title: `Move ${label}`, fields: [{ id: 'to', label: 'Move Into', type: 'select', value: opts[0].value, options: opts }], ok: 'Move' });
+    if (!v || !cipher) return;
+    const back = undoNotes(ns, ['notebooks']), from = view.kind === 'notebook' ? view.id : null;
+    // A notebook inside another chosen one moves along with it.
+    const tops = nbs.filter(id => items.has(id) && !nbs.some(o => o !== id && within(id, o))), parents = tops.map(id => [id, items.get(id).parentId || null]);
+    for (const n of ns) { n.notebooks = from ? [...new Set(n.notebooks.filter(x => x !== from).concat(v.to))] : [v.to]; save(n); }
+    for (const id of tops) { const nb = items.get(id); nb.parentId = v.to || null; save(nb); }
+    if (v.to && tops.length) setOpen(v.to, true);
+    finish();
+    return toast(`Moved ${label} to ${v.to ? items.get(v.to).title : 'the top level'}`, { label: 'Undo', run: () => { back(); for (const [id, p] of parents) { const nb = items.get(id); if (nb) { nb.parentId = p; save(nb); } } renderAll(); } });
+  }
+  if (act === 'tag') {
+    const all_ = [...new Set([...ns, ...notesInside(nbs)])];
+    if (!all_.length) return toast('Those notebooks have no notes to tag.');
+    const v = await dialog({ title: `Tag ${countOf(all_.length, 'note')}`, text: nbs.length ? 'Every note inside the chosen notebooks gets the tag.' : 'Separate several tags with commas.', fields: [{ id: 'tags', label: 'Tags', placeholder: 'reading, work' }], ok: 'Add Tags' });
+    const names = v ? v.tags.split(',').map(t => t.trim().replace(/^#/, '')).filter(Boolean) : [];
+    if (!names.length || !cipher) return;
+    const back = undoNotes(all_, ['tags']), ids = names.map(t => tagByName(t).id);
+    for (const n of all_) { n.tags = [...new Set([...n.tags, ...ids])]; save(n); }
+    finish();
+    return toast(`Tagged ${countOf(all_.length, 'note')}`, { label: 'Undo', run: () => { back(); renderAll(); } });
+  }
+  if (act === 'trash') {
+    if (nbs.length) {
+      const inside = notes().filter(n => !n.deletedAt && n.notebooks.some(id => nbs.includes(id))).length;
+      const v = await dialog({ title: `Delete ${label}?`, text: `${ns.length ? `${countOf(ns.length, 'chosen note')} go${ns.length === 1 ? 'es' : ''} to the Trash. ` : ''}Deleting a notebook can't be undone. Sub-notebooks you didn't choose move up a level. Notes stay in Notes unless you also move them to Trash.`,
+        fields: inside ? [{ id: 'tr', label: `Also move the ${countOf(inside, 'note')} in ${nbs.length === 1 ? 'it' : 'them'} to Trash`, type: 'checkbox' }] : [], ok: 'Delete', danger: true });
+      if (!v || !cipher) return;
+      for (const n of ns) { n.deletedAt = Date.now(); save(n); }
+      for (const id of nbs) removeNotebook(id, v.tr);
+      finish(); return toast(`Deleted ${label}`);
+    }
+    const back = undoNotes(ns, ['deletedAt']);
+    for (const n of ns) { n.deletedAt = Date.now(); save(n); }
+    finish();
+    return toast(`Moved ${label} to Trash`, { label: 'Undo', run: () => { back(); renderAll(); } });
+  }
+  if (act === 'restore') { for (const n of ns) { n.deletedAt = null; save(n); } finish(); return toast(`Restored ${countOf(ns.length, 'note')}`); }
+  if (act === 'forever') {
+    if (!ns.length || !await dialog({ title: `Delete ${countOf(ns.length, 'note')} forever?`, text: "This can't be undone.", ok: 'Delete Forever', danger: true }) || !cipher) return;
+    for (const n of ns) purge(n.id);
+    finish(); toast(`Deleted ${countOf(ns.length, 'note')}`);
+  }
 }
 
 // ---------- list ----------
@@ -1968,10 +2098,11 @@ function rowHTML(n) {
   if (view.kind !== 'notebook') nbs.slice(0, 1).forEach(b => meta.push(`<span class="chip">${ic('folder', 'currentColor', 11)}<span class="cn">${esc(b)}</span></span>`));
   tags.slice(0, 3).forEach(t => meta.push(`<span class="chip"><span class="cn">#${esc(t)}</span></span>`));
   const marks = (n.favorite ? ic('star', 'var(--yellow)', 12, true) : '') + (n.locked ? ic('lock', 'var(--ink3)', 12) : '') + (remindIds.has(n.id) ? ic('bell', 'var(--ink3)', 13) : '');
-  const dg = view.kind === 'trash' || PHONE ? '' : ' draggable="true"';
+  const dg = view.kind === 'trash' || PHONE || picking ? '' : ' draggable="true"';
+  const pk = picking?.notes.has(n.id) ? ' picked' : '', ap = picking ? ` aria-pressed="${!!pk}"` : '';
   const more = `<span class="rmore" data-rmore role="button" aria-label="Options for ${esc(n.title || 'Untitled')}">${ic('more', 'currentColor', 14)}</span>`;
-  if (listMode() === 'list') return `<button class="row compact${n.id === sel ? ' on' : ''}" data-id="${esc(n.id)}"${dg}>${more}<div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}<time>${esc(rel(view.kind === 'trash' ? n.deletedAt : n.updatedAt))}</time></div></button>`;
-  return `<button class="row${n.id === sel ? ' on' : ''}" data-id="${esc(n.id)}"${dg}>${more}<div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}</div><div class="p">${hl(snippet(n))}</div><div class="m">${meta.join('')}</div></button>`;
+  if (listMode() === 'list') return `<button class="row compact${n.id === sel ? ' on' : ''}${pk}" data-id="${esc(n.id)}"${ap}${dg}>${more}<div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}<time>${esc(rel(view.kind === 'trash' ? n.deletedAt : n.updatedAt))}</time></div></button>`;
+  return `<button class="row${n.id === sel ? ' on' : ''}${pk}" data-id="${esc(n.id)}"${ap}${dg}>${more}<div class="t">${n.color ? `<span class="dot" style="background:${colorHex(n.color)}"></span>` : ''}<span>${hl(n.title || 'Untitled')}</span>${marks}</div><div class="p">${hl(snippet(n))}</div><div class="m">${meta.join('')}</div></button>`;
 }
 function renderList() {
   listEdits.clear();
@@ -1979,6 +2110,7 @@ function renderList() {
   $('#q').placeholder = view.kind === 'notes' ? 'Search all notes' : 'Search in ' + viewTitle();
   if (PHONE) queueMicrotask(phoneList);
   const tools = $('#tools');
+  if (picking) queueMicrotask(markPicks);
   if (view.kind === 'reminders') return renderReminders();
   $('#q').closest('.search').classList.remove('hidden');
   const l = filtered();
@@ -1993,6 +2125,10 @@ function renderList() {
   $('#newnote')?.addEventListener('click', () => newNote());
   $('#tplnew')?.addEventListener('click', e => templateMenu(e.currentTarget, newFromTemplate));
   $('#modeb')?.addEventListener('click', () => { settings().listMode = listMode() === 'list' ? 'cards' : 'list'; save(settings()); renderList(); });
+  if (l.length) {
+    $('#tools').insertAdjacentHTML('afterbegin', `<button class="ib${picking ? ' on' : ''}" id="pickb" title="Select Notes" aria-label="Select notes" aria-pressed="${!!picking}">${ic('checks', 'currentColor', 16)}</button>`);
+    $('#pickb').onclick = () => picking ? stopPicking() : startPicking();
+  }
   const sortOptions = () => {
     const s = settings(), byT = (s.sort || 'edited') === 'title';
     return [...['edited', 'created', 'title'].map(k => ({ label: { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[k], check: (s.sort || 'edited') === k, act: () => { s.sort = k; save(s); renderList(); } })), '-',
@@ -2086,15 +2222,20 @@ function moreRows() {
 $('#listbody').addEventListener('scroll', moreRows, { passive: true });
 $('#listbody').addEventListener('click', e => {
   const rmo = e.target.closest('[data-rmore]');
-  if (rmo) { e.stopPropagation(); const rr = rmo.closest('.row'), b = rr.getBoundingClientRect(); rr.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.right - 20, clientY: b.top + 20 })); return; }
-  const r = e.target.closest('.row'); if (r) return (e.metaKey || e.ctrlKey) ? openInNewTab(r.dataset.id) : select(r.dataset.id);
+  if (rmo && !picking) { e.stopPropagation(); const rr = rmo.closest('.row'), b = rr.getBoundingClientRect(); rr.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.right - 20, clientY: b.top + 20 })); return; }
+  const r = e.target.closest('.row');
+  if (r?.dataset.id && noteDone.has(view.kind) === false) {
+    if (picking) return pickNote(r.dataset.id, e.shiftKey);
+    if (e.shiftKey && !PHONE) { const from = sel; startPicking(from && from !== r.dataset.id ? from : null); return pickNote(r.dataset.id, !!from); }
+  }
+  if (r) return (e.metaKey || e.ctrlKey) ? openInNewTab(r.dataset.id) : select(r.dataset.id);
   const rm = e.target.closest('.rem'); if (!rm) return;
   const r2 = items.get(rm.dataset.id);
   if (e.target.closest('.cb')) { r2.done = !r2.done; save(r2); renderList(); renderSide(); return; }
   editReminder(r2);
 });
 $('#listbody').addEventListener('auxclick', e => { const r = e.target.closest('.row'); if (r && e.button === 1) { e.preventDefault(); openInNewTab(r.dataset.id); } });
-$('#listbody').addEventListener('contextmenu', e => { const r = e.target.closest('.row'); if (!r) return; e.preventDefault(); const prev = sel; select(r.dataset.id).then(() => { if (PHONE) $('#app').classList.remove('editing'); noteMenu(r, prev); }); });
+$('#listbody').addEventListener('contextmenu', e => { const r = e.target.closest('.row'); if (!r) return; e.preventDefault(); if (picking) return; const prev = sel; select(r.dataset.id).then(() => { if (PHONE) $('#app').classList.remove('editing'); noteMenu(r, prev); }); });
 $('#q').addEventListener('input', e => { q = e.target.value.trim(); renderList(); });
 
 function renderReminders() {
@@ -2978,6 +3119,7 @@ async function noteMenu(anchor, prev, extra = []) {
     { label: n.pinned ? 'Unpin' : 'Pin to Top', act: () => { n.pinned = !n.pinned; touch(n); renderAll(); } },
     { label: n.favorite ? 'Remove from Shortcuts' : 'Add to Shortcuts', act: () => { n.favorite = !n.favorite; touch(n); renderAll(); } },
     { label: 'Duplicate', act: () => duplicateNote(n) },
+    { label: 'Select Notes…', act: () => startPicking(n.id) },
     '-',
     ...(n.locked ? [] : [{ label: 'Version History…', icon: ic('history', 'currentColor', 14), act: () => showHistory(n) }]),
     ...(locked ? [] : [{ label: 'Link to Note…', icon: ic('link', 'currentColor', 14), act: () => openLinkPicker(false) }]),
@@ -3377,7 +3519,7 @@ function storedZip(entries) {
   if (entries.size >= 65535) throw Error('Too many files. Export smaller groups.');
   for (const [path,bytes] of entries) {
     const name = encoder.encode(path), crc = zipCRC(bytes);
-    if (name.length > 65535 || bytes.length > 64*1024*1024) throw Error('File too large for portable export.');
+    if (name.length > 65535 || bytes.length > MAX_FILE) throw Error('File too large for portable export.');
     function header(dir) {
       const data = new Uint8Array((dir ? 46 : 30) + name.length), v = new DataView(data.buffer);
       const short = (i,x) => v.setUint16(i,x,true), long = (i,x) => v.setUint32(i,x,true);
@@ -4419,7 +4561,7 @@ async function showHistory(n) {
 
 // ---------- attachments ----------
 // Files are records of type 'file' holding the bytes as base64, sealed with XChaCha20-Poly1305 like every other record. A note refers to them by id.
-const MAX_FILE = 10 * 1024 * 1024;
+const MAX_FILE = 100 * 1024 * 1024;
 const IMG_TYPES = /^image\/(png|jpe?g|gif|webp|avif|bmp|svg\+xml)$/;
 const fsize = b => b < 1024 ? b + ' B' : b < 1048576 ? Math.round(b / 1024) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
 const fileURL = f => `data:${f.mime};base64,${f.data}`;
@@ -4437,7 +4579,7 @@ async function attachFiles(files, range) {
   const parts = [];
   for (const f of [...files]) {
     if (!f.size) continue;
-    if (f.size > MAX_FILE) { toast(`${f.name || 'That file'} is over 10 MB, the limit in this preview.`); continue; }
+    if (f.size > MAX_FILE) { toast(`${f.name || 'That file'} is over ${megabytes(MAX_FILE)}, the most Alcove can hold in one file.`); continue; }
     const mime = f.type || mimeOf(f.name || '');
     const name = f.name || ('Pasted picture.' + ((mime.split('/')[1] || 'png').replace('jpeg', 'jpg').replace('svg+xml', 'svg')));
     const vault = n.locked ? openLocked : null, bytes = new Uint8Array(await f.arrayBuffer());
@@ -4506,6 +4648,72 @@ function embedFiles(html, n) {
   return d.body.innerHTML;
 }
 
+// ---------- online pictures ----------
+// The page itself never loads anything from the internet. When someone asks for a note's linked pictures, the app
+// downloads each one over HTTPS with no cookies (see PictureFetcher.swift) and it is kept as an encrypted attachment.
+const pictureH = () => window.webkit?.messageHandlers?.folioFetch;
+const PICTURE_LINK = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;
+function pictureLinks(html, known) {
+  const d = new DOMParser().parseFromString(html || '', 'text/html');
+  const links = [...d.querySelectorAll('a[href]')].filter(a => {
+    let u; try { u = new URL(a.getAttribute('href')); } catch { return false; }
+    return u.protocol === 'https:' && (known?.has(a.getAttribute('href')) || PICTURE_LINK.test(u.pathname) || /^(rw-book-cover|open image)$/i.test(a.textContent.trim()));
+  });
+  return { d, links };
+}
+async function downloadPictures(ids, known = null) {
+  const h = pictureH(); if (!h) return toast('Update the Alcove app to download pictures.');
+  await commitBody();
+  const session = cipher, plan = [];
+  for (const id of ids) {
+    const n = items.get(id); if (n?.type !== 'note' || n.locked || n.deletedAt || !n.html.includes('href=')) continue;
+    const urls = [...new Set(pictureLinks(n.html, known).links.map(a => a.getAttribute('href')))];
+    if (urls.length) plan.push([id, urls]);
+  }
+  const total = plan.reduce((c, [, u]) => c + u.length, 0);
+  if (!total) return toast('No online pictures to download in these notes.');
+  const hosts = [...new Set(plan.flatMap(([, u]) => u.map(x => new URL(x).hostname)))];
+  const ok = await dialog({ title: `Download ${total} Picture${total === 1 ? '' : 's'}?`, text: `These notes link to pictures on the internet. Alcove will contact ${hosts.slice(0, 3).join(', ')}${hosts.length > 3 ? ` and ${hosts.length - 3} more site${hosts.length === 4 ? '' : 's'}` : ''} to download them, then keep them encrypted inside your notes. Those sites can see that your device asked for them.`, ok: 'Download', cancel: 'Not Now' });
+  if (!ok || cipher !== session) return;
+  toast(`Downloading ${total} picture${total === 1 ? '' : 's'}…`);
+  let done = 0, failed = 0, next = 0;
+  const work = async () => {
+    while (next < plan.length && cipher === session) {
+      const [id, urls] = plan[next++], got = new Map();
+      for (const url of urls) {
+        try {
+          const r = await h.postMessage({ url });
+          if (!IMG_TYPES.test(r?.mime) || !r.data) throw Error('Not a picture');
+          got.set(url, r);
+        } catch { failed++; }
+        if (cipher !== session) return;
+      }
+      if (!got.size) continue;
+      if (sel === id) await commitBody();
+      const n = items.get(id);
+      if (cipher !== session) return;
+      if (!n || n.locked || n.deletedAt) { failed += got.size; continue; }
+      // The note may have changed while its pictures were downloading, so the links are found again.
+      const { d, links } = pictureLinks(n.html, known), recs = new Map();
+      for (const a of links) {
+        const url = a.getAttribute('href'), pic = got.get(url); if (!pic) continue;
+        if (!recs.has(url)) {
+          const ext = pic.mime.split('/')[1].replace('jpeg', 'jpg'), label = a.textContent.trim() || 'Picture';
+          recs.set(url, addFileRecord(PICTURE_LINK.test(label) ? label : `${label}.${ext}`, pic.mime, fromB64(pic.data)));
+        }
+        const box = d.createElement('span'); box.innerHTML = fileTag(recs.get(url)); a.replaceWith(...box.childNodes);
+      }
+      if (!recs.size) continue;
+      n.html = clean(d.body.innerHTML); n.text = htmlText(n.html); save(n); done += recs.size;
+      if (sel === id) { loadedId = null; renderEditor(); }
+    }
+  };
+  await Promise.all([work(), work(), work(), work()]);
+  if (cipher !== session) return;
+  await flush(); renderAll();
+  toast(`${done} picture${done === 1 ? '' : 's'} downloaded.${failed ? ` ${failed} couldn't be downloaded and stay as links.` : ''}`);
+}
+
 // ---------- Notesnook import ----------
 // Reads what Notesnook exports: Markdown (with or without front matter), HTML and text files, a zip of them, and unencrypted backups.
 // Apps Alcove can import from, with what to export there.
@@ -4524,6 +4732,7 @@ async function importFiles(fl, secure = false) {
   let r; try { r = await runImport(fl, secure); } catch (e) { console.error(e); return toast(e.message || "That file couldn't be imported."); }
   const saved = await flush(); renderAll();
   if (!saved) return toast('Some imported notes are still waiting to save. Keep Alcove open and check storage.');
+  if (r.stopped) return toast('Import cancelled. Nothing was added.');
   if (r.duplicate) return toast('Already imported. No duplicate notes added.');
   const warning = [r.locked || r.encrypted ? (r.locked ? r.locked + ' locked or unreadable notes skipped.' : 'Encrypted content skipped.') + ' Open them in the source app, export readable Markdown separately and select the vault checkbox. Keep the source until you verify the import.' : '',
     r.cancelled ? 'Protected imports skipped or cancelled. No unlocked copies were made.' : '',
@@ -4535,10 +4744,12 @@ async function importFiles(fl, secure = false) {
   const extra = [r.files ? `${r.files} attachment${r.files === 1 ? '' : 's'}` : '', r.notebooks ? `${r.notebooks} notebook${r.notebooks === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
   const skipped = [r.remote ? `${r.remote} online image or PDF link(s) kept as links. Nothing downloaded.` : '',
     r.missing ? `${r.missing} attachment reference(s) could not be matched. Check the original export for missing or duplicate files.` : '',
-    r.large ? `${r.large} attachment(s) exceed the 10 MB limit.` : '', warning].filter(Boolean).join(' ');
+    r.large ? `${r.large} attachment(s) exceed the ${megabytes(MAX_FILE)} limit and stay in your export.` : '',
+    r.left ? `${r.left} audio or video file(s) left out, as you chose.` : '', warning].filter(Boolean).join(' ');
   const where = r.rootTitles.length === 1 ? `“${r.rootTitles[0]}”` : r.rootTitles.length === 2 ? r.rootTitles.map(t => `“${t}”`).join(' and ') : `${r.rootTitles.length} new notebooks`;
   const v = await dialog({ title: 'Import Finished', text: `Imported ${r.notes} note${r.notes === 1 ? '' : 's'}${extra ? ' with ' + extra : ''} into ${where}. ${skipped}`.trim(), ok: 'Show Notes', cancel: 'Close' });
-  if (v && r.root) { uiState().sideTab = 'notebooks'; setOpen(r.root, true); go({ kind: 'notebook', id: r.root }); }
+  if (v && r.root) { uiState().sideTab = 'notebooks'; setOpen(r.root, true); await go({ kind: 'notebook', id: r.root }); }
+  if (r.pictureNotes?.length && pictureH()) await downloadPictures(r.pictureNotes, r.pictureURLs);
 }
 const isZip = u8 => u8.length > 4 && u8[0] === 0x50 && u8[1] === 0x4b && u8[2] === 0x03 && u8[3] === 0x04;
 async function inflateRaw(raw, size) {
@@ -4553,7 +4764,21 @@ async function inflateRaw(raw, size) {
     result.set(value,offset); offset += value.length;
   }
 }
-async function unzip(u8) {
+// Attachments Alcove can hold. Anything else in an export (JSON, ENEX, Markdown, nested exports) is always read in full.
+const AV_FILE = /\.(m4a|mp3|wav|aac|ogg|opus|flac|aiff?|caf|amr|mp4|m4v|mov|webm|mkv|avi)$/i;
+const MEDIA_FILE = /\.(png|jpe?g|gif|webp|avif|bmp|svg|tiff?|heic|pdf|docx?|xlsx?|pptx?|m4a|mp3|wav|aac|ogg|opus|flac|aiff?|caf|amr|mp4|m4v|mov|webm|mkv|avi)$/i;
+const BIG_IMPORT = 150 * 1024 * 1024, MAX_IMPORT = 512 * 1024 * 1024;
+const megabytes = n => Math.round(n / 1048576) + ' MB';
+const tooBig = e => e.big || e.u8.length > MAX_FILE;
+// Every attachment is held in memory while Alcove is open, so a very large export asks before bringing in recordings.
+async function askMedia(media, av, total) {
+  if (media <= BIG_IMPORT || !av) return 'all';
+  const fits = total <= MAX_IMPORT;
+  const v = await dialog({ title: 'Large Import', text: `This export has ${megabytes(media)} of attachments, and ${megabytes(av)} of that is audio and video. ${fits ? 'Keeping everything can make Alcove slow, or close by itself on iPhone.' : `That is more than the ${megabytes(MAX_IMPORT)} Alcove can bring in at once, so audio and video will be left out. To bring them in, export fewer notebooks at a time.`} Notes always come in, and your export file is not changed.`,
+    fields: !fits ? [] : [{ id: 'media', label: 'Bring In', type: 'select', value: 'noav', options: [{ value: 'noav', label: 'Pictures and documents' }, { value: 'all', label: 'Everything, with audio and video' }] }], ok: 'Import' });
+  return v ? v.media || 'noav' : null;
+}
+async function unzip(u8, ask = askMedia) {
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), td = new TextDecoder();
   let eocd = -1, total = 0;
   for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50 && i + 22 + dv.getUint16(i + 20, true) === u8.length) { eocd = i; break; }
@@ -4572,7 +4797,8 @@ async function unzip(u8) {
     count = u64(end64 + 32); p = u64(end64 + 48);
   }
   if (p > eocd || count > (eocd - p) / 46) bad();
-  const out = [];
+  const out = [], found = [];
+  let media = 0, av = 0;
   for (let i = 0; i < count; i++) {
     if (p + 46 > eocd || dv.getUint32(p, true) !== 0x02014b50) bad();
     const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true);
@@ -4604,11 +4830,22 @@ async function unzip(u8) {
     const name = td.decode(u8.subarray(p + 46, extra)); p = end + clen;
     if (name.endsWith('/') || /(^|\/)(__MACOSX|\.DS_Store)/.test(name)) continue;
     if (flags & 1) throw new Error('That zip file has a password. Export it again without one.');
-    total += usize;
-    if (usize > 64 * 1024 * 1024 || total > 512 * 1024 * 1024) throw Error('Archive too large. Import smaller batches.');
+    // Attachments over the per-file limit are never unpacked, so they don't count toward the size of the import.
+    const big = MEDIA_FILE.test(name) && usize > MAX_FILE;
+    if (!big && usize > (MEDIA_FILE.test(name) ? MAX_FILE : 64 * 1024 * 1024)) throw Error(`“${name.split('/').pop()}” is ${megabytes(usize)}. Alcove can't read a file that large.`);
+    if (!big && MEDIA_FILE.test(name)) { media += usize; if (AV_FILE.test(name)) av += usize; }
+    if (!big) total += usize;
     const start = loff + 30 + dv.getUint16(loff + 26, true) + dv.getUint16(loff + 28, true), raw = u8.subarray(start, start + csize);
     if (start + csize > eocd) bad();
     if (method !== 0 && method !== 8) throw new Error('Unsupported ZIP compression. Extract and compress the folder again.');
+    found.push({ name, big, method, raw, usize, crc });
+  }
+  const choice = await ask(media, av, total);
+  if (!choice) return null;
+  if (total - (choice === 'noav' ? av : 0) > MAX_IMPORT) throw Error(`This export is ${megabytes(total)} unpacked and Alcove can read up to ${megabytes(MAX_IMPORT)} at once. Export fewer notebooks at a time.`);
+  for (const { name, big, method, raw, usize, crc } of found) {
+    const left = !big && choice === 'noav' && AV_FILE.test(name);
+    if (big || left) { out.push({ path: name, u8: new Uint8Array(), big, left, mark: `${usize}:${crc}:${left ? 'left' : 'big'}` }); continue; }
     const bytes = method === 0 ? raw : await inflateRaw(raw,usize);
     if (bytes.length !== usize || zipCRC(bytes) !== crc) bad();
     out.push({ path: name, u8: bytes });
@@ -4655,7 +4892,11 @@ async function runImport(fileList, secure = false) {
   const entries = [];
   for (const f of fileList) {
     const u8 = new Uint8Array(await f.arrayBuffer());
-    if (isZip(u8)) entries.push(...(await unzip(u8)).map(e => ({ ...e, zip: f.name, source: f })));
+    if (isZip(u8)) {
+      const files = await unzip(u8);
+      if (!files) return { notes: 0, stopped: true };
+      for (const e of files) entries.push({ ...e, zip: f.name, source: f });
+    }
     else entries.push({ path: f.name, u8 });
   }
   const active = cipher;
@@ -4663,7 +4904,7 @@ async function runImport(fileList, secure = false) {
   const hash = async bytes => b64(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)));
   const keys = secure ? ['vault'] : [];
   for (const e of entries) {
-    e.digest = await hash(e.u8);
+    e.digest = e.mark || await hash(e.u8);
     keys.push(JSON.stringify([e.path,e.digest]));
   }
   if (secure && entries.some(e => /\.(json|nnbackupz?|enex|csv)$/i.test(e.path) && !/(^|\/)(?:assets|attachments|files)\//i.test(e.path)))
@@ -4822,7 +5063,8 @@ async function importEntries(entries,batch,secure = false) {
       index.get(k).push(e);
     }
   }
-  r.remote = r.missing = r.large = r.duplicates = r.revisions = r.cancelled = r.secured = 0;
+  r.remote = r.missing = r.large = r.left = r.duplicates = r.revisions = r.cancelled = r.secured = 0;
+  r.pictureURLs = new Set(); r.pictureNotes = [];
   const nbCache = new Map();
   // Each app's notes go into their own notebook, such as “Imported from Day One”.
   const roots = new Map();
@@ -4834,7 +5076,7 @@ async function importEntries(entries,batch,secure = false) {
   const nbForDirs = (dirs, src = '') => { let parent = rootNb(src), key = src; for (const d of dirs) { key += '/' + d; parent = nbUnder(parent, d, key); } return parent; };
   const SKIPDIR = /^(attachments?|_attachments|assets|media|images|files|resources)$/i;
   const fileOf = e => {
-    if (!e || e.protected || e.u8.length > MAX_FILE) return null;
+    if (!e || e.protected || e.left || tooBig(e)) return null;
     if (!e.rec) { e.rec = addFileRecord(e.path.split('/').pop(), mimeOf(e.path), e.u8); r.files++; } e.used = true;
     return e.rec;
   };
@@ -4856,7 +5098,8 @@ async function importEntries(entries,batch,secure = false) {
     const nested = candidates.filter(e => canonical(e.path) === suffix || canonical(e.path).endsWith('/' + suffix));
     const matches = direct.length ? direct : nested.length ? nested : candidates;
     if (matches.length !== 1 || matches[0].page?.skip || (matches[0].protected && !owner?.protected)) return null;
-    if (matches[0].u8.length > MAX_FILE && owner) { r.large++; return null; }
+    if (matches[0].left && owner) { r.left++; return null; }
+    if (tooBig(matches[0]) && owner) { r.large++; return null; }
     if (owner) {
       const entry = matches[0];
       owner.links.push([entry.path,entry.digest]);
@@ -5066,6 +5309,15 @@ async function importEntries(entries,batch,secure = false) {
   }
   }
   const truthy = v => /^(true|yes|1)$/i.test(String(v));
+  // The one folder everything in a zip sits in, if there is one. Worked out once per zip: big exports have thousands of notes.
+  const soles = new Map();
+  const soleFolder = zip => {
+    if (!soles.has(zip)) {
+      const tops = new Set(entries.filter(x => x.zip === zip).map(x => { const p = norm(x.path); return p.includes('/') ? p.split('/')[0] : ''; }));
+      soles.set(zip, tops.size === 1 ? [...tops][0] : '');
+    }
+    return soles.get(zip);
+  };
   // 10. Markdown, HTML and text files, including Bear's TextBundles. Folders become notebooks under the import notebook.
   for (const e of [...entries].sort((a,b) => Number(b.protected)-Number(a.protected))) {
     if (e.page?.skip) { r.cancelled++; continue; }
@@ -5076,18 +5328,19 @@ async function importEntries(entries,batch,secure = false) {
     if (parts.length && /\.(textbundle|textpack|bearnote)$/i.test(parts[parts.length - 1])) { if (!/^text\.(md|markdown|txt)$/i.test(file)) continue; stemOver = parts[parts.length - 1].replace(/\.[^.]+$/, ''); }
     if (parts[0] === 'Notes' && e.zip && entries.some(x => /^assets\//.test(x.path))) parts.shift();
     let dirs = parts.filter(d => !SKIPDIR.test(d) && !/\.(textbundle|textpack|bearnote)$/i.test(d));
-    if (e.zip && dirs.length && entries.filter(x => x.zip === e.zip).every(x => norm(x.path).startsWith(parts[0] + '/'))) dirs = dirs.slice(1);
+    if (e.zip && dirs.length && soleFolder(e.zip) === parts[0]) dirs = dirs.slice(1);
     e.files = []; e.links = []; e.staged = new Map();
     const stem = stemOver || file.replace(/\.[^.]+$/, ''), src = e.page?.html ?? td.decode(e.u8);
     const media = (label, raw, image) => {
       const src = String(raw || '').trim();
       const pdf = /\.pdf(?:[?#]|$)/i.test(src);
-      if (!image && !pdf && !/^data:application\/octet-stream;base64,/i.test(src) && !/^(?:\.\.\/)*assets\//i.test(src) && !/^data:application\/pdf;base64,/i.test(src) && !/\.(png|jpe?g|gif|webp|avif|bmp|zip|csv|docx?|xlsx?|pptx?|mp3|mp4)(?:[?#]|$)/i.test(src)) return null;
+      if (!image && !pdf && !/^data:application\/octet-stream;base64,/i.test(src) && !/^(?:\.\.\/)*assets\//i.test(src) && !/^data:application\/pdf;base64,/i.test(src) && !/\.(png|jpe?g|gif|webp|avif|bmp|zip|csv|docx?|xlsx?|pptx?|tiff?|heic|m4a|mp3|wav|aac|ogg|opus|flac|aiff?|caf|amr|mp4|m4v|mov|webm|mkv|avi)(?:[?#]|$)/i.test(src)) return null;
       if (/^https?:\/\//i.test(src)) {
         if (image || pdf) r.remote++;
+        if (image && /^https:/i.test(src)) { r.pictureURLs.add(src); e.pictures = true; }
         return `<a href="${esc(src)}">${esc(label || (pdf ? 'Open PDF' : 'Open image'))}</a>`;
       }
-      const before = r.large;
+      const before = r.large, leftBefore = r.left;
       let f;
       const data = src.match(/^data:(image\/(?:png|jpeg|gif|webp|avif|bmp)|application\/(?:pdf|octet-stream));base64,([a-z0-9+/=]+)$/i);
       if (data) {
@@ -5107,8 +5360,9 @@ async function importEntries(entries,batch,secure = false) {
         }
       } else f = fileFromPath(base, src, e);
       if (f) return fileTag(f);
-      if (before === r.large) r.missing++;
-      return esc((label || 'Attachment') + (before === r.large ? ' (file missing)' : ' (over 10 MB)'));
+      const why = r.left > leftBefore ? ' (left out of import)' : r.large > before ? ` (over ${megabytes(MAX_FILE)})` : ' (file missing)';
+      if (why === ' (file missing)') r.missing++;
+      return esc((label || 'Attachment') + why);
     };
     const imgFor = (label, src) => media(label, src, true);
     const attachment = (label, src) => media(label, src, false);
@@ -5155,7 +5409,8 @@ async function importEntries(entries,batch,secure = false) {
     } else files.forEach(save);
     r.files += files.length;
     fingerprints.add(importKey);
-    addNote(o, html, dirs.length ? nbForDirs(dirs, stemOver ? 'Bear' : '') : rootNb(stemOver ? 'Bear' : ''),fields);
+    const added = addNote(o, html, dirs.length ? nbForDirs(dirs, stemOver ? 'Bear' : '') : rootNb(stemOver ? 'Bear' : ''),fields);
+    if (e.pictures && !e.protected) r.pictureNotes.push(added.id);
     e.files = []; e.staged.clear();
   }
   // Links between notes, written [[Title]] in Markdown, become note links once every note is in. A link to a note
@@ -5459,7 +5714,7 @@ addEventListener('keydown', e => {
   if ((mod && !e.shiftKey && k === 'o') || (e.altKey && code === 'KeyO')) { e.preventDefault(); return openPalette('notes'); }
   if (pal) return;
   if (mod && e.key === ',') { e.preventDefault(); return openSettings(); }
-  if (e.key === 'Escape') { closePop(); closeLinkPick(null); }
+  if (e.key === 'Escape') { closePop(); closeLinkPick(null); stopPicking(); }
   if ((e.altKey && code === 'KeyN') || (mod && !e.shiftKey && k === 'n')) { e.preventDefault(); newNote(); }
   else if ((e.altKey && code === 'KeyL') || (mod && k === 'l')) { e.preventDefault(); lock(); }
   else if (e.altKey && code === 'KeyD') { e.preventDefault(); openDaily(dayKey(new Date())); }
@@ -5506,7 +5761,7 @@ if (PHONE) {
   // Swipe a note in the list. Right: Pin or Unpin. Left: shows More and Delete; a long swipe left moves it to Trash.
   const lb = $('#listbody');
   let sw = null, shown = null, ate = 0;
-  const swipeable = () => !['trash', 'reminders', 'leaflets'].includes(view.kind);
+  const swipeable = () => !picking && !['trash', 'reminders', 'leaflets'].includes(view.kind);
   function close(now) {
     const o = shown; shown = null; if (!o) return;
     o.bg.classList.remove('on');
@@ -5636,7 +5891,7 @@ if (PHONE) {
     if (Date.now() - held < 700) { e.preventDefault(); e.stopPropagation(); return; }
     // A tap outside the sidebar or the calendar closes it.
     const app = $('#app');
-    if (app.classList.contains('sideopen') && !e.target.closest('#side, #menu, #scrim, .pop, #palscrim')) { app.classList.remove('sideopen'); e.preventDefault(); e.stopPropagation(); return; }
+    if (app.classList.contains('sideopen') && !e.target.closest('#side, #menu, #scrim, .pop, #palscrim, #pickbar')) { app.classList.remove('sideopen'); e.preventDefault(); e.stopPropagation(); return; }
     if (app.classList.contains('calopen') && !e.target.closest('#rside, #calbtn, .pop, #scrim')) { setCal(false); e.preventDefault(); e.stopPropagation(); }
   }, true);
 }

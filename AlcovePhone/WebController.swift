@@ -11,6 +11,7 @@ import WebKit
 ///   folioSync   iCloud Drive sync: picks the folder, starts and stops it (see SyncEngine.swift)
 ///   folioShare  retired shared notes (Leaflets): only read once more and forgotten (see SharedNotes.swift)
 ///   folioSend   Send a Copy: the share sheet for a note's text or a web page file
+///   folioFetch  downloads a picture a note links to, when asked (see PictureFetcher.swift)
 final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply {
     static let scheme = "folio"
     static let startURL = URL(string: "folio://app/index.html")!
@@ -25,6 +26,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     let updater: Updater
     let sync: SyncEngine
     private let shared = SharedNotes()
+    private let pictures = PictureFetcher()
     private var updateTimer: Timer?
 
     init(database: Database) {
@@ -45,7 +47,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
 
-        for handler in ["folioStore", "folioSave", "folioBio", "folioDevice", "folioUpdate", "folioSync", "folioShare", "folioSend"] {
+        for handler in ["folioStore", "folioSave", "folioBio", "folioDevice", "folioUpdate", "folioSync", "folioShare", "folioSend", "folioFetch"] {
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: handler)
         }
         webView.navigationDelegate = self
@@ -200,7 +202,18 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         case "folioSync": syncCall(body, replyHandler)
         case "folioShare": shareCall(body, replyHandler)
         case "folioSend": send(body, replyHandler)
+        case "folioFetch": fetchPicture(body, replyHandler)
         default: replyHandler(nil, "Unknown message")
+        }
+    }
+
+    /// Downloads one linked picture the person asked for (see PictureFetcher.swift).
+    private func fetchPicture(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        pictures.fetch(body["url"] as? String ?? "") { result in
+            switch result {
+            case .success(let picture): reply(picture, nil)
+            case .failure(let error): reply(nil, error.localizedDescription)
+            }
         }
     }
 
