@@ -55,6 +55,8 @@ final class Database {
             CREATE TABLE IF NOT EXISTS tomb   (id TEXT PRIMARY KEY NOT NULL, t INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS remote (id TEXT PRIMARY KEY NOT NULL, t INTEGER NOT NULL, stamp TEXT NOT NULL);
             """)
+        // Ids and times on their own, so sync can look for changes without reading past every attachment.
+        try exec("CREATE INDEX IF NOT EXISTS items_time ON items (id, t);")
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
@@ -164,7 +166,7 @@ final class Database {
     /// This Mac's change time for a record: when it was last saved, or when it was deleted (deleted is then true).
     func localTime(id: String) throws -> (t: Int64, deleted: Bool)? {
         var found: (Int64, Bool)?
-        try run("SELECT t FROM items WHERE id = ?", [id]) { found = (sqlite3_column_int64($0, 0), false) }
+        try run("SELECT t FROM items INDEXED BY items_time WHERE id = ?", [id]) { found = (sqlite3_column_int64($0, 0), false) }
         if found == nil { try run("SELECT t FROM tomb WHERE id = ?", [id]) { found = (sqlite3_column_int64($0, 0), true) } }
         return found.map { (t: $0.0, deleted: $0.1) }
     }

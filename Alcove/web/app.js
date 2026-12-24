@@ -185,7 +185,8 @@ async function fullItem(id) {
     remember(r); return r;
   } catch { /* reported by whoever asked */ }
 }
-function indexSoon() { indexDirty = true; clearTimeout(indexTimer); indexTimer = setTimeout(saveIndex, 2000); }
+// Saved every few seconds while changes keep coming, so closing Alcove during a long import costs little.
+function indexSoon() { indexDirty = true; indexTimer ||= setTimeout(saveIndex, 3000); }
 async function saveIndex() {
   clearTimeout(indexTimer); indexTimer = null;
   const active = cipher; if (!indexDirty || !lazy || !active) return;
@@ -3406,7 +3407,7 @@ ul.checklist li[data-checked=true]{color:var(--ink2);text-decoration:line-throug
 .box button{margin-top:10px;width:100%;font:inherit;font-weight:600;padding:10px;border:0;border-radius:9px;background:var(--blue);color:#fff;cursor:pointer}.box button:disabled{opacity:.6}
 .err{color:#f2455f!important;margin-top:10px!important}.exp{color:var(--ink2);font-size:13px;margin-top:32px}
 footer{max-width:720px;margin:0 auto;padding:0 24px 40px;color:var(--ink2);font-size:12px}`;
-const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const b64 = C.b64e;
 async function leafletHTML(n, { pw, exp }) {
   if (n.locked && (!vaultC || openLocked?.id !== n.id || !pw || pw.length < 8)) throw Error('Open the vault and set an export password.');
   const te = new TextEncoder(), title = n.title || 'Untitled', html = await embedFiles(clean(htmlOf(n)), n);
@@ -3743,9 +3744,16 @@ const crcTable = Uint32Array.from({length:256}, (_, i) => {
   for (let j=0; j<8; j++) i = (i >>> 1) ^ (i & 1 ? 0xedb88320 : 0);
   return i;
 });
+const crcTables = [Int32Array.from(crcTable)];
+for (let k = 1; k < 4; k++) crcTables[k] = crcTables[k - 1].map(v => crcTable[v & 255] ^ (v >>> 8));
 function zipCRC(bytes) {
-  let value = -1;
-  for (const byte of bytes) value = crcTable[(value ^ byte) & 255] ^ (value >>> 8);
+  let value = -1, i = 0;
+  // Four bytes at a time, with the tables below, so large recordings check quickly.
+  for (const end = bytes.length - 3; i < end; i += 4) {
+    value ^= bytes[i] | bytes[i + 1] << 8 | bytes[i + 2] << 16 | bytes[i + 3] << 24;
+    value = crcTables[3][value & 255] ^ crcTables[2][value >>> 8 & 255] ^ crcTables[1][value >>> 16 & 255] ^ crcTables[0][value >>> 24];
+  }
+  for (; i < bytes.length; i++) value = crcTable[(value ^ bytes[i]) & 255] ^ (value >>> 8);
   return (value ^ -1) >>> 0;
 }
 // Classic ZIP, stored entries, UTF-8 names. Each file is written as it's added, and the index at the end.
@@ -5060,7 +5068,8 @@ const isZip = u8 => u8.length > 4 && u8[0] === 0x50 && u8[1] === 0x4b && u8[2] =
 async function inflateRaw(raw, size) {
   if (typeof DecompressionStream === 'undefined') throw new Error("This browser can't open zip files. Unzip it and import the files instead.");
   const ds = new DecompressionStream('deflate-raw');
-  const reader = new Blob([raw]).stream().pipeThrough(ds).getReader(), result = new Uint8Array(size);
+  const reader = ds.readable.getReader(), result = new Uint8Array(size), writer = ds.writable.getWriter();
+  writer.write(raw).then(() => writer.close()).catch(() => { /* the reader below reports damaged data */ });
   let offset = 0;
   for (;;) {
     const {done,value} = await reader.read();
@@ -5084,6 +5093,17 @@ async function askMedia(media, av) {
   const v = await dialog({ title: 'Large Import', text: `This export has ${megabytes(media)} of attachments. Encrypted, they take ${room(media)}.${av ? ` Audio and video are ${megabytes(av)} of that. Without them it's ${room(media - av)}.` : ''} Keep Alcove open until the import finishes.`,
     fields: !av ? [] : [{ id: 'media', label: 'Bring In', type: 'select', value: 'all', options: [{ value: 'all', label: 'Everything, with audio and video' }, { value: 'noav', label: 'Pictures and documents' }] }], ok: 'Import' });
   return v ? v.media || 'all' : null;
+}
+// Reading a file can fail for a moment while the device is short of memory or storage, so it's tried three times.
+async function steady(name, read) {
+  for (let n = 1; ; n++) {
+    try { return await read(); }
+    catch (e) {
+      console.warn('Import read failed', n, e?.message);
+      if (n === 3) throw Error(`“${name.split('/').pop()}” couldn't be read from the export. Check that this device has free storage. If it happens again, export from the other app again.`);
+      await new Promise(r => setTimeout(r, 300 * n));
+    }
+  }
 }
 // Reads a zip's list of files. Nothing is unpacked here: each entry has read(), which unpacks and checks that one file.
 async function unzip(file, ask = askMedia) {
@@ -5149,18 +5169,21 @@ async function unzip(file, ask = askMedia) {
     if (!big && MEDIA_FILE.test(name)) { media += usize; if (AV_FILE.test(name)) av += usize; }
     if (!big && !MEDIA_FILE.test(name)) total += usize;
     if (method !== 0 && method !== 8) throw new Error('Unsupported ZIP compression. Extract and compress the folder again.');
-    found.push({ name, big, usize, crc, read: async () => {
+    let checked = false;
+    found.push({ name, big, usize, crc, read: () => steady(name, async () => {
       // The local header repeats the name and can have its own extra field, so usually one read covers both.
       let part = await at(loff, Math.min(limit, loff + 30 + nlen + 512 + csize));
+      if (part.length < Math.min(limit - loff, 30 + csize)) throw Error('Short read');
       const h = new DataView(part.buffer);
-      if (part.length < 30 || h.getUint32(0, true) !== 0x04034b50) bad();
+      if (h.getUint32(0, true) !== 0x04034b50) bad();
       const start = 30 + h.getUint16(26, true) + h.getUint16(28, true);
       if (loff + start + csize > limit) bad();
       if (start + csize > part.length) part = await at(loff, loff + start + csize);
       const raw = part.subarray(start, start + csize), bytes = method === 0 ? raw : await inflateRaw(raw, usize);
-      if (bytes.length !== usize || zipCRC(bytes) !== crc) bad();
+      if (bytes.length !== usize || !checked && zipCRC(bytes) !== crc) bad();
+      checked = true;
       return bytes;
-    } });
+    }) });
   }
   const choice = await ask(media, av);
   if (!choice) return null;
