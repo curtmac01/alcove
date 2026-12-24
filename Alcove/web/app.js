@@ -3960,13 +3960,13 @@ function cloudNotice(message, detail = message, quiet = false) {
   setSaving(dirty.size > 0 || !!flushing || !!bodyTimer);
   banner.onclick = () => openSettings('data');
 }
-// Notes from another device are still arriving. Sync carries on by itself, so this isn't a problem to report.
-const cloudArriving = reason => /^(Waiting for (remaining iCloud records|a complete iCloud inventory|the iCloud keyring|complete, verified iCloud files)|iCloud is still updating)/.test(reason || '') || cloudPassing(reason);
-// The list of notes can arrive just before a note does. That settles in moments, so it's only a problem if it lasts.
-let olderSince = 0;
-function cloudPassing(reason) {
-  if (!/^Older cloud record/.test(reason || '')) { olderSince = 0; return false; }
-  olderSince ||= Date.now(); return Date.now() - olderSince < 120000;
+// Notes from another device are still arriving. Sync carries on by itself, so this isn't a problem to report unless it
+// lasts. The list of notes can also arrive just before a note does, which settles in moments.
+let arrivingSince = 0;
+function cloudArriving(reason) {
+  const passing = /^Older cloud record/.test(reason || '');
+  if (!passing && !/^(Waiting for (remaining iCloud records|a complete iCloud inventory|the iCloud keyring|complete, verified iCloud files)|iCloud is still updating)/.test(reason || '')) { arrivingSince = 0; return false; }
+  arrivingSince ||= Date.now(); return Date.now() - arrivingSince < (passing ? 2 : 15) * 60000;
 }
 const showArriving = () => cloudNotice('Syncing…', 'Getting your notes from iCloud. Keep Alcove open.', true);
 function cloudState(st) {
@@ -4168,7 +4168,8 @@ async function recoverLibrary() {
     c?.wipe();
     cipher = null;
     if (keyring) showLock('device');
-    $('#lockmsg').textContent = String(e.message || e);
+    const why = String(e.message || e);
+    $('#lockmsg').textContent = /^(iCloud is still updating|Library is changing)/.test(why) ? 'Your notes changed on another device while they were loading. Choose Get Started again. It will be quicker this time.' : why;
   } finally { fields.inert = false; if (!handed) cloudWorking = false; }
 }
 

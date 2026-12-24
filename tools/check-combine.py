@@ -140,6 +140,13 @@ with sync_playwright() as pw:
             p.evaluate(change + '; ' + look)
             until(p, label + f" === '{shown}'")
             p.evaluate('id => qa.select(id)', p.evaluate('qa.notes()[0].id'))
+            if 'Waiting for' in change:
+                # If it never finishes, it stops looking routine.
+                p.evaluate("window.realNow = Date.now; Date.now = () => realNow() + 16 * 60000; " + look)
+                until(p, label + " === 'Sync paused'")
+                p.evaluate("Date.now = realNow; window.problem = ''; " + look)
+                until(p, label + " === 'Synced'")
+                continue
             foot = 'Saved' if not phone else 'Saved · Sync paused' if shown == 'Sync paused' else shown
             until(p, f"document.querySelector('#savestate').textContent === '{foot}'")
         # Leaving an edited note sends it at once, already saved. Reading one sends nothing.
