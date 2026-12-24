@@ -38,6 +38,7 @@ final class SyncEngine {
     #if ALCOVE_CLOUD
     private var cloudBusy = false
     private var pendingBatch: (RecoveryBatch, Data, String)?
+    private var screenHold = 0
     #endif
     /// A folder picked in the Files app that sync hasn't started with yet.
     private var candidate: URL?

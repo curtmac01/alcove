@@ -523,7 +523,24 @@ extension SyncEngine {
         guard let ring = remote["v"] as? String, let t = remote["t"] as? NSNumber else {
             throw cloudError("Waiting for the library keyring.")
         }
-        return RecoveryBatch(folder: folder, ring: ring, time: t.int64Value, expected: expected)
+        let batch = RecoveryBatch(folder: folder, ring: ring, time: t.int64Value, expected: expected)
+        // Ask iCloud for every record now, so they download together. Reading alone fetches one small file at a time.
+        let records = folder.appendingPathComponent("records", isDirectory: true), ids = batch.ids
+        DispatchQueue.global(qos: .userInitiated).async {
+            for id in ids { try? FileManager.default.startDownloadingUbiquitousItem(at: records.appendingPathComponent(Self.fileName(for: id))) }
+        }
+        return batch
+    }
+
+    /// An iPhone that turns its screen off pauses Alcove, and the download with it. Called on the main queue for each
+    /// step, and the screen goes back to normal a few minutes after the last one.
+    private func keepScreenOn(_ on: Bool = true) {
+        #if os(iOS)
+        screenHold += 1
+        let hold = screenHold
+        UIApplication.shared.isIdleTimerDisabled = on
+        if on { DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak self] in if self?.screenHold == hold { self?.keepScreenOn(false) } } }
+        #endif
     }
 
     /// One authenticated record at exactly the time the inventory lists, or nil if it was deleted.
@@ -544,6 +561,7 @@ extension SyncEngine {
               let ids = body["ids"] as? [String], root == nil else {
             reply(nil, "Recovery expired. Try again."); return
         }
+        keepScreenOn()
         queue.async {
             do {
                 try self.checkAccount(saved)
@@ -559,7 +577,7 @@ extension SyncEngine {
                     }
                 }
                 DispatchQueue.main.async { reply(out, nil) }
-            } catch { DispatchQueue.main.async { reply(nil, error.localizedDescription) } }
+            } catch { DispatchQueue.main.async { self.keepScreenOn(false); reply(nil, error.localizedDescription) } }
         }
     }
 
@@ -603,6 +621,7 @@ extension SyncEngine {
             }
             DispatchQueue.main.async {
                 self.cloudBusy = false
+                self.keepScreenOn(false)
                 switch result {
                 case .success:
                     self.defaults.set(saved, forKey: Self.accountKey)

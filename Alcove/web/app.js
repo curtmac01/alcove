@@ -4105,7 +4105,7 @@ async function recoverLibrary() {
   cloudWorking = true;
   const fields = $('#lockfields');
   fields.inert = true;
-  $('#lockmsg').textContent = 'Checking iCloud…';
+  $('#lockmsg').textContent = 'Checking iCloud…'; $('#lockmsg').classList.add('calm');
   let c, handed = false;
   try {
     const response = await cloudCall('cloudRestore');
@@ -4120,8 +4120,8 @@ async function recoverLibrary() {
     // fingerprint of each one, and only saves records that still match it.
     const check = backupChecker(1, c);
     for (let i = 0; i < ids.length;) {
-      $('#lockmsg').textContent = `Verifying encrypted notes… ${Math.floor(i / ids.length * 100)}%`;
-      const got = await cloudCall('cloudRecords', { token, ids: ids.slice(i, i + 500) });
+      $('#lockmsg').textContent = `Getting your notes from iCloud… ${i.toLocaleString()} of ${ids.length.toLocaleString()} items. Keep Alcove open.`;
+      const got = await cloudCall('cloudRecords', { token, ids: ids.slice(i, i + 25) }); // small groups, so the count moves
       if (!Array.isArray(got) || !got.length) throw Error('iCloud has not finished downloading this library.');
       for (const text of got) {
         const id = ids[i++]; if (text == null) continue; // deleted on another device
@@ -4147,7 +4147,7 @@ async function recoverLibrary() {
     cipher = null;
     if (keyring) showLock('device');
     $('#lockmsg').textContent = String(e.message || e);
-  } finally { fields.inert = false; if (!handed) cloudWorking = false; }
+  } finally { fields.inert = false; $('#lockmsg').classList.remove('calm'); if (!handed) cloudWorking = false; }
 }
 
 async function cloudBackup() {

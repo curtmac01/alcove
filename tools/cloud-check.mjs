@@ -22,7 +22,7 @@ for (const items of [[], [rec,rec], [{...rec,id:'changed'}], [{...rec,c:'AAAA'}]
 const packet = {key,ring,token:'once',ids:[rec.id],records:[JSON.stringify(rec)]};
 const run = Function('C','response','existing','fault',`
   let keyring, cipher, saved = false, entered = false, calls = [], lockMode = 'setup';
-  const field = {}, $ = () => field;
+  const field = {classList:{add() {}, remove() {}}}, $ = () => field;
   const store = {getMeta: async () => existing, ids: async () => []}, emptyStore = async () => !(await store.ids()).length;
   ${checks}
   const syncH = () => ({postMessage: async ({op,token,ids}) => {
