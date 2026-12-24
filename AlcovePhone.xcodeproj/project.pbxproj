@@ -76,6 +76,16 @@
 			isa = PBXBuildFile;
 			fileRef = D45C6A2AF1AEF1C9617AF88B;
 		};
+		A1C0F7E7C4E202AA00000001 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PictureFetcher.swift;
+			sourceTree = "<group>";
+		};
+		A1C0F7E7C4E202AA00000002 = {
+			isa = PBXBuildFile;
+			fileRef = A1C0F7E7C4E202AA00000001;
+		};
 		4FB4AAB4DC5CD04DAE91ED07 = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -147,6 +157,7 @@
 		7A8EF533D47218515255DAF4 = {
 			isa = PBXGroup;
 			children = (
+				A1C0F7E7C4E202AA00000001,
 				4FB4AAB4DC5CD04DAE91ED07,
 				DE719CE803CA7C96DD542AAA,
 				A7110C0E1010101010101010,
@@ -183,6 +194,7 @@
 				61308C1FE19B3ECF6C0E8AB0,
 				63D583A4FDBCC77D942A7DEA,
 				94D2257B1EE5472FE7B8C77A,
+				A1C0F7E7C4E202AA00000002,
 				2A66F23BD550CB18E3874E33,
 				19D4BAAA45E28DABC3AA6D7F,
 			);

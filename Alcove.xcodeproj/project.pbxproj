@@ -111,6 +111,16 @@
 			path = Updater.swift;
 			sourceTree = "<group>";
 		};
+		A1C0F7E7C4E201AA00000001 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PictureFetcher.swift;
+			sourceTree = "<group>";
+		};
+		A1C0F7E7C4E201AA00000002 = {
+			isa = PBXBuildFile;
+			fileRef = A1C0F7E7C4E201AA00000001;
+		};
 		B0665ED5604B1B43184924C6 = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -172,6 +182,7 @@
 			children = (
 				C6EA66587F3639DB9203F48E,
 				6DA52BC25DCE482CB7556E31,
+				A1C0F7E7C4E201AA00000001,
 				B0665ED5604B1B43184924C6,
 				98F722FD5171808A7524D639,
 				0EE5A7E55D432CD6B3BE4096,
@@ -283,6 +294,7 @@
 			files = (
 				9619774350D23FABDF9A08C4,
 				5533B020DC0585BC6FF5487E,
+				A1C0F7E7C4E201AA00000002,
 				045A4252F4844C620A0162A8,
 				4967A19157A725D80CA82765,
 				F3EBC28F19990B9AF732507F,

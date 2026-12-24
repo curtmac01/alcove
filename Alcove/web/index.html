@@ -444,6 +444,35 @@ html.phone #body>:is(h1,h2,h3)[data-folded=true]::before{opacity:.9}
 .switch input:focus-visible+span{box-shadow:0 0 0 3px var(--sel)}
 .spec{font-size:12.5px;color:var(--ink2);margin:0;padding-left:16px}
 .spec li{margin:4px 0}
+/* selecting several notes or notebooks */
+.picking .row,.picking #sidescroll .nav[data-kind=notebook]:not([data-sc]){position:relative}
+.picking .row[data-id]{padding-left:38px}
+.picking .row[data-id]::after,.picking #sidescroll .nav[data-kind=notebook]:not([data-sc])::after{content:"";width:17px;height:17px;border-radius:50%;border:1.5px solid var(--ink3);flex:none}
+.picking .row[data-id]::after{position:absolute;left:11px;top:10px}
+.picking .row.picked::after,.picking #sidescroll .nav.picked::after{background:radial-gradient(circle,var(--onacc) 0 3.5px,var(--blue) 4px);border-color:var(--blue)}
+.picking .row.on:not(.picked){background:none}
+.picking .row.picked,.picking #sidescroll .nav.picked{background:var(--sel)}
+.picking .row .rmore,.picking .nav .more{display:none}
+.picking #listbody{padding-bottom:130px}
+@media(max-width:1000px){.picking #side{padding-bottom:124px}}
+#pickbar{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:45;width:min(440px,calc(100vw - 24px));padding:10px;border-radius:14px;background:light-dark(rgba(250,250,251,.98),rgba(40,40,43,.98));border:1px solid var(--line);box-shadow:var(--shadow)}
+.pickhead{display:flex;align-items:center;gap:4px;padding:0 0 8px 6px}
+.pickhead b{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pickhead button{height:28px;padding:0 8px;border-radius:6px;color:var(--blue);font-weight:500;white-space:nowrap}
+.pickhead button:hover{background:var(--hover)}
+.pickacts{display:flex;gap:6px}
+.pickacts button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:7px 4px;border-radius:8px;background:var(--fill);font-size:12px}
+.pickacts button:hover:not(:disabled){background:var(--active)}
+.pickacts .danger{color:var(--red)}
+#pickbar button:disabled{opacity:.4;cursor:default}
+html.phone #pickbar{bottom:calc(env(safe-area-inset-bottom) + 10px)}
+html.phone .pickhead b{font-size:15px}
+html.phone .pickhead button{height:44px;padding:0 10px;font-size:15px}
+html.phone .pickacts button{min-height:54px;font-size:13px}
+html.phone.picking #fabs{display:none}
+html.phone.picking #listbody{padding-bottom:calc(env(safe-area-inset-bottom) + 190px)}
+html.phone.picking #side{padding-bottom:calc(env(safe-area-inset-bottom) + 146px)}
+.picking #toasts{bottom:140px}
 #toasts{position:fixed;right:16px;bottom:16px;z-index:80;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
 .toast{background:light-dark(rgba(30,30,32,.94),rgba(236,236,238,.96));color:light-dark(#fff,#1d1d1f);padding:8px 12px;border-radius:10px;box-shadow:var(--shadow);font-size:12.5px;max-width:320px;display:flex;gap:10px;align-items:center}
 .toast button{color:light-dark(#aab3ff,#4c56d0);font-weight:600}

@@ -1,0 +1,252 @@
+"""Run at repo root with Playwright and Chromium. Uses disposable data, a local server and a stand-in picture downloader.
+
+Checks selecting several notes and notebooks, large exports, and downloading linked pictures.
+Name parts to run only those, at the same time in separate shells if you like: mac phone large pictures.
+"""
+import base64
+import io
+import os
+import sys
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+import time
+import zipfile
+
+from playwright.sync_api import sync_playwright
+
+PIC = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+PARTS = sys.argv[1:] or ['mac', 'phone', 'large', 'pictures']
+SHOTS = os.environ.get('SHOTS')
+API = '''
+window.qa = {items, all, notes, save, renderAll, go, blankNote, flush, runImport, importFiles, filtered,
+  picking: () => picking, sel: () => sel, C, tagByName, startPicking,
+  async seed() {
+    await go({kind:'notes'});
+    const nb = (title, parentId = null) => { const o = {id:C.uid(),type:'notebook',title,parentId,createdAt:1}; save(o); return o.id; };
+    const a = nb('Alpha'), b = nb('Beta'), kid = nb('Kid', a);
+    const ids = [];
+    for (let i = 0; i < 6; i++) { const n = blankNote({title:'Note ' + i, html:'<p>x</p>', text:'x', notebooks:[i < 3 ? a : i === 3 ? kid : b]}); n.updatedAt = n.createdAt = 1700000000000 + i; save(n); ids.push(n.id); }
+    settings().sort = 'title'; save(settings()); renderAll(); await flush();
+    return {a, b, kid, ids};
+  }};
+'''
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+server = ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory='Alcove/web'))
+Thread(target=server.serve_forever, daemon=True).start()
+url = f'http://127.0.0.1:{server.server_port}/'
+script = Path('Alcove/web/app.js').read_text() + API
+
+
+def archive(files):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM'))
+    errors = []
+
+    def start(phone=False):
+        page = browser.new_page(viewport=dict(width=390, height=844) if phone else dict(width=1280, height=820), has_touch=phone)
+        page.set_default_timeout(5000)
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        if phone:
+            page.add_init_script("window.folioPlatform='ios'")
+        # Every request that leaves the test server is a failure: the page must never load from the internet.
+        page.route('https://**', lambda r: (errors.append('request ' + r.request.url), r.abort()))
+        page.route('**/app.js', lambda r: r.fulfill(content_type='application/javascript', body=script))
+        page.goto(url)
+        page.click('#go')
+        page.wait_for_selector('#lock', state='hidden')
+        return page
+
+    # The page's security policy blocks Playwright's own wait_for_function.
+    def until(page, expression, seconds=5):
+        end = time.time() + seconds
+        while not page.evaluate(expression):
+            assert time.time() < end, 'Timed out: ' + expression
+            page.wait_for_timeout(50)
+
+    def row(page, name):
+        return page.locator('#listbody .row', has_text=name)
+
+    def state(page, id):
+        return page.evaluate('id => { const n = qa.items.get(id); return n && {nbs:n.notebooks, tags:n.tags.map(t => qa.items.get(t).title), trash:!!n.deletedAt, at:n.updatedAt}; }', id)
+
+    # Select, tag, undo, move and delete on the Mac layout.
+    def mac():
+        p = start()
+        d = p.evaluate('qa.seed()')
+        p.click('#pickb')
+        row(p, 'Note 0').click()
+        row(p, 'Note 2').click(modifiers=['Shift'])
+        assert p.evaluate('qa.picking().notes.size') == 3
+        if SHOTS:
+            p.screenshot(path=f'{SHOTS}/mac.png')
+        p.click('[data-pick=tag]')
+        p.fill('[name=tags]', 'Reading, #work')
+        p.click('.dlg .btn.primary')
+        p.wait_for_selector('#pickbar', state='detached')
+        s = state(p, d['ids'][1])
+        assert s['tags'] == ['reading', 'work'] and s['at'] == 1700000000001, s
+        p.click('#toasts button')
+        assert state(p, d['ids'][1])['tags'] == []
+        print('ok range, tag, undo, dates kept')
+
+        row(p, 'Note 4').click(modifiers=['Shift'])
+        row(p, 'Note 5').click()
+        p.click('[data-pick=move]')
+        p.select_option('[name=to]', d['kid'])
+        p.click('.dlg .btn.primary')
+        p.wait_for_selector('#pickbar', state='detached')
+        assert state(p, d['ids'][4])['nbs'] == state(p, d['ids'][5])['nbs'] == [d['kid']]
+        print('ok move notes')
+
+        # Searching while selecting drops notes that are no longer shown.
+        p.click('#pickb')
+        p.click('[data-pick=all]')
+        p.fill('#q', 'Note 3')
+        until(p, 'qa.picking().notes.size === 1')
+        p.click('[data-pick=trash]')
+        p.wait_for_selector('#pickbar', state='detached')
+        p.fill('#q', '')
+        assert [state(p, i)['trash'] for i in d['ids']] == [False, False, False, True, False, False]
+        print('ok hidden notes are never deleted')
+
+        # Notebooks: tagging reaches nested notes, moving can't nest inside itself, deleting keeps notes by default.
+        p.click('[data-tab=notebooks]')
+        p.click('[data-act=picknb]')
+        p.click(f'#sidescroll .nav[data-id="{d["a"]}"] .lbl')
+        p.click('[data-pick=tag]')
+        p.fill('[name=tags]', 'deep')
+        p.click('.dlg .btn.primary')
+        p.wait_for_selector('#pickbar', state='detached')
+        assert state(p, d['ids'][0])['tags'] == state(p, d['ids'][4])['tags'] == ['deep'] and state(p, d['ids'][3])['tags'] == []
+        p.click('[data-act=picknb]')
+        p.click(f'#sidescroll .nav[data-id="{d["a"]}"] .lbl')
+        p.click('[data-pick=move]')
+        options = p.eval_on_selector_all('[name=to] option', 'o => o.map(x => x.value)')
+        assert d['a'] not in options and d['kid'] not in options and '' in options, options
+        p.select_option('[name=to]', d['b'])
+        p.click('.dlg .btn.primary')
+        p.wait_for_selector('#pickbar', state='detached')
+        assert p.evaluate('id => qa.items.get(id).parentId', d['a']) == d['b']
+        p.evaluate('ids => { qa.startPicking(null, ids[0]); }', [d['a']])
+        p.click('[data-pick=trash]')
+        p.click('.dlg .btn.danger')
+        p.wait_for_selector('#pickbar', state='detached')
+        assert not p.evaluate('id => qa.items.has(id)', d['a']) and p.evaluate('id => qa.items.get(id).parentId', d['kid']) == d['b']
+        assert state(p, d['ids'][0]) and not state(p, d['ids'][0])['trash']
+        print('ok notebooks tag, move, delete')
+
+        # Trash: restore and delete forever.
+        p.evaluate("qa.go({kind:'trash'})")
+        p.click('#pickb')
+        p.click('[data-pick=all]')
+        p.click('[data-pick=forever]')
+        p.click('.dlg .btn.danger')
+        p.wait_for_selector('#pickbar', state='detached')
+        assert state(p, d['ids'][3]) is None
+        p.close()
+        print('ok delete forever')
+
+    # iPhone layout, by touch.
+    def phone():
+        p = start(phone=True)
+        d = p.evaluate('qa.seed()')
+        p.evaluate("document.querySelector('#app').classList.remove('editing')")
+        p.tap('#pickb')
+        row(p, 'Note 1').tap()
+        row(p, 'Note 2').tap()
+        if SHOTS:
+            p.screenshot(path=f'{SHOTS}/phone.png')
+        assert not p.evaluate("document.querySelector('#app').classList.contains('editing')")
+        p.tap('#menu')
+        p.wait_for_timeout(300)
+        p.tap('[data-tab=notebooks]')
+        p.tap(f'#sidescroll .nav[data-id="{d["b"]}"] .lbl')
+        if SHOTS:
+            p.wait_for_timeout(300)
+            p.screenshot(path=f'{SHOTS}/phone-notebooks.png')
+        assert p.evaluate('[qa.picking().notes.size, qa.picking().nbs.size]') == [2, 1]
+        p.tap('[data-pick=tag]')
+        p.fill('[name=tags]', 'mix')
+        p.tap('.dlg .btn.primary')
+        p.wait_for_selector('#pickbar', state='detached')
+        assert [state(p, i)['tags'] for i in d['ids']] == [[], ['mix'], ['mix'], [], ['mix'], ['mix']]
+        p.close()
+        print('ok phone, notes and notebooks together')
+
+    # A large export: oversized attachments never count, and recordings can be left out.
+    def large():
+        mb = 1024 * 1024
+        big = {'N/One.md': '![p](a/p.png) [rec](a/r0.m4a) [film](a/film.mp4)', 'N/a/p.png': base64.b64decode(PIC), 'N/a/film.mp4': bytes(70 * mb)}
+        for i in range(18):
+            big[f'N/a/r{i}.m4a'] = bytes(9 * mb)
+        Path(os.environ.get('TMPDIR', '/tmp'), f'alcove-big-test-{os.getpid()}.zip').write_bytes(archive(big))
+        zpath = str(Path(os.environ.get('TMPDIR', '/tmp'), f'alcove-big-test-{os.getpid()}.zip'))
+        try:
+            for choice in ('noav', 'all', None):
+                p = start()
+                p.evaluate("document.body.insertAdjacentHTML('beforeend','<input type=file id=fx>')")
+                p.set_input_files('#fx', zpath)
+                p.evaluate("window.result = null; void qa.runImport(document.querySelector('#fx').files).then(r => window.result = r, e => window.result = {error:e.message})")
+                p.wait_for_selector('[name=media]', timeout=30000)
+                if choice:
+                    p.select_option('[name=media]', choice)
+                    p.click('.dlg .btn.primary')
+                else:
+                    p.click('.dlg [data-x]')
+                until(p, '!!window.result', 60)
+                r = p.evaluate('window.result')
+                if choice is None:
+                    assert r['stopped'] and p.evaluate("qa.all('file').length") == 0, r
+                else:
+                    assert (r['notes'], r['files'], r['left'], r['large'], r['missing']) == ((1, 1, 1, 1, 0) if choice == 'noav' else (1, 2, 0, 1, 0)), r
+                p.close()
+        finally:
+            os.unlink(zpath)
+        print('ok large export')
+
+    # Linked pictures: nothing without agreement, then only pictures are kept and failures stay as links.
+    def pictures():
+        p = start()
+        p.evaluate('''pic => { window.asked = []; window.webkit = {messageHandlers:{folioFetch:{postMessage: async ({url}) => {
+            asked.push(url); if (url.includes('fail')) throw Error('no'); return {mime: url.includes('page') ? 'text/html' : 'image/png', data: pic}; }}}}; }''', PIC)
+        p.evaluate("document.body.insertAdjacentHTML('beforeend','<input type=file id=fx>')")
+        md = {f'B/Book {i}.md': f'![rw-book-cover](https://covers.example/{x})\n\n[site](https://example.org/about)' for i, x in enumerate(['one', 'two.jpg', 'fail.png', 'page'])}
+        p.set_input_files('#fx', dict(name='r.zip', mimeType='application/zip', buffer=archive(md)))
+        p.evaluate("void qa.importFiles(document.querySelector('#fx').files)")
+        p.click('.dlg .btn.primary')
+        p.wait_for_selector('text=Download 4 Pictures?')
+        assert p.evaluate('asked.length') == 0
+        p.click('.dlg [data-x]')
+        assert p.evaluate('asked.length') == 0
+        p.click('[data-tab=notebooks]')
+        p.click('#pickb') if p.locator('#pickb').count() else p.evaluate("qa.go({kind:'notes'}).then(() => qa.startPicking())")
+        p.evaluate("qa.go({kind:'notes'})")
+        p.click('[data-pick=all]')
+        p.click('[data-pick=pictures]')
+        p.click('.dlg .btn.primary')
+        p.wait_for_selector("text=2 pictures downloaded")
+        r = p.evaluate("[asked.length, qa.all('file').length, qa.notes().filter(n => /<img data-file/.test(n.html)).length, qa.notes().filter(n => n.html.includes('href=\"https://covers')).length, qa.notes().filter(n => n.html.includes('example.org/about')).length]")
+        assert r == [4, 2, 2, 2, 4], r
+        p.close()
+        print('ok online pictures')
+
+    for part in PARTS:
+        dict(mac=mac, phone=phone, large=large, pictures=pictures)[part]()
+    browser.close()
+    assert not errors, errors
+server.shutdown()
