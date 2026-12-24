@@ -29,7 +29,7 @@ window.webkit = {messageHandlers:{
     throw Error('Unknown store call: ' + op);
   }},
   folioSync:{postMessage: async m => {
-    const status = () => ({cloudSetup:true, cloudAvailable:true, cloudPending:false, cloudEnabled:!!disk.enabled, on:!!window.on, folder:'iCloud Drive/Alcove', waiting:window.waiting || 0, last:Date.now()});
+    const status = () => ({cloudSetup:true, cloudAvailable:true, cloudPending:false, cloudEnabled:!!disk.enabled, on:!!window.on, folder:'iCloud Drive/Alcove', waiting:window.waiting || 0, last:Date.now(), ...(window.problem ? {error:window.problem} : {})});
     if (m.op === 'status') return status();
     calls.push(m.op);
     if (m.op === 'cloudEnroll') { if (icloud && icloud.key !== m.key) return {other:true}; disk.enabled = window.on = true; return status(); }
@@ -131,10 +131,13 @@ with sync_playwright() as pw:
         # A quiet label says when everything is saved, and when it isn't yet.
         label = "document.querySelector('#cloudNotice').textContent"
         until(p, label + " === 'Synced'")
-        p.evaluate("window.waiting = 2; const n = qa.notes()[0]; n.title += ' '; qa.save(n); void qa.flush()")
-        until(p, label + " === 'Syncing…'", 25)
-        p.evaluate('window.waiting = 0')
-        until(p, label + " === 'Synced'", 25)
+        # The app looks every few seconds. Coming back online makes it look now.
+        look = "dispatchEvent(new Event('online'))"
+        for change, shown in (("window.waiting = 2", 'Syncing…'), ("window.waiting = 0", 'Synced'),
+                              ("window.problem = 'Waiting for remaining iCloud records.'", 'Syncing…'),
+                              ("window.problem = 'Different library detected.'", 'Sync paused'), ("window.problem = ''", 'Synced')):
+            p.evaluate(change + '; ' + look)
+            until(p, label + f" === '{shown}'")
         if os.environ.get('SHOTS'):
             if phone:
                 p.evaluate("document.querySelector('#app').classList.remove('editing')")

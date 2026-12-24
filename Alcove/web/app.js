@@ -3944,6 +3944,9 @@ function cloudNotice(message, detail = message, quiet = false) {
   banner.hidden = !message;
   banner.onclick = () => openSettings('data');
 }
+// Notes from another device are still arriving. Sync carries on by itself, so this isn't a problem to report.
+const cloudArriving = reason => /^(Waiting for (remaining iCloud records|a complete iCloud inventory|the iCloud keyring)|iCloud is still updating)/.test(reason || '');
+const showArriving = () => cloudNotice('Syncing…', 'Getting your notes from iCloud. Keep Alcove open.', true);
 function cloudState(st) {
   if (!st?.cloudEnabled && !st?.cloudPending) {
     nextCloudCheck = Infinity;
@@ -3958,6 +3961,7 @@ function cloudState(st) {
   }
   nextCloudCheck = Date.now() + 30000;
   if (!navigator.onLine) cloudNotice('Offline', 'Changes stay on this device until you reconnect.');
+  else if (cloudArriving(st.error)) showArriving();
   else if (st.error) cloudNotice('Sync paused', 'iCloud paused · ' + st.error);
   else if (st.skipped || !st.on) cloudNotice('Sync paused', 'Open Data settings');
   else if (st.waiting || !st.last) { nextCloudCheck = Date.now() + 3000; cloudNotice('Syncing…', 'Saving to iCloud Drive', true); }
@@ -4009,7 +4013,9 @@ async function connectLibrary(enroll = false) {
     if (active !== cipher) return;
     const reason = String(e.message || e);
     nextCloudCheck = Date.now() + 60000;
-    cloudReason = reason; cloudNotice('Sync paused', 'iCloud paused · ' + reason);
+    cloudReason = reason;
+    if (cloudArriving(reason)) { nextCloudCheck = Date.now() + 30000; showArriving(); if (enroll) toast('iCloud sync is on. Your notes are on their way.'); return; }
+    cloudNotice('Sync paused', 'iCloud paused · ' + reason);
     if (enroll) toast(reason);
   }
   finally { cloudWorking = false; }
@@ -4206,6 +4212,7 @@ addEventListener('offline', () => connectLibrary());
 addEventListener('online', () => connectLibrary());
 addEventListener('focus', () => connectLibrary());
 function syncLine(st) {
+  if (st?.cloudEnabled && cloudArriving(st.error)) return 'Getting your notes from iCloud. Keep Alcove open.';
   if (st?.cloudEnabled && !st.on) return 'iCloud paused. Unlock and retry to reconnect.';
   if (st?.cloudEnabled && st.on && !st.error && !st.skipped) {
     const n = notes().filter(x => !x.deletedAt).length;
