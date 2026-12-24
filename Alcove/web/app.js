@@ -290,10 +290,11 @@ function clean(html) {
 }
 
 // ---------- small UI helpers ----------
-function toast(msg, action) {
+function toast(msg, action, keep) { // keep: it stays until the caller removes it
   const t = document.createElement('div'); t.className = 'toast'; t.innerHTML = `<span>${esc(msg)}</span>`;
   if (action) { const b = document.createElement('button'); b.textContent = action.label; b.onclick = () => { action.run(); t.remove(); }; t.append(b); }
-  $('#toasts').append(t); setTimeout(() => t.remove(), action ? 9000 : 3500);
+  $('#toasts').append(t); if (!keep) setTimeout(() => t.remove(), action ? 9000 : 3500);
+  return t;
 }
 let popEl = null;
 function closePop() { popEl?.remove(); popEl = null; }
@@ -325,7 +326,7 @@ function menu(anchor, entries) {
 }
 document.addEventListener('pointerdown', e => { if (popEl && !popEl.contains(e.target)) closePop(); }, true);
 
-function dialog({ title, text, fields = [], ok = 'OK', cancel = 'Cancel', danger, wide, html, onOpen }) {
+function dialog({ title, text, fields = [], ok = 'OK', cancel = 'Cancel', danger, wide, html, onOpen, stay }) { // stay: only its buttons close it
   return new Promise(resolve => {
     const s = document.createElement('div'); s.id = 'scrim';
     const f = document.createElement('form'); f.className = 'dlg' + (wide ? ' ' + (wide === true ? 'wide' : wide) : ''); f.setAttribute('role', 'dialog'); f.setAttribute('aria-modal', 'true');
@@ -339,10 +340,10 @@ function dialog({ title, text, fields = [], ok = 'OK', cancel = 'Cancel', danger
     h += `<div class="lockmsg" data-msg></div><div class="acts">${cancel ? `<button type="button" class="btn" data-x>${esc(cancel)}</button>` : ''}${ok ? `<button class="btn ${danger ? 'danger' : 'primary'}">${esc(ok)}</button>` : ''}</div>`;
     f.innerHTML = h; s.append(f); document.body.append(s);
     const done = v => { s.remove(); document.removeEventListener('keydown', key, true); resolve(v); };
-    const key = e => { if (e.key === 'Escape' && [...document.querySelectorAll('#scrim')].at(-1) === s) { e.stopPropagation(); done(null); } }; // Only the top dialog closes.
+    const key = e => { if (e.key === 'Escape' && [...document.querySelectorAll('#scrim')].at(-1) === s) { e.stopPropagation(); if (!stay) done(null); } }; // Only the top dialog closes.
     document.addEventListener('keydown', key, true);
     f.querySelector('[data-x]')?.addEventListener('click', () => done(null));
-    s.addEventListener('pointerdown', e => { if (e.target === s) done(null); });
+    s.addEventListener('pointerdown', e => { if (e.target === s && !stay) done(null); });
     f.onsubmit = async e => {
       e.preventDefault();
       const v = {}; for (const fl of fields) { const el = f.elements[fl.id]; v[fl.id] = fl.type === 'checkbox' ? el.checked : el.value; }
@@ -4983,38 +4984,67 @@ function pictureLinks(html, known) {
   });
   return { d, links };
 }
-async function downloadPictures(ids, known = null) {
-  const h = pictureH(); if (!h) return toast('Update the Alcove app to download pictures.');
-  await commitBody();
-  const session = cipher, plan = [];
+function picturePlan(ids, known) {
+  const plan = [];
   for (const id of ids) {
     const n = items.get(id); if (n?.type !== 'note' || n.locked || n.deletedAt || !n.html.includes('href=')) continue;
     const urls = [...new Set(pictureLinks(n.html, known).links.map(a => a.getAttribute('href')))];
     if (urls.length) plan.push([id, urls]);
   }
-  const total = plan.reduce((c, [, u]) => c + u.length, 0);
+  return { plan, total: plan.reduce((c, [, u]) => c + u.length, 0) };
+}
+async function downloadPictures(ids) {
+  if (!pictureH()) return toast('Update the Alcove app to download pictures.');
+  await commitBody();
+  const session = cipher, { plan, total } = picturePlan(ids);
   if (!total) return toast('No online pictures to download in these notes.');
   const hosts = [...new Set(plan.flatMap(([, u]) => u.map(x => new URL(x).hostname)))];
   const ok = await dialog({ title: `Download ${total} Picture${total === 1 ? '' : 's'}?`, text: `These notes link to pictures on the internet. Alcove will contact ${hosts.slice(0, 3).join(', ')}${hosts.length > 3 ? ` and ${hosts.length - 3} more site${hosts.length === 4 ? '' : 's'}` : ''} to download them, then keep them encrypted inside your notes. Those sites can see that your device asked for them.`, ok: 'Download', cancel: 'Not Now' });
   if (!ok || cipher !== session) return;
-  toast(`Downloading ${total} picture${total === 1 ? '' : 's'}…`);
-  let done = 0, failed = 0, next = 0;
+  const r = await fetchPictures(plan, null); if (!r) return;
+  toast(`${r.done} picture${r.done === 1 ? '' : 's'} downloaded.${r.left ? ` ${r.left} ${r.stopped ? "weren't" : "couldn't be"} downloaded and stay as links.` : ''}`);
+}
+// Downloads a plan's pictures into their notes, showing progress. Answers null if Alcove locked meanwhile.
+async function fetchPictures(plan, known) {
+  const h = pictureH(), session = cipher, total = plan.reduce((c, [, u]) => c + u.length, 0);
+  let done = 0, tried = 0, next = 0, stopped = false, box, halt, away = 0;
+  const stop = new Promise(r => { halt = r; });
+  const says = () => `${tried} of ${total}. Keep Alcove open until this finishes.`;
+  void dialog({ title: 'Downloading Pictures', text: says(), ok: null, cancel: 'Stop', stay: true, onOpen: f => { box = f; f.querySelector('p').setAttribute('role', 'status'); } }).then(() => { stopped = true; halt(null); });
+  // An iPhone pauses downloads when Alcove is left, which ends them. Those are tried again on return.
+  const left = () => { if (document.hidden) away++; };
+  document.addEventListener('visibilitychange', left);
+  const get = async url => {
+    for (let n = 0; ; n++) {
+      const before = away;
+      try { return await Promise.race([h.postMessage({ url }), stop]); }
+      catch (e) {
+        if (n === 3 || stopped || cipher !== session || before === away && !document.hidden) throw e;
+        while (document.hidden && !stopped && cipher === session) await new Promise(r => setTimeout(r, 250));
+      }
+    }
+  };
   const work = async () => {
-    while (next < plan.length && cipher === session) {
+    while (next < plan.length && cipher === session && !stopped) {
       const [id, urls] = plan[next++], got = new Map();
       for (const url of urls) {
+        if (stopped) break;
         try {
-          const r = await h.postMessage({ url });
+          const r = await get(url);
+          if (stopped && !r) break;
           if (!IMG_TYPES.test(r?.mime) || !r.data) throw Error('Not a picture');
           got.set(url, r);
-        } catch { failed++; }
+        } catch { /* stays a link */ }
         if (cipher !== session) return;
+        tried++; box.querySelector('p').textContent = says();
+        const wait = settings()?.autolock; // downloading isn't being away, but time spent in another app is
+        if (!wait || Date.now() - lastActive <= wait * 60000) lastActive = Date.now();
       }
       if (!got.size) continue;
       if (sel === id) await commitBody();
       const n = items.get(id);
       if (cipher !== session) return;
-      if (!n || n.locked || n.deletedAt) { failed += got.size; continue; }
+      if (!n || n.locked || n.deletedAt) continue;
       // The note may have changed while its pictures were downloading, so the links are found again.
       const { d, links } = pictureLinks(n.html, known), recs = new Map();
       for (const a of links) {
@@ -5028,12 +5058,15 @@ async function downloadPictures(ids, known = null) {
       if (!recs.size) continue;
       n.html = clean(d.body.innerHTML); n.text = htmlText(n.html); save(n); done += recs.size;
       if (sel === id) { loadedId = null; renderEditor(); }
+      if (unsaved > 16e6) await flush();
     }
   };
-  await Promise.all([work(), work(), work(), work()]);
-  if (cipher !== session) return;
+  try { await Promise.all([work(), work(), work(), work()]); }
+  finally { document.removeEventListener('visibilitychange', left); }
+  if (cipher !== session) return null;
+  const cut = stopped; box.close();
   await flush(); renderAll();
-  toast(`${done} picture${done === 1 ? '' : 's'} downloaded.${failed ? ` ${failed} couldn't be downloaded and stay as links.` : ''}`);
+  return { done, left: total - done, stopped: cut };
 }
 
 // ---------- Notesnook import ----------
@@ -5044,14 +5077,15 @@ const IMPORT_APPS = [['Day One', 'Export as JSON (a zip)'], ['Journey', 'Export 
   ['Notesnook', 'Export as Markdown, or a backup without a password'], ['Simplenote', 'Export notes (a zip)'], ['Standard Notes', 'A decrypted backup'], ['Anything else', 'Markdown, HTML or text files']];
 function importNotes() {
   const list = `<div class="implist">${IMPORT_APPS.map(([a, b]) => `<b>${esc(a)}</b><span>${esc(b)}</span>`).join('')}</div>`;
-  dialog({ title: 'Import Notes', text: 'Export your notes from the other app, then choose the file here. Entries keep their original dates, so they show up in the calendar and in Flashback.', html: list + '<label><input type="checkbox" id="vaultImport"> Import Markdown, HTML and text into the vault</label><label class="btn primary wide pick">Choose Files…<input type="file" multiple hidden accept=".md,.markdown,.txt,.html,.htm,.zip,.json,.enex,.csv,.nnbackup,.nnbackupz"></label>', ok: null, cancel: 'Cancel', wide: true, onOpen: f => {
+  dialog({ title: 'Import Notes', text: 'Export your notes from the other app, then choose the file here. Entries keep their original dates, so they show up in the calendar and in Flashback.', html: list + '<label class="chk"><input type="checkbox" id="vaultImport"> Import Markdown, HTML and text into the vault</label>' + (pictureH() ? '<label class="chk"><input type="checkbox" id="netPictures" checked> Download online pictures</label><p class="hint">Alcove contacts the websites your notes link to and keeps the pictures encrypted in your notes. Vault notes keep their links.</p>' : '') + '<label class="btn primary wide pick">Choose Files…<input type="file" multiple hidden accept=".md,.markdown,.txt,.html,.htm,.zip,.json,.enex,.csv,.nnbackup,.nnbackupz"></label>', ok: null, cancel: 'Cancel', wide: true, onOpen: f => {
     const inp = f.querySelector('input[type=file]');
-    inp.onchange = () => { const fl = [...inp.files], secure = f.querySelector('#vaultImport').checked; f.close(); if (fl.length) importFiles(fl, secure); };
+    inp.onchange = () => { const fl = [...inp.files], secure = f.querySelector('#vaultImport').checked, pictures = !!f.querySelector('#netPictures')?.checked; f.close(); if (fl.length) importFiles(fl, secure, pictures); };
   } });
 }
-async function importFiles(fl, secure = false) {
-  toast('Importing…');
+async function importFiles(fl, secure = false, pictures = !!pictureH()) {
+  const busy = toast('Importing…', null, true);
   let r; try { r = await runImport(fl, secure); } catch (e) { console.error(e); if (cipher) renderAll(); return toast(e.message || "That file couldn't be imported."); }
+  finally { busy.remove(); }
   const saved = await flush(); renderAll();
   if (!saved) return toast('Some imported notes are still waiting to save. Keep Alcove open and check storage.');
   if (r.stopped) return toast('Import cancelled. Nothing was added.');
@@ -5064,14 +5098,29 @@ async function importFiles(fl, secure = false) {
   if (!r.notes && warning) return dialog({ title:'Nothing Imported', text:warning, ok:'OK',cancel:null });
   if (!r.notes) return dialog({ title: 'Nothing Imported', text: 'No notes were found in those files. Choose Import Notes again to see which files each app makes.', ok: 'OK', cancel: null });
   const extra = [r.files ? `${r.files} attachment${r.files === 1 ? '' : 's'}` : '', r.notebooks ? `${r.notebooks} notebook${r.notebooks === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
-  const skipped = [r.remote ? `${r.remote} online image or PDF link(s) kept as links. Nothing downloaded.` : '',
-    r.missing ? `${r.missing} attachment reference(s) could not be matched. Check the original export for missing or duplicate files.` : '',
-    r.large ? `${r.large} attachment(s) exceed the ${megabytes(MAX_FILE)} limit and stay in your export.` : '',
-    r.left ? `${r.left} audio or video file(s) left out, as you chose.` : '', warning].filter(Boolean).join(' ');
+  const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
   const where = r.rootTitles.length === 1 ? `“${r.rootTitles[0]}”` : r.rootTitles.length === 2 ? r.rootTitles.map(t => `“${t}”`).join(' and ') : `${r.rootTitles.length} new notebooks`;
-  const v = await dialog({ title: 'Import Finished', text: `Imported ${r.notes} note${r.notes === 1 ? '' : 's'}${extra ? ' with ' + extra : ''} into ${where}. ${skipped}`.trim(), ok: 'Show Notes', cancel: 'Close' });
+  // Pictures come first, so there is one summary at the end and it says what happened.
+  const online = () => pictureH() ? picturePlan(r.pictureNotes, r.pictureURLs) : { plan: [], total: 0 };
+  let done = 0, left = online().total, stopped = false, more = pictures && left > 0, v;
+  do {
+    if (more) {
+      const got = await fetchPictures(online().plan, r.pictureURLs); if (!got) return;
+      done += got.done; left = got.left; stopped = got.stopped; more = false;
+      if (!await flush()) return toast('Some imported notes are still waiting to save. Keep Alcove open and check storage.');
+    }
+    const kept = r.remote - r.pictures + (pictureH() ? 0 : r.pictures);
+    const lines = [`Imported ${count(r.notes, 'note')}${extra ? ' with ' + extra : ''} into ${where}.`,
+      done ? `${count(done, 'online picture')} downloaded.` : '',
+      left ? `${count(left, 'online picture')} ${!pictures && !done ? (left === 1 ? 'stays as a link.' : 'stay as links.') : `${stopped ? (left === 1 ? "wasn't" : "weren't") : "couldn't be"} downloaded and ${left === 1 ? 'stays as a link.' : 'stay as links.'}`}` : '',
+      kept ? `${count(kept, pictureH() ? 'other online picture or PDF' : 'online picture or PDF', pictureH() ? 'other online pictures or PDFs' : 'online pictures or PDFs')} ${kept === 1 ? 'stays as a link.' : 'stay as links.'}` : '',
+      r.large ? `${r.large} attachment(s) exceed the ${megabytes(MAX_FILE)} limit and stay in your export.` : '',
+      r.left ? `${r.left} audio or video file(s) left out, as you chose.` : '', warning].filter(Boolean);
+    const lost = r.lost.length ? `<details class="lost"><summary>${count(r.lost.length, 'attachment')} couldn't be matched</summary><ul>${r.lost.slice(0, 200).map(([note, file, why]) => `<li><b>${esc(note)}</b><span>${esc(file)}: ${why}</span></li>`).join('')}${r.lost.length > 200 ? `<li>and ${r.lost.length - 200} more</li>` : ''}</ul></details>` : '';
+    v = await dialog({ title: 'Import Finished', html: lines.map(l => `<p>${esc(l)}</p>`).join('') + (left ? `<button type="button" class="btn" data-again>${stopped || !pictures && !done ? 'Download Pictures' : 'Try Again'}</button>` : '') + lost, ok: 'Show Notes', cancel: 'Close',
+      onOpen: f => { const b = f.querySelector('[data-again]'); if (b) b.onclick = () => { more = true; f.close(); }; } });
+  } while (more);
   if (v && r.root) { uiState().sideTab = 'notebooks'; setOpen(r.root, true); await go({ kind: 'notebook', id: r.root }); }
-  if (r.pictureNotes?.length && pictureH()) await downloadPictures(r.pictureNotes, r.pictureURLs);
 }
 const isZip = u8 => u8.length > 4 && u8[0] === 0x50 && u8[1] === 0x4b && u8[2] === 0x03 && u8[3] === 0x04;
 async function inflateRaw(raw, size) {
@@ -5469,7 +5518,7 @@ async function importEntries(entries,batch,secure = false) {
     }
   }
   r.remote = r.missing = r.large = r.left = r.duplicates = r.revisions = r.cancelled = r.secured = 0;
-  r.pictureURLs = new Set(); r.pictureNotes = [];
+  r.pictures = 0; r.lost = []; r.pictureURLs = new Set(); r.pictureNotes = [];
   const nbCache = new Map();
   // Each app's notes go into their own notebook, such as “Imported from Day One”.
   const roots = new Map();
@@ -5513,6 +5562,11 @@ async function importEntries(entries,batch,secure = false) {
       return owner.staged.get(entry);
     }
     return fileOf(matches[0]);
+  };
+  // Whether a file couldn't be matched because several in the same export share its name.
+  const twins = (base, src, owner) => {
+    let path = String(src).split(/[?#]/)[0]; try { path = decodeURIComponent(path); } catch { /* literal percent */ }
+    return (byName.get(canonical(path).split('/').pop()) || []).filter(e => e.source === owner.source).length > 1;
   };
   const addNote = (o, html, nbId, sealed = null) => {
     html = clean(nnChecklists(html));
@@ -5746,15 +5800,15 @@ async function importEntries(entries,batch,secure = false) {
     if (parts[0] === 'Notes' && e.zip && entries.some(x => /^assets\//.test(x.path))) parts.shift();
     let dirs = parts.filter(d => !SKIPDIR.test(d) && !/\.(textbundle|textpack|bearnote)$/i.test(d));
     if (e.zip && dirs.length && soleFolder(e.zip) === parts[0]) dirs = dirs.slice(1);
-    e.files = []; e.links = []; e.staged = new Map();
+    e.files = []; e.links = []; e.staged = new Map(); e.lost = []; e.online = new Set(); e.kept = 0;
     const stem = stemOver || file.replace(/\.[^.]+$/, ''), src = e.page?.html ?? td.decode(e.u8);
     const media = (label, raw, image) => {
       const src = String(raw || '').trim();
       const pdf = /\.pdf(?:[?#]|$)/i.test(src);
       if (!image && !pdf && !/^data:application\/octet-stream;base64,/i.test(src) && !/^(?:\.\.\/)*assets\//i.test(src) && !/^data:application\/pdf;base64,/i.test(src) && !/\.(png|jpe?g|gif|webp|avif|bmp|zip|csv|docx?|xlsx?|pptx?|tiff?|heic|m4a|mp3|wav|aac|ogg|opus|flac|aiff?|caf|amr|mp4|m4v|mov|webm|mkv|avi)(?:[?#]|$)/i.test(src)) return null;
       if (/^https?:\/\//i.test(src)) {
-        if (image || pdf) r.remote++;
-        if (image && /^https:/i.test(src)) { r.pictureURLs.add(src); e.pictures = true; }
+        if (image && /^https:/i.test(src) && !e.protected) { r.pictureURLs.add(src); e.online.add(src); }
+        else if (image || pdf) e.kept++;
         return `<a href="${esc(src)}">${esc(label || (pdf ? 'Open PDF' : 'Open image'))}</a>`;
       }
       const before = r.large, leftBefore = r.left;
@@ -5778,7 +5832,7 @@ async function importEntries(entries,batch,secure = false) {
       } else f = fileFromPath(base, src, e);
       if (f) return fileTag(f);
       const why = r.left > leftBefore ? ' (left out of import)' : r.large > before ? ` (over ${megabytes(MAX_FILE)})` : ' (file missing)';
-      if (why === ' (file missing)') r.missing++;
+      if (why === ' (file missing)') e.lost.push([/^data:/i.test(src) ? label || 'Attachment' : src || label || 'Attachment', data ? "its contents can't be read" : twins(base, src, e) ? 'more than one file has this name' : 'not in the export']);
       return esc((label || 'Attachment') + why);
     };
     const imgFor = (label, src) => media(label, src, true);
@@ -5830,7 +5884,9 @@ async function importEntries(entries,batch,secure = false) {
     r.files += files.length;
     fingerprints.add(importKey);
     const added = addNote(o, html, dirs.length ? nbForDirs(dirs, stemOver ? 'Bear' : '') : rootNb(stemOver ? 'Bear' : ''),fields);
-    if (e.pictures && !e.protected) r.pictureNotes.push(added.id);
+    if (e.online.size) r.pictureNotes.push(added.id);
+    r.pictures += e.online.size; r.remote += e.online.size + e.kept; r.missing += e.lost.length;
+    for (const x of e.lost) r.lost.push([e.protected ? 'A note in the vault' : added.title, ...x]);
     madeFrom.push([canonical(e.path).replace(/\.[^.\/]+$/, ''), added.id]);
     e.files = []; e.staged.clear();
   }

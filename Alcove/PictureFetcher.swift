@@ -1,6 +1,6 @@
 import Foundation
 
-/// Downloads one picture a note links to, after the person has agreed to it in the page.
+/// Downloads one picture a note links to, for an import with "Download online pictures" on or when asked from a menu.
 ///
 /// The page can't reach the internet itself (see the content security policy in index.html). This fetches over
 /// HTTPS only, sends no cookies or saved sign-ins, keeps no cache, and hands back nothing but a picture of 10 MB or less.
