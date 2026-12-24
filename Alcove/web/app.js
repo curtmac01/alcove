@@ -247,7 +247,7 @@ async function flush() {
   })();
   try { await flushing; } catch (e) { error ||= e; }
   flushing = null;
-  if (cloudCalm && saved) nextCloudCheck = Math.min(nextCloudCheck, Date.now() + 2000);
+  if (cloudCalm && saved && !error) { cloudNotice('Syncing…', 'Saving to iCloud Drive', true); cloudSoon(3000); }
   if (!error) { if (saveFails) toast('Your changes are saved'); saveFails = 0; setSaving(dirty.size > 0); return dirty.size === 0; }
   console.error(error);
   if (!saveFails++) toast("Alcove couldn't save your latest changes. It keeps trying: " + (error.message || error));
@@ -3113,7 +3113,9 @@ $('#title').addEventListener('input', e => { const n = items.get(sel); if (!n ||
 let blT = null;
 $('#title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); body.focus(); } });
 
-function setSaving(on) { const el = $('#savestate'); if (!el) return; if (saveFails && on !== 'failed' && dirty.size) on = 'failed'; el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : 'Saved'; el.classList.toggle('unsaved', on === 'failed'); }
+function setSaving(on) { const el = $('#savestate'); if (!el) return; if (saveFails && on !== 'failed' && dirty.size) on = 'failed'; el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : savedText(); el.classList.toggle('unsaved', on === 'failed'); }
+// Under a note: Saved, or with iCloud on, whether it has gone on to iCloud too.
+const savedText = () => cloudCalm ? $('#cloudNotice').textContent : /^(Offline|Sync paused)$/.test($('#cloudNotice').textContent) ? 'Saved · ' + $('#cloudNotice').textContent : 'Saved';
 function renderCrumb() {
   const n = items.get(sel); if (!n) return;
   // The notebook's whole path, so a note in a sub-notebook shows where it sits: Work › Projects › Launch.
@@ -3144,7 +3146,7 @@ $('#crumb').addEventListener('click', crumbClick);
 function renderFoot() {
   const n = items.get(sel); if (!n) return;
   const words = n.locked ? (openLocked ? (htmlText(openLocked.html).match(/\S+/g) || []).length : null) : ((n.text || '').match(/\S+/g) || []).length;
-  $('#edfoot').innerHTML = `${words != null ? `<span>${words} word${words === 1 ? '' : 's'}</span>` : ''}<span>Edited ${esc(rel(n.updatedAt))}</span><span class="ok" title="${n.locked ? 'Locked with your password and your vault password' : 'Locked with your password'}">${ic(n.locked ? 'lock' : 'shield', 'var(--green)', 12)}${n.locked ? 'Vault encrypted' : 'Encrypted'}</span><span id="savestate"${saveFails && dirty.size ? ' class="unsaved"' : ''}>${saveFails && dirty.size ? 'Not saved' : dirty.size || bodyTimer ? 'Saving…' : 'Saved'}</span>`;
+  $('#edfoot').innerHTML = `${words != null ? `<span>${words} word${words === 1 ? '' : 's'}</span>` : ''}<span>Edited ${esc(rel(n.updatedAt))}</span><span class="ok" title="${n.locked ? 'Locked with your password and your vault password' : 'Locked with your password'}">${ic(n.locked ? 'lock' : 'shield', 'var(--green)', 12)}${n.locked ? 'Vault encrypted' : 'Encrypted'}</span><span id="savestate"${saveFails && dirty.size ? ' class="unsaved"' : ''}>${saveFails && dirty.size ? 'Not saved' : dirty.size || bodyTimer ? 'Saving…' : savedText()}</span>`;
 }
 function renderEditorIcons() {
   const n = items.get(sel); if (!n) return;
@@ -3947,12 +3949,15 @@ async function syncCall(op) { const h = syncH(); if (!h) return null; return h.p
 async function syncStatus() { try { return await syncCall('status'); } catch { return null; } }
 const cloudCall = (op, args = {}) => syncH().postMessage({ op, ...args });
 let cloudWorking = false, nextCloudCheck = Infinity, cloudReason = '', cloudCalm = false;
+let cloudTimer = null;
+function cloudSoon(ms) { clearTimeout(cloudTimer); cloudTimer = setTimeout(() => void connectLibrary(), ms); }
 // A quiet label at the bottom of the sidebar. `detail` shows on hover, and Settings has the full story.
 function cloudNotice(message, detail = message, quiet = false) {
   const banner = $('#cloudNotice');
   cloudCalm = quiet; banner.setAttribute('aria-live', quiet ? 'off' : 'polite'); // routine syncing isn't read aloud
   banner.textContent = message; banner.title = detail; banner.setAttribute('aria-label', detail);
   banner.hidden = !message;
+  setSaving(dirty.size > 0 || !!flushing || !!bodyTimer);
   banner.onclick = () => openSettings('data');
 }
 // Notes from another device are still arriving. Sync carries on by itself, so this isn't a problem to report.
@@ -3981,7 +3986,7 @@ function cloudState(st) {
   else if (cloudArriving(st.error)) showArriving();
   else if (st.error) cloudNotice('Sync paused', 'iCloud paused · ' + st.error);
   else if (st.skipped || !st.on) cloudNotice('Sync paused', 'Open Data settings');
-  else if (st.waiting || !st.last) { nextCloudCheck = Date.now() + 3000; cloudNotice('Syncing…', 'Saving to iCloud Drive', true); }
+  else if (st.waiting || !st.last) { cloudSoon(2000); cloudNotice('Syncing…', 'Saving to iCloud Drive', true); }
   else cloudNotice('Synced', 'All notes saved to iCloud Drive', true);
 }
 async function connectLibrary(enroll = false) {
