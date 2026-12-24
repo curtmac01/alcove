@@ -65,6 +65,15 @@ def stage(out):
         controller.write_text(swift)
         entry = folder / ("AppDelegate.swift" if mac else "App.swift")
         swift = replace(entry.read_text(), r'^ +web\.startUpdateChecks\(\)\n')
+        # Shows the app's iCloud folder in iCloud Drive, named Alcove.
+        plist = folder / "Info.plist"
+        listed = plistlib.loads(plist.read_bytes())
+        listed["NSUbiquitousContainers"] = {"iCloud." + APP: {
+            "NSUbiquitousContainerIsDocumentScopePublic": True,
+            "NSUbiquitousContainerName": "Alcove",
+            "NSUbiquitousContainerSupportedFolderLevels": "Any",
+        }}
+        plist.write_bytes(plistlib.dumps(listed))
         if mac:
             swift = replace(swift, r'    @objc private func checkForUpdates[\s\S]*?(?=    @objc private func showAbout)')
             swift = replace(swift, r'^ +checkUpdates\(\),\n +\.separator\(\),\n')

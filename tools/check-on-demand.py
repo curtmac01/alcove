@@ -318,21 +318,22 @@ with sync_playwright() as pw:
     def snapshot():
         p = start()
         d = seed(p, 2, 400000)
-        # A day's snapshot lists its attachment by fingerprint. The note and file are then deleted here.
+        # A backup lists its attachment by fingerprint. The note and file are then deleted here.
         p.evaluate('''async ([note, file]) => { await qa.flush(); const items = [], shared = [], files = {};
           for (const [id, r] of db.items) if (r.length < 262144) items.push(JSON.parse(r)); else { shared.push({id, h:'h' + shared.length}); files['h' + (shared.length - 1)] = r; }
-          window.asked = []; webkit.messageHandlers.folioSync = {postMessage: async m => { if (m.op === 'status') return {on:false}; asked.push(m.file || m.day || 'list'); if (m.file) return files[m.file]; return m.day ? {v:2, items, shared} : [20000]; }};
+          window.asked = []; webkit.messageHandlers.folioSync = {postMessage: async m => { if (m.op === 'status') return {on:false}; asked.push(m.file || m.name || 'list'); if (m.file) return files[m.file]; return m.name ? {v:2, items, shared} : ['Alcove 2026-01-02 03.04.05', 'daily/20000']; }};
           qa.removeItem(note); qa.removeItem(file); await qa.flush(); asked = []; void qa.cloudHistory(); }''', d[0][:2])
-        p.wait_for_selector('[name=day]')
+        p.wait_for_selector('[name=name]')
+        assert '(older daily snapshot)' in p.inner_text('[name=name]')
         p.click('.dlg .btn.primary')
         p.wait_for_selector('[name=note]')
-        assert len(p.evaluate('asked')) == 3, p.evaluate('asked')  # the list, the day, and only the attachment this library lost
+        assert len(p.evaluate('asked')) == 3, p.evaluate('asked')  # the list, the backup, and only the attachment this library lost
         p.select_option('[name=note]', d[0][0])
         p.click('.dlg .btn.primary')
         until(p, "qa.notes().some(n => n.title === 'With file 0 copy')")
         until(p, 'qa.items.get(%s)?.stub' % json.dumps(d[0][1]))
         assert p.evaluate('id => qa.fullItem(id).then(f => f.data.slice(0, 60))', d[0][1]) == d[0][2]
-        print('ok snapshot brings back a deleted note with its attachment')
+        print('ok backup brings back a deleted note with its attachment')
 
     def speed():
         """Opening 5,590 made-up notes with 500 attachments (about 100 MB) and 2,000 versions."""
