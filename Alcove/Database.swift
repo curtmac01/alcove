@@ -55,6 +55,9 @@ final class Database {
             CREATE TABLE IF NOT EXISTS tomb   (id TEXT PRIMARY KEY NOT NULL, t INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS remote (id TEXT PRIMARY KEY NOT NULL, t INTEGER NOT NULL, stamp TEXT NOT NULL);
             """)
+        // Records sealed with another library's key while two libraries are being combined (see combineCloud). Anything
+        // left here means that never finished, and the notes themselves were not touched.
+        try exec("CREATE TABLE IF NOT EXISTS staged (id TEXT PRIMARY KEY NOT NULL, rec TEXT NOT NULL); DELETE FROM staged;")
         // Ids and times on their own, so sync can look for changes without reading past every attachment.
         try exec("CREATE INDEX IF NOT EXISTS items_time ON items (id, t);")
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
@@ -157,7 +160,7 @@ final class Database {
 
     func wipe() throws {
         lock.lock(); defer { lock.unlock() }
-        try exec("DELETE FROM items; DELETE FROM meta; DELETE FROM tomb; DELETE FROM remote;")
+        try exec("DELETE FROM items; DELETE FROM meta; DELETE FROM tomb; DELETE FROM remote; DELETE FROM staged;")
         try exec("VACUUM;")
     }
 
@@ -195,6 +198,7 @@ final class Database {
         if let local = local {
             if local.t > time { return (false, bothChanged ? record : nil) }
             if local.t == time {
+                if !local.deleted, let mine = mine, mine == record { return (false, nil) } // already the same everywhere
                 // Same time on both sides: settle it the same way on every device, so they agree.
                 if local.deleted || record == nil { return (false, nil) }
                 if (mine ?? "") >= record! {
@@ -246,6 +250,13 @@ final class Database {
             out.append((id: Database.text($0, 0), deleted: true, t: sqlite3_column_int64($0, 1)))
         }
         return out
+    }
+
+    /// How many records are still to be written to the sync folder.
+    func waiting() throws -> Int {
+        var n = 0
+        try run("SELECT COUNT(*) FROM items i INDEXED BY items_time LEFT JOIN remote r ON r.id = i.id WHERE r.id IS NULL OR i.t > r.t", []) { n = Int(sqlite3_column_int64($0, 0)) }
+        return n
     }
 
     func count() throws -> Int {
@@ -305,6 +316,50 @@ final class Database {
 
 #if ALCOVE_CLOUD
 extension Database {
+    func stage(id: String, record: String) throws {
+        try run("INSERT INTO staged (id, rec) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET rec = excluded.rec", [id, record])
+    }
+    func clearStaged() throws { try exec("DELETE FROM staged;") }
+
+    /// A complete copy of the database in one file, made before two libraries are combined.
+    func copy(to url: URL) throws {
+        try? FileManager.default.removeItem(at: url)
+        try run("VACUUM INTO ?", [url.path])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    /// Replaces this library with the iCloud one plus the staged records, all in one transaction: it either happens
+    /// completely or not at all. `unlock` is the new library's key sealed with the old one, so quitting before the
+    /// device saves the new key can't lock anyone out (see devUnlock in app.js). `staged` is how many were staged.
+    func combineCloud(ring: String, time: Int64, ids: [String], staged: Int, unlock: String,
+                      read: (String) throws -> (record: String, time: Int64)?) throws {
+        lock.lock(); defer { lock.unlock() }
+        try exec("BEGIN IMMEDIATE")
+        do {
+            var ready = 0
+            try run("SELECT COUNT(*) FROM staged", []) { ready = Int(sqlite3_column_int64($0, 0)) }
+            guard ready == staged, !ids.isEmpty, try getMeta("keyring") != nil else {
+                throw Failure(message: "Some notes weren't ready. Nothing was changed. Try again.")
+            }
+            try exec("DELETE FROM items; DELETE FROM tomb; DELETE FROM remote; DELETE FROM meta WHERE k = 'lazyIndex';")
+            try setSyncedKeyring(ring, time: time)
+            for id in ids {
+                try autoreleasepool {
+                    guard let row = try read(id) else { return }
+                    try run("INSERT INTO items (id, rec, t) VALUES (?, ?, ?)", [id, row.record, String(row.time)])
+                }
+            }
+            // A plain insert: an id in both libraries is an error here, never a silent overwrite.
+            try run("INSERT INTO items (id, rec, t) SELECT id, rec, CAST(? AS INTEGER) FROM staged", [String(Database.now())])
+            try run("INSERT INTO meta (k, v) VALUES ('combine.key', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", [unlock])
+            try exec("DELETE FROM staged;")
+            try exec("COMMIT")
+        } catch {
+            try? exec("ROLLBACK")
+            throw error
+        }
+    }
+
     // Only called after native authentication and verification of every sealed item by the editor. `read` gives one
     // record at a time. Everything is added in one transaction, so a failure part way leaves the library empty.
     func restoreCloud(ring: String, time: Int64, ids: [String], read: (String) throws -> (record: String, time: Int64)?) throws {

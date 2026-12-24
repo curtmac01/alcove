@@ -290,10 +290,11 @@ function clean(html) {
 }
 
 // ---------- small UI helpers ----------
-function toast(msg, action) {
+function toast(msg, action, keep) { // keep: it stays until the caller removes it
   const t = document.createElement('div'); t.className = 'toast'; t.innerHTML = `<span>${esc(msg)}</span>`;
   if (action) { const b = document.createElement('button'); b.textContent = action.label; b.onclick = () => { action.run(); t.remove(); }; t.append(b); }
-  $('#toasts').append(t); setTimeout(() => t.remove(), action ? 9000 : 3500);
+  $('#toasts').append(t); if (!keep) setTimeout(() => t.remove(), action ? 9000 : 3500);
+  return t;
 }
 let popEl = null;
 function closePop() { popEl?.remove(); popEl = null; }
@@ -325,7 +326,7 @@ function menu(anchor, entries) {
 }
 document.addEventListener('pointerdown', e => { if (popEl && !popEl.contains(e.target)) closePop(); }, true);
 
-function dialog({ title, text, fields = [], ok = 'OK', cancel = 'Cancel', danger, wide, html, onOpen }) {
+function dialog({ title, text, fields = [], ok = 'OK', cancel = 'Cancel', danger, wide, html, onOpen, stay }) { // stay: only its buttons close it
   return new Promise(resolve => {
     const s = document.createElement('div'); s.id = 'scrim';
     const f = document.createElement('form'); f.className = 'dlg' + (wide ? ' ' + (wide === true ? 'wide' : wide) : ''); f.setAttribute('role', 'dialog'); f.setAttribute('aria-modal', 'true');
@@ -339,10 +340,10 @@ function dialog({ title, text, fields = [], ok = 'OK', cancel = 'Cancel', danger
     h += `<div class="lockmsg" data-msg></div><div class="acts">${cancel ? `<button type="button" class="btn" data-x>${esc(cancel)}</button>` : ''}${ok ? `<button class="btn ${danger ? 'danger' : 'primary'}">${esc(ok)}</button>` : ''}</div>`;
     f.innerHTML = h; s.append(f); document.body.append(s);
     const done = v => { s.remove(); document.removeEventListener('keydown', key, true); resolve(v); };
-    const key = e => { if (e.key === 'Escape' && [...document.querySelectorAll('#scrim')].at(-1) === s) { e.stopPropagation(); done(null); } }; // Only the top dialog closes.
+    const key = e => { if (e.key === 'Escape' && [...document.querySelectorAll('#scrim')].at(-1) === s) { e.stopPropagation(); if (!stay) done(null); } }; // Only the top dialog closes.
     document.addEventListener('keydown', key, true);
     f.querySelector('[data-x]')?.addEventListener('click', () => done(null));
-    s.addEventListener('pointerdown', e => { if (e.target === s) done(null); });
+    s.addEventListener('pointerdown', e => { if (e.target === s && !stay) done(null); });
     f.onsubmit = async e => {
       e.preventDefault();
       const v = {}; for (const fl of fields) { const el = f.elements[fl.id]; v[fl.id] = fl.type === 'checkbox' ? el.checked : el.value; }
@@ -626,15 +627,27 @@ async function fits(c) {
   for (const x of recs) { try { await C.openJSON(c, x, C.itemAD(x.id)); return true; } catch { /* try the next one */ } }
   return false;
 }
+// Combining two libraries changes the key. If Alcove quit before this device saved the new one, it's here, sealed with the old one.
+const COMBINE_AD = new TextEncoder().encode('alcove:combine-key:v1');
+async function combinedKey(old) {
+  try {
+    const { suite, key } = await C.openJSON(old, await store.getMeta('combine.key'), COMBINE_AD);
+    const raw = C.b64d(key); try { return await C.makeCipher(suite, raw); } finally { raw.fill(0); }
+  } catch { return null; }
+}
 async function devUnlock() {
   if (devBusy || cipher || !keyring) return;
   devBusy = true;
   try {
     const k = await devLoad();
     if (!k) return; // cancelled, or nothing kept
-    const raw = C.b64d(k); const c = await C.makeCipher(keyring.suite, raw); raw.fill(0);
+    const raw = C.b64d(k); let c = await C.makeCipher(keyring.suite, raw); raw.fill(0);
+    let newer = null;
+    if (!(await fits(c)) && (newer = await combinedKey(c))) { c.wipe(); c = newer; }
     if (!(await fits(c))) { c.wipe(); return devFailed(`The key on this ${here()} doesn't match these notes.`); }
-    cipher = c; await loadAll(); enterApp();
+    cipher = c;
+    if (newer && await devSave(dev.presence)) await store.setMeta('combine.key', '');
+    await loadAll(); enterApp();
   } catch (e) { devFailed(e?.message || String(e)); }
   finally { devBusy = false; }
 }
@@ -3875,10 +3888,11 @@ const syncH = () => window.webkit?.messageHandlers?.folioSync;
 async function syncCall(op) { const h = syncH(); if (!h) return null; return h.postMessage({ op }); }
 async function syncStatus() { try { return await syncCall('status'); } catch { return null; } }
 const cloudCall = (op, args = {}) => syncH().postMessage({ op, ...args });
-let cloudWorking = false, nextCloudCheck = Infinity;
-function cloudNotice(message) {
+let cloudWorking = false, nextCloudCheck = Infinity, cloudReason = '';
+// A quiet label at the bottom of the sidebar. `detail` shows on hover, and Settings has the full story.
+function cloudNotice(message, detail = message) {
   const banner = $('#cloudNotice');
-  banner.textContent = message;
+  banner.textContent = message; banner.title = detail; banner.setAttribute('aria-label', detail);
   banner.hidden = !message;
   banner.onclick = () => openSettings('data');
 }
@@ -3886,12 +3900,18 @@ function cloudState(st) {
   if (!st?.cloudEnabled && !st?.cloudPending) {
     nextCloudCheck = Infinity;
     cloudNotice('');
+    // Never turned on by itself for notes that were already here, so say so once. Opening the settings puts it away.
+    if (st?.cloudAvailable && !st.on) store.getMeta('cloud.hush').then(quiet => {
+      if (quiet || !cipher || nextCloudCheck !== Infinity) return;
+      cloudNotice('Not syncing', `These notes are only on this ${DEV}. Set up iCloud sync`);
+      $('#cloudNotice').onclick = () => { cloudNotice(''); void store.setMeta('cloud.hush', true); openSettings('data'); };
+    }).catch(() => {});
     return;
   }
   nextCloudCheck = Date.now() + 30000;
-  if (!navigator.onLine) cloudNotice('Offline · Changes stay on this device until you reconnect.');
-  else if (st.error) cloudNotice('iCloud paused · ' + st.error);
-  else if (st.skipped || !st.on) cloudNotice('iCloud sync paused · Open Data settings');
+  if (!navigator.onLine) cloudNotice('Offline', 'Changes stay on this device until you reconnect.');
+  else if (st.error) cloudNotice('Sync paused', 'iCloud paused · ' + st.error);
+  else if (st.skipped || !st.on) cloudNotice('Sync paused', 'Open Data settings');
   else cloudNotice('');
 }
 async function connectLibrary(enroll = false) {
@@ -3903,7 +3923,7 @@ async function connectLibrary(enroll = false) {
     if (active !== cipher) return;
     if (!st) {
       nextCloudCheck = Date.now() + 30000;
-      cloudNotice('Sync status unavailable · Retrying');
+      cloudNotice('Sync paused', 'Sync status unavailable · Retrying');
       return;
     }
     cloudState(st);
@@ -3911,10 +3931,10 @@ async function connectLibrary(enroll = false) {
     if (!st.cloudAvailable || st.on || (!enroll && !st.cloudEnabled && !automatic)) return;
     if (automatic) {
       if (!navigator.onLine) return;
-      cloudNotice('Connecting to iCloud…');
+      cloudNotice('Connecting…', 'Connecting to iCloud…');
     }
     if (enroll && !automatic && !st.cloudEnabled) {
-      if (!await dialog({ title: 'Use iCloud?', text: 'Save encrypted notes and up to seven daily snapshots in iCloud Drive. Save a recovery key in iCloud Keychain. Enable both services on all your devices. Turning sync off leaves cloud copies in place.', ok: 'Use iCloud' })) return;
+      if (!await dialog({ title: 'Use iCloud?', text: `Alcove keeps its encrypted database in a folder named Alcove in iCloud Drive, so your Mac and iPhone have the same notes. The key goes in iCloud Keychain, which only your own devices can open. Turn on iCloud Drive and Passwords & Keychain on each device.`, ok: 'Use iCloud' })) return;
     }
     if (active !== cipher) return;
     if (!await flush()) throw Error('Waiting for local changes to save.');
@@ -3932,17 +3952,97 @@ async function connectLibrary(enroll = false) {
     if (active !== cipher) return;
     const result = await cloudCall(st.cloudEnabled ? 'cloudResume' : 'cloudEnroll', { key, automatic });
     if (active !== cipher) return;
-    cloudState(result);
+    if (result.other) return 'combine';
+    cloudState(result); cloudReason = '';
     if (result.error || result.skipped) throw Error(result.error || 'Some files could not be verified.');
-    if (enroll) toast('iCloud sync enabled. Verify recovery on another device.');
+    if (enroll) toast('iCloud sync is on.');
   } catch (e) {
     if (active !== cipher) return;
     const reason = String(e.message || e);
     nextCloudCheck = Date.now() + 60000;
-    cloudNotice('iCloud paused · ' + reason);
+    cloudReason = reason; cloudNotice('Sync paused', 'iCloud paused · ' + reason);
     if (enroll) toast(reason);
   }
   finally { cloudWorking = false; }
+}
+
+/** iCloud holds another Alcove library, usually from the other device. Adds this device's notes to it, so both have
+ * everything. The new copy is built beside the notes and swapped in at once, so stopping part way changes nothing. */
+async function combineLibraries() {
+  if (cloudWorking || !cipher) return;
+  const active = cipher, live = notes().filter(n => !n.deletedAt).length;
+  if (!await dialog({ title: 'Combine Your Notes?', text: `iCloud already has Alcove notes from your ${OTHER}. Alcove can add the ${live} note${live === 1 ? '' : 's'} on this ${DEV} to them, and then both devices have all of them. No notes are deleted, exact copies are kept once, and settings and passwords from your ${OTHER} are used. Keep Alcove open until it finishes.`, ok: 'Combine' }) || active !== cipher) return;
+  if (!dev.stored && !dev.canPresence) return toast(`Turn on a passcode or password for this ${DEV} first.`);
+  cloudWorking = true;
+  let box = null, rc = null, stopped = false, done = false, handed = false;
+  const say = s => { if (box) box.querySelector('p').textContent = s; };
+  const check = () => { if (active !== cipher) throw Error('Alcove locked. Nothing was changed.'); if (stopped) throw Error('Stopped. Nothing was changed.'); lastActive = Date.now(); };
+  try {
+    await commitBody(); if (!await flush()) throw Error('Some changes are still waiting to save. Try again.');
+    if (!dev.stored && !await devSave(true)) throw Error('Device protection was not set up. Nothing was changed.');
+    check();
+    void dialog({ title: 'Combining Notes', text: 'Opening your iCloud notes…', ok: null, cancel: 'Stop', stay: true, onOpen: f => { box = f; f.querySelector('p').setAttribute('role', 'status'); } }).then(() => { stopped = true; });
+    let raw = active.exportRaw(), key; try { key = C.b64e(raw); } finally { raw.fill(0); }
+    const { key: newKey, ring: ringText, token, ids } = await cloudCall('cloudJoin', { key });
+    const ring = JSON.parse(ringText);
+    raw = C.b64d(newKey); try { rc = await C.makeCipher(ring.suite, raw); } finally { raw.fill(0); }
+    if (!(await C.keyFits(ring, rc))) throw Error('The iCloud key does not match those notes.');
+    // Every iCloud record is opened first. Attachments are checked and let go, one batch at a time.
+    const theirs = new Map(), whole = backupChecker(1, rc);
+    for (let i = 0; i < ids.length;) {
+      say(`Checking your iCloud notes… ${Math.floor(i / ids.length * 100)}%`);
+      const got = await cloudCall('cloudRecords', { token, ids: ids.slice(i, i + 500) }); check();
+      if (!Array.isArray(got) || !got.length) throw Error('iCloud has not finished downloading. Try again in a few minutes.');
+      for (const text of got) {
+        const id = ids[i++]; if (text == null) continue; // deleted on the other device
+        const rec = JSON.parse(text); if (rec.id !== id) throw Error('Mismatched iCloud record.');
+        const o = await whole.add(rec); theirs.set(id, slim(o));
+      }
+    }
+    await whole.finish();
+    if ([...theirs.values()].some(o => o.type === 'vault') && notes().some(n => n.locked)) throw Error(`Both devices have a private vault. On this ${DEV}, unlock your vault notes (Unlock Note), then try again. Nothing was changed.`);
+    if (!await flush()) throw Error('Some changes are still waiting to save. Try again.');
+    const began = performance.now(), { keep, drop } = syncMergePlan(theirs), away = new Set(drop), staged = new Set();
+    await store._c('stageClear');
+    let n = 0;
+    for (const o of keep) {
+      const other = theirs.get(o.id);
+      if (n++ % 20 === 0) { check(); say(`Adding the notes from this ${DEV}… ${Math.floor(n / keep.length * 100)}%`); }
+      let full = o.stub ? await fullItem(o.id) : o;
+      if (!full) throw Error(`“${o.name || o.title || 'An item'}” couldn't be read. Nothing was changed.`);
+      if (other) {
+        // Both libraries came from the same notes at some point. Attachments and old versions with one id are the same
+        // item. A note may have been edited on both, so this one is added as its own note.
+        if (o.type !== 'note' || other.type !== 'note') { away.add(o.id); continue; }
+        if (o.html === other.html && o.title === other.title && !o.locked) { away.add(o.id); continue; }
+        if (o.locked) throw Error(`A vault note is on both devices. Unlock it on this ${DEV}, then try again. Nothing was changed.`);
+        full = { ...o, id: C.uid() };
+      }
+      staged.add(o.id);
+      await store._c('stage', { id: full.id, rec: JSON.stringify({ id: full.id, ...(await C.sealJSON(rc, full, C.itemAD(full.id))) }) });
+    }
+    check();
+    if ([...lastSave].some(([id, at]) => at > began && !away.has(id))) throw Error('Notes changed while combining. Nothing was changed. Try again.');
+    say('Saving…'); box.querySelector('[data-x]').disabled = true;
+    const unlock = JSON.stringify(await C.sealJSON(active, { suite: ring.suite, key: newKey }, COMBINE_AD));
+    if (!await cloudCall('cloudCommit', { token, unlock, staged: staged.size })) throw Error('Combining was interrupted. Nothing was changed.');
+    done = true;
+    // From here the database belongs to the iCloud library.
+    clearTimeout(flushTimer); dirty.clear();
+    const presence = dev.presence; keyring = ring; cipher = rc; rc = null; active.wipe();
+    if (await devSave(presence)) await store.setMeta('combine.key', '');
+    lockVault(true); await bioOff(); await devStatus();
+    sel = null; tabs = []; act = -1; loadedId = null; $('#tabbar').innerHTML = '';
+    await loadAll();
+    box.close(); cloudWorking = false; handed = true;
+    enterApp(); // connects to iCloud, which takes over cloudWorking
+    toast('Notes combined. Sending them to iCloud…');
+  } catch (e) {
+    box?.close(); rc?.wipe();
+    if (done) { console.error(e); toast('Notes combined. Close Alcove and open it again to finish.'); return; }
+    try { await store._c('stageClear'); } catch { /* cleared the next time Alcove opens */ }
+    if (active === cipher) await dialog({ title: "Couldn't Combine Notes", text: String(e.message || e), ok: 'OK', cancel: null });
+  } finally { if (!handed) cloudWorking = false; }
 }
 
 async function recoverLibrary() {
@@ -3951,7 +4051,7 @@ async function recoverLibrary() {
   const fields = $('#lockfields');
   fields.inert = true;
   $('#lockmsg').textContent = 'Checking iCloud…';
-  let c;
+  let c, handed = false;
   try {
     const response = await cloudCall('cloudRestore');
     const ring = JSON.parse(response.ring);
@@ -3985,34 +4085,47 @@ async function recoverLibrary() {
     cipher = c;
     await devStatus();
     await loadAll();
-    cloudWorking = false;
+    cloudWorking = false; handed = true;
     enterApp();
   } catch (e) {
     c?.wipe();
     cipher = null;
     if (keyring) showLock('device');
     $('#lockmsg').textContent = String(e.message || e);
-  } finally { fields.inert = false; cloudWorking = false; }
+  } finally { fields.inert = false; if (!handed) cloudWorking = false; }
 }
 
+async function cloudBackup() {
+  const active = cipher, busy = toast('Backing up to iCloud Drive…', null, true);
+  try {
+    await commitBody(); if (!await flush()) throw Error('Some changes are still waiting to save.');
+    await cloudCall('cloudBackup');
+    if (active === cipher) toast('Backup saved in iCloud Drive, in Alcove, Backups.');
+  } catch (e) { toast("Couldn't back up. " + (e.message || e)); }
+  finally { busy.remove(); }
+}
 async function cloudHistory() {
   const active = cipher;
   try {
-    const days = await cloudCall('cloudHistory');
-    if (!days.length || !active || active !== cipher) return toast('No snapshots available.');
-    const options = days.map(d => ({ value: String(d), label: new Date(d * 86400000).toISOString().slice(0, 10) }));
-    const choice = await dialog({ title: 'Daily snapshots', fields: [{ id: 'day', type: 'select', label: 'Date (UTC)', options }], ok: 'Browse' });
+    const names = await cloudCall('cloudHistory');
+    if (!names.length || !active || active !== cipher) return toast('No backups in iCloud yet.');
+    const label = n => {
+      if (n.startsWith('daily/')) return `${new Date(Number(n.slice(6)) * 86400000).toISOString().slice(0, 10)} (older daily snapshot)`;
+      const m = n.match(/^Alcove (\d{4})-(\d\d)-(\d\d) (\d\d)\.(\d\d)\.(\d\d)$/); if (!m) return n;
+      const d = new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]); return `${fmtDay(d)}, ${fmtTime(d.getTime())}`;
+    };
+    const choice = await dialog({ title: 'iCloud Backups', fields: [{ id: 'name', type: 'select', label: 'Backup', options: names.map(n => ({ value: n, label: label(n) })) }], ok: 'Browse' });
     if (!choice || active !== cipher) return;
-    const day = Number(choice.day), backup = await cloudCall('cloudHistory', { day });
+    const name = choice.name, backup = await cloudCall('cloudHistory', { name });
     if (active !== cipher) return;
-    if (![1,2].includes(backup?.v) || !Array.isArray(backup.items)) throw Error('Update Alcove to open this snapshot.');
+    if (![1,2].includes(backup?.v) || !Array.isArray(backup.items)) throw Error('Update Alcove to open this backup.');
     const found = new Map(), shared = new Map((backup.shared || []).map(x => [x.id, x.h]));
     const read = async rec => {
       const o = await C.openJSON(active, rec, C.itemAD(rec.id));
-      if (o?.id !== rec.id) throw Error('Mismatched snapshot record.');
+      if (o?.id !== rec.id) throw Error('Mismatched backup record.');
       return o;
     };
-    const fetchShared = async id => { const rec = JSON.parse(await cloudCall('cloudHistory', { day, file: shared.get(id) })); if (rec.id !== id) throw Error('Mismatched snapshot record.'); return read(rec); };
+    const fetchShared = async id => { const rec = JSON.parse(await cloudCall('cloudHistory', { name, file: shared.get(id) })); if (rec.id !== id) throw Error('Mismatched backup record.'); return read(rec); };
     for (const rec of backup.items) { const o = await read(rec); if (o.type === 'note' || o.type === 'file') found.set(o.id, o); }
     // Large records are stored apart. Ones this library already knows as attachments don't need opening to find notes.
     for (const id of shared.keys()) {
@@ -4036,8 +4149,8 @@ async function cloudHistory() {
     delete note.deletedAt;
     await duplicateNote(note);
     await flush();
-    if (lost) toast(`Copy restored. ${lost} attachment${lost === 1 ? '' : 's'} could not be found in that snapshot.`);
-  } catch (e) { toast('Unable to restore snapshot. ' + (e.message || e)); }
+    if (lost) toast(`Copy restored. ${lost} attachment${lost === 1 ? '' : 's'} could not be found in that backup.`);
+  } catch (e) { toast('Unable to restore from that backup. ' + (e.message || e)); }
 }
 
 addEventListener('offline', () => connectLibrary());
@@ -4045,7 +4158,12 @@ addEventListener('online', () => connectLibrary());
 addEventListener('focus', () => connectLibrary());
 function syncLine(st) {
   if (st?.cloudEnabled && !st.on) return 'iCloud paused. Unlock and retry to reconnect.';
-  if (st?.cloudEnabled && st.on && !st.error && !st.skipped) return 'Sync enabled. Recovery is unconfirmed until tested on another device.';
+  if (st?.cloudEnabled && st.on && !st.error && !st.skipped) {
+    const n = notes().filter(x => !x.deletedAt).length;
+    if (st.waiting) return `Saving to iCloud Drive: ${st.waiting.toLocaleString()} item${st.waiting === 1 ? '' : 's'} left. Keep Alcove open.`;
+    if (!st.last) return 'Checking iCloud Drive…';
+    return `${n.toLocaleString()} note${n === 1 ? '' : 's'}, all saved to ${st.folder || 'iCloud Drive'}. Last checked ${Date.now() - st.last < 60000 ? 'just now' : rel(st.last).toLowerCase()}.`;
+  }
   if (!st?.on) return 'Keep your notes the same on your Mac and iPhone. Notes stay encrypted in iCloud.';
   if (st.error) return `Couldn't sync: ${st.error}`;
   const when = st.last ? (Date.now() - st.last < 60000 ? 'just now' : rel(st.last).toLowerCase()) : '';
@@ -4307,7 +4425,7 @@ async function syncOff() {
   if (!v) return false;
   if (cloudWorking) { toast('Wait for the current iCloud check to finish, then try again.'); return false; }
   try {
-    await store.setMeta('cloud.pending', false);
+    await store.setMeta('cloud.pending', false); await store.setMeta('cloud.hush', true);
     cloudState(await syncCall('off'));
     return true;
   } catch (e) { toast('Could not turn off sync. ' + (e.message || e)); return false; }
@@ -4410,10 +4528,10 @@ async function openSettings(pane) {
 `],
     ['data', 'Data', 'dl', `
   ${line('Keep Deleted Notes For', 'Then they are removed from Trash', opt('s_td', s.trashDays, [[1, '1 day'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'Never']]))}
-  ${sy?.cloudAvailable && !sy.on && (sy.cloudPending || sy.cloudEnabled) ? line('Automatic iCloud Sync', 'Not syncing yet. Your notes stay on this device while Alcove retries.', '<button type="button" class="btn" id="s_cloud">Retry</button><button type="button" class="btn" id="s_syncoff">Turn Off</button>') :
-    sy?.cloudAvailable && !sy.on ? line('Automatic iCloud Sync', 'Encrypted notes, daily snapshots and Keychain recovery.', '<button type="button" class="btn" id="s_cloud">Connect</button>') : ''}
-  ${sy?.cloudEnabled && sy.on ? line('Daily snapshots', 'Restore an unlocked note as a copy.', '<button type="button" class="btn" id="s_history">Browse</button>') : ''}
-  ${sy && ((!sy.cloudEnabled && !sy.cloudPending) || sy.on) ? line(sy.cloudEnabled ? 'iCloud Drive Sync' : 'Manual Folder Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
+  ${sy?.cloudAvailable && !sy.on && (sy.cloudPending || sy.cloudEnabled) ? line('iCloud Sync', esc(`Not syncing yet. Your notes stay on this ${DEV} while Alcove retries.${cloudReason ? ' ' + cloudReason : ''}`), '<button type="button" class="btn" id="s_cloud">Retry</button><button type="button" class="btn" id="s_syncoff">Turn Off</button>') :
+    sy?.cloudAvailable && !sy.on ? line('iCloud Sync', `Off. These notes are only on this ${DEV}. Connect to have the same notes on your Mac and iPhone.`, '<button type="button" class="btn" id="s_cloud">Connect</button>') : ''}
+  ${sy && ((!sy.cloudEnabled && !sy.cloudPending) || sy.on) ? line(sy.cloudEnabled ? 'iCloud Sync' : sy.cloudAvailable && !sy.on ? 'Sync With Another Folder' : 'Manual Folder Sync', `<span id="s_synctext">${esc(syncLine(sy))}</span>`, sy.on ? '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_syncnow">Sync Now</button><button type="button" class="btn" id="s_syncoff">Turn Off</button></span>' : '<button type="button" class="btn" id="s_syncon">Turn On</button>') : ''}
+  ${sy?.cloudEnabled && sy.on ? line('iCloud Backups', 'Encrypted copies in iCloud Drive', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_cloudbk">Back Up Now</button><button type="button" class="btn" id="s_history">Browse</button></span>') : ''}
   ${line('Encrypted Backup', 'A copy of everything, still locked with your password', '<span style="display:flex;gap:6px"><button type="button" class="btn" id="s_bk">Export</button><button type="button" class="btn" id="s_rs">Restore</button></span>')}
   ${line('Markdown ZIP', 'Unencrypted notes and files, excluding vault notes', '<button type="button" class="btn" id="s_md">Export</button>')}
   ${line('Import Notes', 'From Day One, Journey, Diarium, Daylio, Evernote, Google Keep, Bear, Obsidian, Notesnook and more', '<button type="button" class="btn" id="s_nn">Import</button>')}
@@ -4607,7 +4725,9 @@ async function openSettings(pane) {
     $f('#s_vt').onchange = e => { s.vaultTimeout = +e.target.value; save(s); if (vaultC) armVault(); };
     $f('#s_td').onchange = e => { s.trashDays = +e.target.value; save(s); };
     $f('#s_bk').onclick = exportBackup;
-    if ($f('#s_cloud')) $f('#s_cloud').onclick = async () => { f.close(); await connectLibrary(true); openSettings('data'); };
+    if ($f('#s_cloud')) $f('#s_cloud').onclick = async () => { f.close(); if (await connectLibrary(true) === 'combine') await combineLibraries(); else openSettings('data'); };
+    if ($f('#s_cloudbk')) $f('#s_cloudbk').onclick = async e => { const b = e.currentTarget; b.disabled = true; await cloudBackup(); b.disabled = false; };
+    if (sy?.cloudEnabled && sy.on) { const timer = setInterval(async () => { const el = $f('#s_synctext'); if (!el?.isConnected) return clearInterval(timer); const st = await syncStatus(); if (st) el.textContent = syncLine(st); }, 2000); }
     if ($f('#s_history')) $f('#s_history').onclick = () => { f.close(); cloudHistory(); };
     if ($f('#s_syncon')) $f('#s_syncon').onclick = async () => { f.close(); if (await syncSetup()) openSettings('data'); };
     if ($f('#s_syncoff')) $f('#s_syncoff').onclick = async () => { f.close(); await syncOff(); openSettings('data'); };
@@ -4983,38 +5103,67 @@ function pictureLinks(html, known) {
   });
   return { d, links };
 }
-async function downloadPictures(ids, known = null) {
-  const h = pictureH(); if (!h) return toast('Update the Alcove app to download pictures.');
-  await commitBody();
-  const session = cipher, plan = [];
+function picturePlan(ids, known) {
+  const plan = [];
   for (const id of ids) {
     const n = items.get(id); if (n?.type !== 'note' || n.locked || n.deletedAt || !n.html.includes('href=')) continue;
     const urls = [...new Set(pictureLinks(n.html, known).links.map(a => a.getAttribute('href')))];
     if (urls.length) plan.push([id, urls]);
   }
-  const total = plan.reduce((c, [, u]) => c + u.length, 0);
+  return { plan, total: plan.reduce((c, [, u]) => c + u.length, 0) };
+}
+async function downloadPictures(ids) {
+  if (!pictureH()) return toast('Update the Alcove app to download pictures.');
+  await commitBody();
+  const session = cipher, { plan, total } = picturePlan(ids);
   if (!total) return toast('No online pictures to download in these notes.');
   const hosts = [...new Set(plan.flatMap(([, u]) => u.map(x => new URL(x).hostname)))];
   const ok = await dialog({ title: `Download ${total} Picture${total === 1 ? '' : 's'}?`, text: `These notes link to pictures on the internet. Alcove will contact ${hosts.slice(0, 3).join(', ')}${hosts.length > 3 ? ` and ${hosts.length - 3} more site${hosts.length === 4 ? '' : 's'}` : ''} to download them, then keep them encrypted inside your notes. Those sites can see that your device asked for them.`, ok: 'Download', cancel: 'Not Now' });
   if (!ok || cipher !== session) return;
-  toast(`Downloading ${total} picture${total === 1 ? '' : 's'}…`);
-  let done = 0, failed = 0, next = 0;
+  const r = await fetchPictures(plan, null); if (!r) return;
+  toast(`${r.done} picture${r.done === 1 ? '' : 's'} downloaded.${r.left ? ` ${r.left} ${r.stopped ? "weren't" : "couldn't be"} downloaded and stay as links.` : ''}`);
+}
+// Downloads a plan's pictures into their notes, showing progress. Answers null if Alcove locked meanwhile.
+async function fetchPictures(plan, known) {
+  const h = pictureH(), session = cipher, total = plan.reduce((c, [, u]) => c + u.length, 0);
+  let done = 0, tried = 0, next = 0, stopped = false, box, halt, away = 0;
+  const stop = new Promise(r => { halt = r; });
+  const says = () => `${tried} of ${total}. Keep Alcove open until this finishes.`;
+  void dialog({ title: 'Downloading Pictures', text: says(), ok: null, cancel: 'Stop', stay: true, onOpen: f => { box = f; f.querySelector('p').setAttribute('role', 'status'); } }).then(() => { stopped = true; halt(null); });
+  // An iPhone pauses downloads when Alcove is left, which ends them. Those are tried again on return.
+  const left = () => { if (document.hidden) away++; };
+  document.addEventListener('visibilitychange', left);
+  const get = async url => {
+    for (let n = 0; ; n++) {
+      const before = away;
+      try { return await Promise.race([h.postMessage({ url }), stop]); }
+      catch (e) {
+        if (n === 3 || stopped || cipher !== session || before === away && !document.hidden) throw e;
+        while (document.hidden && !stopped && cipher === session) await new Promise(r => setTimeout(r, 250));
+      }
+    }
+  };
   const work = async () => {
-    while (next < plan.length && cipher === session) {
+    while (next < plan.length && cipher === session && !stopped) {
       const [id, urls] = plan[next++], got = new Map();
       for (const url of urls) {
+        if (stopped) break;
         try {
-          const r = await h.postMessage({ url });
+          const r = await get(url);
+          if (stopped && !r) break;
           if (!IMG_TYPES.test(r?.mime) || !r.data) throw Error('Not a picture');
           got.set(url, r);
-        } catch { failed++; }
+        } catch { /* stays a link */ }
         if (cipher !== session) return;
+        tried++; box.querySelector('p').textContent = says();
+        const wait = settings()?.autolock; // downloading isn't being away, but time spent in another app is
+        if (!wait || Date.now() - lastActive <= wait * 60000) lastActive = Date.now();
       }
       if (!got.size) continue;
       if (sel === id) await commitBody();
       const n = items.get(id);
       if (cipher !== session) return;
-      if (!n || n.locked || n.deletedAt) { failed += got.size; continue; }
+      if (!n || n.locked || n.deletedAt) continue;
       // The note may have changed while its pictures were downloading, so the links are found again.
       const { d, links } = pictureLinks(n.html, known), recs = new Map();
       for (const a of links) {
@@ -5028,12 +5177,15 @@ async function downloadPictures(ids, known = null) {
       if (!recs.size) continue;
       n.html = clean(d.body.innerHTML); n.text = htmlText(n.html); save(n); done += recs.size;
       if (sel === id) { loadedId = null; renderEditor(); }
+      if (unsaved > 16e6) await flush();
     }
   };
-  await Promise.all([work(), work(), work(), work()]);
-  if (cipher !== session) return;
+  try { await Promise.all([work(), work(), work(), work()]); }
+  finally { document.removeEventListener('visibilitychange', left); }
+  if (cipher !== session) return null;
+  const cut = stopped; box.close();
   await flush(); renderAll();
-  toast(`${done} picture${done === 1 ? '' : 's'} downloaded.${failed ? ` ${failed} couldn't be downloaded and stay as links.` : ''}`);
+  return { done, left: total - done, stopped: cut };
 }
 
 // ---------- Notesnook import ----------
@@ -5044,14 +5196,15 @@ const IMPORT_APPS = [['Day One', 'Export as JSON (a zip)'], ['Journey', 'Export 
   ['Notesnook', 'Export as Markdown, or a backup without a password'], ['Simplenote', 'Export notes (a zip)'], ['Standard Notes', 'A decrypted backup'], ['Anything else', 'Markdown, HTML or text files']];
 function importNotes() {
   const list = `<div class="implist">${IMPORT_APPS.map(([a, b]) => `<b>${esc(a)}</b><span>${esc(b)}</span>`).join('')}</div>`;
-  dialog({ title: 'Import Notes', text: 'Export your notes from the other app, then choose the file here. Entries keep their original dates, so they show up in the calendar and in Flashback.', html: list + '<label><input type="checkbox" id="vaultImport"> Import Markdown, HTML and text into the vault</label><label class="btn primary wide pick">Choose Files…<input type="file" multiple hidden accept=".md,.markdown,.txt,.html,.htm,.zip,.json,.enex,.csv,.nnbackup,.nnbackupz"></label>', ok: null, cancel: 'Cancel', wide: true, onOpen: f => {
+  dialog({ title: 'Import Notes', text: 'Export your notes from the other app, then choose the file here. Entries keep their original dates, so they show up in the calendar and in Flashback.', html: list + '<label class="chk"><input type="checkbox" id="vaultImport"> Import Markdown, HTML and text into the vault</label>' + (pictureH() ? '<label class="chk"><input type="checkbox" id="netPictures" checked> Download online pictures</label><p class="hint">Alcove contacts the websites your notes link to and keeps the pictures encrypted in your notes. Vault notes keep their links.</p>' : '') + '<label class="btn primary wide pick">Choose Files…<input type="file" multiple hidden accept=".md,.markdown,.txt,.html,.htm,.zip,.json,.enex,.csv,.nnbackup,.nnbackupz"></label>', ok: null, cancel: 'Cancel', wide: true, onOpen: f => {
     const inp = f.querySelector('input[type=file]');
-    inp.onchange = () => { const fl = [...inp.files], secure = f.querySelector('#vaultImport').checked; f.close(); if (fl.length) importFiles(fl, secure); };
+    inp.onchange = () => { const fl = [...inp.files], secure = f.querySelector('#vaultImport').checked, pictures = !!f.querySelector('#netPictures')?.checked; f.close(); if (fl.length) importFiles(fl, secure, pictures); };
   } });
 }
-async function importFiles(fl, secure = false) {
-  toast('Importing…');
+async function importFiles(fl, secure = false, pictures = !!pictureH()) {
+  const busy = toast('Importing…', null, true);
   let r; try { r = await runImport(fl, secure); } catch (e) { console.error(e); if (cipher) renderAll(); return toast(e.message || "That file couldn't be imported."); }
+  finally { busy.remove(); }
   const saved = await flush(); renderAll();
   if (!saved) return toast('Some imported notes are still waiting to save. Keep Alcove open and check storage.');
   if (r.stopped) return toast('Import cancelled. Nothing was added.');
@@ -5064,14 +5217,29 @@ async function importFiles(fl, secure = false) {
   if (!r.notes && warning) return dialog({ title:'Nothing Imported', text:warning, ok:'OK',cancel:null });
   if (!r.notes) return dialog({ title: 'Nothing Imported', text: 'No notes were found in those files. Choose Import Notes again to see which files each app makes.', ok: 'OK', cancel: null });
   const extra = [r.files ? `${r.files} attachment${r.files === 1 ? '' : 's'}` : '', r.notebooks ? `${r.notebooks} notebook${r.notebooks === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
-  const skipped = [r.remote ? `${r.remote} online image or PDF link(s) kept as links. Nothing downloaded.` : '',
-    r.missing ? `${r.missing} attachment reference(s) could not be matched. Check the original export for missing or duplicate files.` : '',
-    r.large ? `${r.large} attachment(s) exceed the ${megabytes(MAX_FILE)} limit and stay in your export.` : '',
-    r.left ? `${r.left} audio or video file(s) left out, as you chose.` : '', warning].filter(Boolean).join(' ');
+  const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
   const where = r.rootTitles.length === 1 ? `“${r.rootTitles[0]}”` : r.rootTitles.length === 2 ? r.rootTitles.map(t => `“${t}”`).join(' and ') : `${r.rootTitles.length} new notebooks`;
-  const v = await dialog({ title: 'Import Finished', text: `Imported ${r.notes} note${r.notes === 1 ? '' : 's'}${extra ? ' with ' + extra : ''} into ${where}. ${skipped}`.trim(), ok: 'Show Notes', cancel: 'Close' });
+  // Pictures come first, so there is one summary at the end and it says what happened.
+  const online = () => pictureH() ? picturePlan(r.pictureNotes, r.pictureURLs) : { plan: [], total: 0 };
+  let done = 0, left = online().total, stopped = false, more = pictures && left > 0, v;
+  do {
+    if (more) {
+      const got = await fetchPictures(online().plan, r.pictureURLs); if (!got) return;
+      done += got.done; left = got.left; stopped = got.stopped; more = false;
+      if (!await flush()) return toast('Some imported notes are still waiting to save. Keep Alcove open and check storage.');
+    }
+    const kept = r.remote - r.pictures + (pictureH() ? 0 : r.pictures);
+    const lines = [`Imported ${count(r.notes, 'note')}${extra ? ' with ' + extra : ''} into ${where}.`,
+      done ? `${count(done, 'online picture')} downloaded.` : '',
+      left ? `${count(left, 'online picture')} ${!pictures && !done ? (left === 1 ? 'stays as a link.' : 'stay as links.') : `${stopped ? (left === 1 ? "wasn't" : "weren't") : "couldn't be"} downloaded and ${left === 1 ? 'stays as a link.' : 'stay as links.'}`}` : '',
+      kept ? `${count(kept, pictureH() ? 'other online picture or PDF' : 'online picture or PDF', pictureH() ? 'other online pictures or PDFs' : 'online pictures or PDFs')} ${kept === 1 ? 'stays as a link.' : 'stay as links.'}` : '',
+      r.large ? `${r.large} attachment(s) exceed the ${megabytes(MAX_FILE)} limit and stay in your export.` : '',
+      r.left ? `${r.left} audio or video file(s) left out, as you chose.` : '', warning].filter(Boolean);
+    const lost = r.lost.length ? `<details class="lost"><summary>${count(r.lost.length, 'attachment')} couldn't be matched</summary><ul>${r.lost.slice(0, 200).map(([note, file, why]) => `<li><b>${esc(note)}</b><span>${esc(file)}: ${why}</span></li>`).join('')}${r.lost.length > 200 ? `<li>and ${r.lost.length - 200} more</li>` : ''}</ul></details>` : '';
+    v = await dialog({ title: 'Import Finished', html: lines.map(l => `<p>${esc(l)}</p>`).join('') + (left ? `<button type="button" class="btn" data-again>${stopped || !pictures && !done ? 'Download Pictures' : 'Try Again'}</button>` : '') + lost, ok: 'Show Notes', cancel: 'Close',
+      onOpen: f => { const b = f.querySelector('[data-again]'); if (b) b.onclick = () => { more = true; f.close(); }; } });
+  } while (more);
   if (v && r.root) { uiState().sideTab = 'notebooks'; setOpen(r.root, true); await go({ kind: 'notebook', id: r.root }); }
-  if (r.pictureNotes?.length && pictureH()) await downloadPictures(r.pictureNotes, r.pictureURLs);
 }
 const isZip = u8 => u8.length > 4 && u8[0] === 0x50 && u8[1] === 0x4b && u8[2] === 0x03 && u8[3] === 0x04;
 async function inflateRaw(raw, size) {
@@ -5094,11 +5262,11 @@ const BIG_IMPORT = 150 * 1024 * 1024, MAX_TEXT = 512 * 1024 * 1024;
 const megabytes = n => n >= 1e9 ? (n / 1073741824).toFixed(1) + ' GB' : Math.round(n / 1048576) + ' MB';
 const tooBig = e => e.big || e.size > MAX_FILE;
 // Attachments are encrypted and saved one at a time, so an import can be any size. A large one says how much room it takes first:
-// sealed records are stored as text, about 1.8 times the size of the file, and iCloud keeps one copy for sync and one for snapshots.
+// sealed records are stored as text, about 1.8 times the size of the file, and a little more again in iCloud.
 async function askMedia(media, av) {
   if (media <= BIG_IMPORT) return 'all';
   const cloud = syncH() ? (await syncStatus())?.cloudEnabled : false;
-  const room = n => `about ${megabytes(n * 1.8)} on each device${cloud ? ` and ${megabytes(n * 4.2)} in iCloud` : ''}`;
+  const room = n => `about ${megabytes(n * 1.8)} on each device${cloud ? ` and ${megabytes(n * 2.4)} in iCloud` : ''}`;
   const v = await dialog({ title: 'Large Import', text: `This export has ${megabytes(media)} of attachments. Encrypted, they take ${room(media)}.${av ? ` Audio and video are ${megabytes(av)} of that. Without them it's ${room(media - av)}.` : ''} Keep Alcove open until the import finishes.`,
     fields: !av ? [] : [{ id: 'media', label: 'Bring In', type: 'select', value: 'all', options: [{ value: 'all', label: 'Everything, with audio and video' }, { value: 'noav', label: 'Pictures and documents' }] }], ok: 'Import' });
   return v ? v.media || 'all' : null;
@@ -5469,7 +5637,7 @@ async function importEntries(entries,batch,secure = false) {
     }
   }
   r.remote = r.missing = r.large = r.left = r.duplicates = r.revisions = r.cancelled = r.secured = 0;
-  r.pictureURLs = new Set(); r.pictureNotes = [];
+  r.pictures = 0; r.lost = []; r.pictureURLs = new Set(); r.pictureNotes = [];
   const nbCache = new Map();
   // Each app's notes go into their own notebook, such as “Imported from Day One”.
   const roots = new Map();
@@ -5513,6 +5681,11 @@ async function importEntries(entries,batch,secure = false) {
       return owner.staged.get(entry);
     }
     return fileOf(matches[0]);
+  };
+  // Whether a file couldn't be matched because several in the same export share its name.
+  const twins = (base, src, owner) => {
+    let path = String(src).split(/[?#]/)[0]; try { path = decodeURIComponent(path); } catch { /* literal percent */ }
+    return (byName.get(canonical(path).split('/').pop()) || []).filter(e => e.source === owner.source).length > 1;
   };
   const addNote = (o, html, nbId, sealed = null) => {
     html = clean(nnChecklists(html));
@@ -5746,15 +5919,15 @@ async function importEntries(entries,batch,secure = false) {
     if (parts[0] === 'Notes' && e.zip && entries.some(x => /^assets\//.test(x.path))) parts.shift();
     let dirs = parts.filter(d => !SKIPDIR.test(d) && !/\.(textbundle|textpack|bearnote)$/i.test(d));
     if (e.zip && dirs.length && soleFolder(e.zip) === parts[0]) dirs = dirs.slice(1);
-    e.files = []; e.links = []; e.staged = new Map();
+    e.files = []; e.links = []; e.staged = new Map(); e.lost = []; e.online = new Set(); e.kept = 0;
     const stem = stemOver || file.replace(/\.[^.]+$/, ''), src = e.page?.html ?? td.decode(e.u8);
     const media = (label, raw, image) => {
       const src = String(raw || '').trim();
       const pdf = /\.pdf(?:[?#]|$)/i.test(src);
       if (!image && !pdf && !/^data:application\/octet-stream;base64,/i.test(src) && !/^(?:\.\.\/)*assets\//i.test(src) && !/^data:application\/pdf;base64,/i.test(src) && !/\.(png|jpe?g|gif|webp|avif|bmp|zip|csv|docx?|xlsx?|pptx?|tiff?|heic|m4a|mp3|wav|aac|ogg|opus|flac|aiff?|caf|amr|mp4|m4v|mov|webm|mkv|avi)(?:[?#]|$)/i.test(src)) return null;
       if (/^https?:\/\//i.test(src)) {
-        if (image || pdf) r.remote++;
-        if (image && /^https:/i.test(src)) { r.pictureURLs.add(src); e.pictures = true; }
+        if (image && /^https:/i.test(src) && !e.protected) { r.pictureURLs.add(src); e.online.add(src); }
+        else if (image || pdf) e.kept++;
         return `<a href="${esc(src)}">${esc(label || (pdf ? 'Open PDF' : 'Open image'))}</a>`;
       }
       const before = r.large, leftBefore = r.left;
@@ -5778,7 +5951,7 @@ async function importEntries(entries,batch,secure = false) {
       } else f = fileFromPath(base, src, e);
       if (f) return fileTag(f);
       const why = r.left > leftBefore ? ' (left out of import)' : r.large > before ? ` (over ${megabytes(MAX_FILE)})` : ' (file missing)';
-      if (why === ' (file missing)') r.missing++;
+      if (why === ' (file missing)') e.lost.push([/^data:/i.test(src) ? label || 'Attachment' : src || label || 'Attachment', data ? "its contents can't be read" : twins(base, src, e) ? 'more than one file has this name' : 'not in the export']);
       return esc((label || 'Attachment') + why);
     };
     const imgFor = (label, src) => media(label, src, true);
@@ -5830,7 +6003,9 @@ async function importEntries(entries,batch,secure = false) {
     r.files += files.length;
     fingerprints.add(importKey);
     const added = addNote(o, html, dirs.length ? nbForDirs(dirs, stemOver ? 'Bear' : '') : rootNb(stemOver ? 'Bear' : ''),fields);
-    if (e.pictures && !e.protected) r.pictureNotes.push(added.id);
+    if (e.online.size) r.pictureNotes.push(added.id);
+    r.pictures += e.online.size; r.remote += e.online.size + e.kept; r.missing += e.lost.length;
+    for (const x of e.lost) r.lost.push([e.protected ? 'A note in the vault' : added.title, ...x]);
     madeFrom.push([canonical(e.path).replace(/\.[^.\/]+$/, ''), added.id]);
     e.files = []; e.staged.clear();
   }

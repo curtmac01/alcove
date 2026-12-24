@@ -20,7 +20,7 @@ PIC = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY4
 PARTS = sys.argv[1:] or ['mac', 'phone', 'large', 'file', 'pictures']
 SHOTS = os.environ.get('SHOTS')
 API = '''
-window.qa = {items, all, notes, save, renderAll, go, blankNote, flush, runImport, importFiles, filtered,
+window.qa = {items, all, notes, save, renderAll, go, blankNote, flush, runImport, importFiles, importNotes, lock, filtered,
   picking: () => picking, sel: () => sel, C, tagByName, startPicking,
   // A file near the size limit is encrypted, saved, dropped from memory, read back and compared.
   // Records are kept as text here, as the apps' SQLite store does. Browsers cap one IndexedDB record at about 128 MB.
@@ -244,31 +244,112 @@ with sync_playwright() as pw:
         p.close()
         print('ok 96 MB file')
 
-    # Linked pictures: nothing without agreement, then only pictures are kept and failures stay as links.
+    # Linked pictures: downloaded with the import unless switched off. Only pictures are kept and failures stay as links.
     def pictures():
-        p = start()
-        p.evaluate('''pic => { window.asked = []; window.webkit = {messageHandlers:{folioFetch:{postMessage: async ({url}) => {
-            asked.push(url); if (url.includes('fail')) throw Error('no'); return {mime: url.includes('page') ? 'text/html' : 'image/png', data: pic}; }}}}; }''', PIC)
-        p.evaluate("document.body.insertAdjacentHTML('beforeend','<input type=file id=fx>')")
-        md = {f'B/Book {i}.md': f'![rw-book-cover](https://covers.example/{x})\n\n[site](https://example.org/about)' for i, x in enumerate(['one', 'two.jpg', 'fail.png', 'page'])}
-        p.set_input_files('#fx', dict(name='r.zip', mimeType='application/zip', buffer=archive(md)))
-        p.evaluate("void qa.importFiles(document.querySelector('#fx').files)")
-        p.click('.dlg .btn.primary')
-        p.wait_for_selector('text=Download 4 Pictures?')
-        assert p.evaluate('asked.length') == 0
-        p.click('.dlg [data-x]')
-        assert p.evaluate('asked.length') == 0
-        p.click('[data-tab=notebooks]')
-        p.click('#pickb') if p.locator('#pickb').count() else p.evaluate("qa.go({kind:'notes'}).then(() => qa.startPicking())")
-        p.evaluate("qa.go({kind:'notes'})")
-        p.click('[data-pick=all]')
-        p.click('[data-pick=pictures]')
-        p.click('.dlg .btn.primary')
-        p.wait_for_selector("text=2 pictures downloaded")
-        r = p.evaluate("[asked.length, qa.all('file').length, qa.notes().filter(n => /<img data-file/.test(n.html)).length, qa.notes().filter(n => n.html.includes('href=\"https://covers')).length, qa.notes().filter(n => n.html.includes('example.org/about')).length]")
-        assert r == [4, 2, 2, 2, 4], r
-        p.close()
-        print('ok online pictures')
+        bring = "document.querySelector('.dlg input[type=file]')"
+        left = "qa.notes().filter(n => n.html.includes('href=\"https://covers')).length"
+        for phone in (False, True):
+            p = start(phone=phone) if phone else start()
+            p.evaluate("""pic => { window.asked = []; window.mode = ''; window.waiting = []; window.webkit = {messageHandlers:{folioFetch:{postMessage: async ({url}) => {
+                asked.push(url); if (mode === 'hold') await new Promise((yes, no) => waiting.push({yes, no}));
+                if (url.includes('fail') && mode !== 'fixed') throw Error('no'); return {mime: url.includes('page') ? 'text/html' : 'image/png', data: pic}; }}}}; }""", PIC)
+
+            def run(tag, md, on=True):
+                p.evaluate('qa.importNotes()')
+                assert p.is_checked('#netPictures')
+                if not on:
+                    p.uncheck('#netPictures')
+                p.set_input_files('.dlg input[type=file]', dict(name=tag + '.zip', mimeType='application/zip', buffer=archive(md)))
+            books = lambda tag, names: {f'{tag}/{tag} {i}.md': f'![rw-book-cover](https://covers.example/{tag}/{x})\n\n[site](https://example.org/about)' for i, x in enumerate(names)}
+            text = lambda: p.inner_text('.dlg')
+
+            # On: one summary at the end, the reason for each file that wasn't found, and another try for failures.
+            md = books('On', ['one', 'two.jpg', 'fail.png', 'page'])
+            md.update({'On/Files.md': '![[gone.png]]\n\n![](same.png)\n\n[paper](https://example.org/a.pdf)', 'On/a/same.png': b'1', 'On/b/same.png': b'2'})
+            run('on', md)
+            p.wait_for_selector('text=Import Finished')
+            t = text()
+            assert '2 online pictures downloaded.' in t and "2 online pictures couldn't be downloaded and stay as links." in t and '1 other online picture or PDF stays as a link.' in t, t
+            assert not p.locator('.toast', has_text='Importing').count()
+            assert 'Nothing downloaded' not in t and "2 attachments couldn't be matched" in t, t
+            p.click('.lost summary')
+            t = text()
+            assert 'gone.png: not in the export' in t and 'same.png: more than one file has this name' in t and 'Files' in t, t
+            assert p.evaluate("(() => { const d = document.querySelector('.dlg'); return d.scrollWidth <= d.clientWidth; })()")
+            r = p.evaluate("[asked.length, qa.all('file').length, qa.notes().filter(n => /<img data-file/.test(n.html)).length, " + left + ", qa.notes().filter(n => n.html.includes('example.org/about')).length]")
+            assert r == [4, 2, 2, 2, 4], r
+            if os.environ.get('SHOTS'):
+                p.screenshot(path=os.environ['SHOTS'] + ('/phone' if phone else '/mac') + '-done.png')
+            p.evaluate("mode = 'fixed'")
+            p.click('[data-again]')
+            p.wait_for_selector('text=3 online pictures downloaded.')
+            assert "1 online picture couldn't be downloaded and stays as a link." in text(), text()
+            assert p.evaluate('asked.length') == 6
+            p.click('.dlg [data-x]')
+
+            # Off: no site is contacted, and it can still be done from the summary.
+            p.evaluate("mode = ''; asked.length = 0")
+            run('off', books('Off', ['a', 'b']), on=False)
+            p.wait_for_selector('text=Import Finished')
+            assert '2 online pictures stay as links.' in text() and p.evaluate('asked.length') == 0, text()
+            p.click('[data-again]')
+            p.wait_for_selector('text=2 online pictures downloaded.')
+            assert not p.locator('[data-again]').count()
+            p.click('.dlg [data-x]')
+
+            # Stop: Escape and a tap outside don't stop it, the button does, and what's left can be continued.
+            p.evaluate("mode = 'hold'; asked.length = 0")
+            run('stop', books('Stop', list('abcdef')))
+            p.wait_for_selector('text=0 of 6')
+            until(p, 'waiting.length === 4')
+            p.keyboard.press('Escape')
+            p.mouse.click(5, 5)
+            assert p.locator('text=Downloading Pictures').count() == 1
+            p.evaluate('waiting.shift().yes()')
+            p.wait_for_selector('text=1 of 6')
+            if os.environ.get('SHOTS'):
+                p.screenshot(path=os.environ['SHOTS'] + ('/phone' if phone else '/mac') + '-progress.png')
+            p.click('.dlg [data-x]')
+            p.wait_for_selector("text=5 online pictures weren't downloaded and stay as links.")
+            p.evaluate("mode = ''")
+            p.click('[data-again]')
+            p.wait_for_selector('text=6 online pictures downloaded.')
+            p.click('.dlg [data-x]')
+
+            # Leaving the app ends a download on an iPhone. It's tried again on return.
+            p.evaluate("mode = 'hold'; waiting.length = 0; asked.length = 0; window.away = false; Object.defineProperty(document, 'hidden', {configurable:true, get: () => away})")
+            run('away', books('Away', ['a']))
+            until(p, 'waiting.length === 1')
+            p.evaluate("away = true; document.dispatchEvent(new Event('visibilitychange')); waiting.shift().no(Error('lost'))")
+            p.wait_for_timeout(400)
+            assert p.evaluate('asked.length') == 1
+            p.evaluate("mode = ''; away = false; document.dispatchEvent(new Event('visibilitychange'))")
+            p.wait_for_selector('text=1 online picture downloaded.')
+            assert p.evaluate('asked.length') == 2
+            p.click('.dlg [data-x]')
+
+            if not phone:
+                # Later, from the selection bar.
+                run('later', books('Later', ['a', 'b']), on=False)
+                p.wait_for_selector('text=Import Finished')
+                p.click('.dlg [data-x]')
+                p.evaluate("qa.go({kind:'notes'}).then(() => qa.startPicking())")
+                p.click('[data-pick=all]')
+                p.click('[data-pick=pictures]')
+                p.wait_for_selector('text=Download 3 Pictures?')
+                p.click('.dlg .btn.primary')
+                p.wait_for_selector("text=2 pictures downloaded. 1 couldn't be downloaded")
+
+            # Locking part way leaves the note with its link and no summary behind the lock screen.
+            p.evaluate("mode = 'hold'; waiting.length = 0")
+            run('lock', books('Lock', ['a']))
+            until(p, 'waiting.length === 1')
+            p.evaluate('qa.lock(true)')
+            p.evaluate('waiting.shift().yes()')
+            p.wait_for_timeout(300)
+            assert not p.locator('.dlg').count()
+            p.close()
+            print('ok online pictures', 'on the phone' if phone else 'on the Mac')
 
     for part in PARTS:
         dict(mac=mac, phone=phone, large=large, file=file, pictures=pictures)[part]()

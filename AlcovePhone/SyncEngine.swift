@@ -96,10 +96,12 @@ final class SyncEngine {
         out["cloudEnabled"] = defaults.string(forKey: Self.libraryKey) != nil
         out["cloudSetup"] = true
         out["cloudPending"] = (try? db.getMeta("cloud.pending")) == "true"
+        if cloudAccount != nil { out["folder"] = "iCloud Drive/Alcove" }
         #endif
-        if let root = root { out["folder"] = SyncEngine.displayPath(SyncEngine.syncFolder(in: root)) }
+        if let root = root, out["folder"] == nil { out["folder"] = SyncEngine.displayPath(SyncEngine.syncFolder(in: root)) }
         if let d = lastSync { out["last"] = Int64(d.timeIntervalSince1970 * 1000) }
         if let e = lastError { out["error"] = e }
+        if root != nil, let n = try? db.waiting() { out["waiting"] = n }
         if skipped > 0 { out["skipped"] = skipped }
         return out
     }
@@ -266,7 +268,6 @@ final class SyncEngine {
                         if prior != times {
                             try self.writeJSON(auth.seal(["times": times], scope: "inventory"), to: index)
                         }
-                        try self.snapshot(picked, auth: auth, identity: identity)
                     }
                 }
                 #endif
@@ -295,7 +296,7 @@ final class SyncEngine {
         let scoped = picked.startAccessingSecurityScopedResource()
         defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
         let fm = FileManager.default
-        let folder = SyncEngine.syncFolder(in: picked)
+        let folder = identity == nil ? SyncEngine.syncFolder(in: picked) : picked
         let records = folder.appendingPathComponent("records", isDirectory: true)
         try fm.createDirectory(at: records, withIntermediateDirectories: true)
         let marker = folder.appendingPathComponent("alcove-sync.json")

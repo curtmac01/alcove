@@ -106,18 +106,18 @@ with sync_playwright() as p:
         t = setup('unavailable', True)
         t.evaluate('window.online=false')
         t.click('#go')
-        t.wait_for_selector('#cloudNotice')
+        t.wait_for_selector('#cloudNotice:text("Offline")', state='attached')
         assert t.evaluate('calls') == ['cloudProbe']
         t.evaluate("flag=>{window.collision=flag; window.online=true;dispatchEvent(new Event('online'))}", collision)
         t.wait_for_function("calls.includes('cloudEnroll')")
         if collision:
-            t.wait_for_selector('#cloudNotice:text("Another iCloud library")')
+            t.wait_for_selector('#cloudNotice[title*="Another iCloud library"]', state='attached')
             assert not t.evaluate('local.on') and t.input_value('#title') == 'A Private Place to Think'
         else:
             t.wait_for_function('local.on')
-            t.wait_for_selector('#cloudNotice',state='hidden')
+            t.wait_for_selector('#cloudNotice[hidden]',state='attached')
         t.evaluate("window.online=false;dispatchEvent(new Event('offline'))")
-        t.click('#cloudNotice')
+        t.evaluate("document.querySelector('#cloudNotice').click()")
         t.click('#s_syncoff')
         t.click('.dlg .primary')
         t.wait_for_function("calls.includes('off')")

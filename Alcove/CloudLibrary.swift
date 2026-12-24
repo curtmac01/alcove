@@ -54,14 +54,17 @@ extension SyncEngine {
                 ids.insert(id)
             }
         }
+        // Libraries live in Database. Before build 9 they were directly in Documents.
         let documents = base.appendingPathComponent("Documents", isDirectory: true)
-        do {
-            for entry in try FileManager.default.contentsOfDirectory(atPath: documents.path) {
-                let id = entry.hasPrefix(".") && entry.hasSuffix(".icloud") ? String(entry.dropFirst().dropLast(7)) : entry
-                if id.count == 64 && id.allSatisfy({ $0.isHexDigit }) { ids.insert(id) }
+        for place in [documents, documents.appendingPathComponent("Database", isDirectory: true)] {
+            do {
+                for entry in try FileManager.default.contentsOfDirectory(atPath: place.path) {
+                    let id = entry.hasPrefix(".") && entry.hasSuffix(".icloud") ? String(entry.dropFirst().dropLast(7)) : entry
+                    if id.count == 64 && id.allSatisfy({ $0.isHexDigit }) { ids.insert(id) }
+                }
+            } catch CocoaError.fileReadNoSuchFile {
+                // iCloud creates these lazily for a new container.
             }
-        } catch CocoaError.fileReadNoSuchFile {
-            // iCloud creates Documents lazily for a new container.
         }
         return ids
     }
@@ -141,12 +144,46 @@ extension SyncEngine {
         return keys[0]
     }
 
+    /// iCloud Drive shows Documents as a folder named Alcove:
+    ///
+    ///   Alcove/Database/<library>/   the encrypted database, one sealed file per record
+    ///   Alcove/Backups/              one encrypted file per backup, with attachments shared between them
+    ///
+    /// Before build 9 a library was in <library>/Alcove. It's moved the first time a newer build connects.
+    private func libraryFolder(_ base: URL, _ id: String) throws -> URL {
+        let documents = base.appendingPathComponent("Documents", isDirectory: true)
+        let folder = documents.appendingPathComponent("Database/\(id)", isDirectory: true)
+        let old = documents.appendingPathComponent("\(id)/Alcove", isDirectory: true)
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: folder.path), Self.exists(old.appendingPathComponent("keyring.json")) {
+            try fm.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+            var problem: NSError?
+            var failure: Error?
+            NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: old, options: .forMoving, writingItemAt: folder, options: .forReplacing, error: &problem) { from, to in
+                do { try fm.moveItem(at: from, to: to) } catch { failure = error }
+            }
+            if let e = problem ?? failure { throw e }
+            // Only an empty folder is removed.
+            let parent = old.deletingLastPathComponent()
+            if (try? fm.contentsOfDirectory(atPath: parent.path))?.isEmpty == true { try? fm.removeItem(at: parent) }
+        }
+        return folder
+    }
+
+    private func backupsFolder(_ library: URL) -> URL {
+        library.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Backups", isDirectory: true)
+    }
+
+    /// The copy made before combining, kept for 30 days next to the database.
+    private var beforeCombining: URL { db.url.deletingLastPathComponent().appendingPathComponent("before-combining.sqlite") }
+
     func connectCloud(_ body: [String: Any], reply: @escaping (Any?, String?) -> Void) {
         guard root == nil, !cloudBusy, !running else { reply(nil, "Sync is already active."); return }
         pendingBatch = nil
         cloudBusy = true
         let restoring = body["op"] as? String == "cloudRestore"
         let resume = body["op"] as? String == "cloudResume"
+        let joining = body["op"] as? String == "cloudJoin" // open the iCloud library so this device's notes can be added
         let supplied = (body["key"] as? String).flatMap { Data(base64Encoded: $0) }
         let automatic = body["automatic"] as? Bool == true
         let finish: (Any?, String?) -> Void = { value, error in
@@ -172,9 +209,13 @@ extension SyncEngine {
                     }
                     if !resume {
                         let visible = try self.visibleLibraries(base)
-                        if restoring {
+                        if restoring || joining {
                             guard visible.count == 1 else { throw self.cloudError("Waiting for a single iCloud library.") }
                         } else if let supplied = supplied, !visible.isSubset(of: [self.libraryID(supplied)]) {
+                            if visible.count == 1, !automatic {
+                                DispatchQueue.main.async { finish(["other": true], nil) } // the page offers to combine them
+                                return
+                            }
                             throw self.cloudError("Another iCloud library was found. Your local notes are separate. Export a backup before changing devices.")
                         }
                     }
@@ -185,20 +226,21 @@ extension SyncEngine {
                         }
                     }
                     try self.checkAccount(saved)
-                    let key = try self.recoveryKey(enroll: restoring || resume ? nil : supplied, expected: resume ? self.defaults.string(forKey: Self.libraryKey) : nil)
+                    let key = try self.recoveryKey(enroll: restoring || resume || joining ? nil : supplied, expected: resume ? self.defaults.string(forKey: Self.libraryKey) : nil)
                     let id = self.libraryID(key)
-                    if !restoring && (key != supplied || (resume && self.defaults.string(forKey: Self.libraryKey) != id)) {
+                    if joining && key == supplied { throw self.cloudError("These notes already belong to this iCloud library. Choose Connect again.") }
+                    if !restoring && !joining && (key != supplied || (resume && self.defaults.string(forKey: Self.libraryKey) != id)) {
                         throw self.cloudError("This device and iCloud have different keys. Sync paused.")
                     }
-                    let url = base.appendingPathComponent("Documents/\(id)/Alcove", isDirectory: true)
+                    let url = try self.libraryFolder(base, id)
                     let ringURL = url.appendingPathComponent("keyring.json")
                     let auth = CloudAuth(key)
                     try self.checkAccount(saved)
-                    if restoring {
+                    if restoring || joining {
                         let batch = try self.recoveryBatch(url, auth: auth)
                         try self.checkAccount(saved)
                         DispatchQueue.main.async {
-                            self.defaults.set(true, forKey: Self.restorePending)
+                            if restoring { self.defaults.set(true, forKey: Self.restorePending) }
                             self.pendingBatch = (batch, saved, id)
                             // Only ids here. The page asks for the sealed records a few megabytes at a time (cloudRecords).
                             finish(["key": key.base64EncodedString(), "ring": batch.ring,
@@ -238,11 +280,14 @@ extension SyncEngine {
                 } catch { DispatchQueue.main.async { finish(nil, error.localizedDescription) } }
             }
         }
-        if restoring {
+        if let made = (try? FileManager.default.attributesOfItem(atPath: beforeCombining.path))?[.creationDate] as? Date, Date().timeIntervalSince(made) > 30 * 86400 {
+            try? FileManager.default.removeItem(at: beforeCombining)
+        }
+        if restoring || joining {
             let context = LAContext()
-            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Recover your encrypted Alcove notes") { ok, _ in
+            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: restoring ? "Recover your encrypted Alcove notes" : "Combine your Alcove notes") { ok, _ in
                 DispatchQueue.main.async {
-                    if ok { work() } else { finish(nil, "Recovery cancelled.") }
+                    if ok { work() } else { finish(nil, restoring ? "Recovery cancelled." : "Cancelled. Nothing was changed.") }
                 }
             }
         } else { work() }
@@ -282,17 +327,19 @@ extension SyncEngine {
         if let f = failure { throw f }
     }
 
-    /// One snapshot a day, seven kept. Notes go in the day's own file. A large sealed record is written once, named by
-    /// the SHA-256 of its ciphertext, and each day only lists that name inside its authenticated file. An interrupted
-    /// snapshot carries on where it stopped, because the day's file is written last.
-    private func snapshot(_ folder: URL, auth: CloudAuth, identity: Data) throws {
-        let day = Int(Date().timeIntervalSince1970 / 86400)
-        let dir = folder.appendingPathComponent("Snapshots", isDirectory: true)
-        let files = dir.appendingPathComponent("Files", isDirectory: true)
-        let fm = FileManager.default
-        try fm.createDirectory(at: files, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent("\(day).json")
-        guard !Self.exists(url) else { return }
+    private static func backupName(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return "Alcove " + f.string(from: date)
+    }
+
+    /// Writes one backup. Notes go in the backup's own file. A large sealed record is written once, named by the
+    /// SHA-256 of its ciphertext, and each backup only lists that name inside its authenticated file. The backup's
+    /// file is written last, so an interrupted one never looks complete. Alcove never removes a backup itself.
+    private func backup(to dir: URL, auth: CloudAuth, identity: Data, date: Date = Date()) throws -> String {
+        let files = dir.appendingPathComponent("Attachments", isDirectory: true)
+        try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         var items: [Any] = []
         var shared: [[String: String]] = []
         for id in try db.recordIDs() {
@@ -312,74 +359,91 @@ extension SyncEngine {
                 shared.append(["id": id, "h": name])
             }
         }
-        guard !items.isEmpty || !shared.isEmpty else { return }
+        guard !items.isEmpty || !shared.isEmpty else { throw cloudError("There are no notes to back up.") }
         try checkAccount(identity)
-        try writeJSON(auth.seal(["v": 2, "items": items, "shared": shared], scope: "snapshot/\(day)"), to: url)
-        for old in Set(try snapshotDays(dir)).sorted(by: >).dropFirst(7) where old < day {
-            try fm.removeItem(at: dir.appendingPathComponent("\(old).json"))
-        }
-        // Tidying never fails a sync: anything uncertain keeps every shared file until another day.
+        let name = Self.backupName(date)
+        let time = Int64(date.timeIntervalSince1970 * 1000)
+        try writeJSON(auth.seal(["v": 2, "time": time, "items": items, "shared": shared], scope: "backup"), to: dir.appendingPathComponent(name + ".alcove"))
+        // Tidying never fails a backup: anything uncertain keeps every shared file until another time.
         try? pruneShared(dir, files: files, auth: auth)
+        return name
     }
 
-    /// Removes shared records that no kept snapshot lists. Every kept day must be readable first, and a new file is
-    /// left for two days, in case another device wrote it for a snapshot that hasn't arrived here yet.
+    /// Removes attachments that no remaining backup lists, for when someone deletes a backup. Every backup must be
+    /// readable first, and a new file is left for two days, in case another device wrote it for a backup that hasn't
+    /// arrived here yet.
     private func pruneShared(_ dir: URL, files: URL, auth: CloudAuth) throws {
         let fm = FileManager.default
         var used = Set<String>()
-        for day in Set(try snapshotDays(dir)) {
+        for name in try names(dir, ".alcove") {
             try autoreleasepool {
-                let url = dir.appendingPathComponent("\(day).json")
+                let url = dir.appendingPathComponent(name + ".alcove")
                 let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-                guard size < 200 * 1024 * 1024 else { throw cloudError("A snapshot is too large to check.") }
-                let snapshot = try auth.open(readJSON(url), scope: "snapshot/\(day)")
-                for row in snapshot["shared"] as? [[String: String]] ?? [] { if let h = row["h"] { used.insert(h) } }
+                guard size < 200 * 1024 * 1024 else { throw cloudError("A backup is too large to check.") }
+                let backup = try auth.open(readJSON(url), scope: "backup")
+                for row in backup["shared"] as? [[String: String]] ?? [] { if let h = row["h"] { used.insert(h) } }
             }
         }
-        for url in try fm.contentsOfDirectory(at: files, includingPropertiesForKeys: [.contentModificationDateKey], options: []) {
-            var name = url.lastPathComponent
-            if name.hasPrefix("."), name.hasSuffix(".icloud") { name = String(name.dropFirst().dropLast(7)) }
-            guard name.hasSuffix(".rec"), !used.contains(String(name.dropLast(4))),
-                  let changed = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+        for name in try names(files, ".rec") where !used.contains(name) {
+            let url = files.appendingPathComponent(name + ".rec")
+            guard let changed = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                   Date().timeIntervalSince(changed) > 2 * 86400 else { continue }
-            try fm.removeItem(at: files.appendingPathComponent(name))
+            try fm.removeItem(at: url)
         }
     }
-}
 
-extension SyncEngine {
-    private func snapshotDays(_ dir: URL) throws -> [Int] {
-        try FileManager.default.contentsOfDirectory(atPath: dir.path).compactMap { name -> Int? in
-            let clean = name.hasPrefix(".") && name.hasSuffix(".icloud") ? String(name.dropFirst().dropLast(7)) : name
-            guard clean.hasSuffix(".json"), let day = Int(clean.dropLast(5)), clean == "\(day).json" else { return nil }
-            return day
+    /// Names in a folder without their ending, including files iCloud hasn't downloaded yet.
+    private func names(_ dir: URL, _ ending: String) throws -> [String] {
+        guard FileManager.default.fileExists(atPath: dir.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(atPath: dir.path).compactMap { entry -> String? in
+            let clean = entry.hasPrefix(".") && entry.hasSuffix(".icloud") ? String(entry.dropFirst().dropLast(7)) : entry
+            return clean.hasSuffix(ending) && !clean.hasPrefix(".") ? String(clean.dropLast(ending.count)) : nil
         }.sorted(by: >)
     }
 
+    func cloudBackup(reply: @escaping (Any?, String?) -> Void) {
+        guard let url = root, let saved = cloudAccount else { reply(nil, "Connect iCloud first."); return }
+        queue.async {
+            let result = Result { try self.backup(to: self.backupsFolder(url), auth: self.cloudAuth(url, saved), identity: saved) }
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let name): reply(name, nil)
+                case .failure(let error): reply(nil, error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// Lists backups, opens one, or reads one of its attachments. Daily snapshots made by older builds are still
+    /// listed, as "daily/<day>", until someone deletes them.
     func cloudHistory(_ body: [String: Any], reply: @escaping (Any?, String?) -> Void) {
         guard let url = root, let saved = cloudAccount else { reply(nil, "Connect iCloud first."); return }
         queue.async {
             do {
                 try self.checkAccount(saved)
-                let dir = url.appendingPathComponent("Snapshots", isDirectory: true)
-                let days = try self.snapshotDays(dir)
-                if let day = body["day"] as? Int, days.contains(day) {
-                    let auth = try self.cloudAuth(url, saved)
-                    if let name = body["file"] as? String {
-                        // One shared record. Its name came from the authenticated snapshot, and must match its contents.
-                        guard name.count == 64, name.allSatisfy({ $0.isHexDigit }) else { throw self.cloudError("Unknown snapshot file.") }
-                        let bytes = try self.readData(dir.appendingPathComponent("Files/\(name).rec"))
-                        guard Self.hex(bytes) == name, let record = String(data: bytes, encoding: .utf8) else {
-                            throw self.cloudError("Unverified snapshot file.")
-                        }
-                        DispatchQueue.main.async { reply(record, nil) }
-                        return
-                    }
-                    let snapshot = try auth.open(self.readJSON(dir.appendingPathComponent("\(day).json")), scope: "snapshot/\(day)")
-                    DispatchQueue.main.async { reply(snapshot, nil) }
-                } else {
-                    DispatchQueue.main.async { reply(days, nil) }
+                let backups = self.backupsFolder(url)
+                let daily = url.appendingPathComponent("Snapshots", isDirectory: true)
+                let list = try self.names(backups, ".alcove") + self.names(daily, ".json").filter { Int($0) != nil }.map { "daily/" + $0 }
+                guard let name = body["name"] as? String else {
+                    DispatchQueue.main.async { reply(list, nil) }
+                    return
                 }
+                guard list.contains(name) else { throw self.cloudError("That backup is no longer in iCloud Drive.") }
+                let auth = try self.cloudAuth(url, saved)
+                let day = name.hasPrefix("daily/") ? String(name.dropFirst(6)) : nil
+                if let file = body["file"] as? String {
+                    // One shared record. Its name came from the authenticated backup, and must match its contents.
+                    guard file.count == 64, file.allSatisfy({ $0.isHexDigit }) else { throw self.cloudError("Unknown backup file.") }
+                    let bytes = try self.readData((day == nil ? backups.appendingPathComponent("Attachments") : daily.appendingPathComponent("Files")).appendingPathComponent(file + ".rec"))
+                    guard Self.hex(bytes) == file, let record = String(data: bytes, encoding: .utf8) else {
+                        throw self.cloudError("Unverified backup file.")
+                    }
+                    DispatchQueue.main.async { reply(record, nil) }
+                    return
+                }
+                let backup = try day.map { try auth.open(self.readJSON(daily.appendingPathComponent($0 + ".json")), scope: "snapshot/" + $0) }
+                    ?? auth.open(self.readJSON(backups.appendingPathComponent(name + ".alcove")), scope: "backup")
+                DispatchQueue.main.async { reply(backup, nil) }
             } catch { DispatchQueue.main.async { reply(nil, error.localizedDescription) } }
         }
     }
@@ -432,7 +496,7 @@ extension SyncEngine {
     }
     private func cloudAuth(_ folder: URL, _ identity: Data) throws -> CloudAuth {
         try checkAccount(identity)
-        let id = folder.deletingLastPathComponent().lastPathComponent
+        let id = folder.lastPathComponent
         let key = try recoveryKey(enroll: nil, expected: id)
         guard id == libraryID(key) else { throw cloudError("Library changed. Sync paused.") }
         // Two offline devices can each have seen an empty container. Pause both
@@ -501,11 +565,12 @@ extension SyncEngine {
 
     func commitRecovery(_ body: [String: Any], reply: @escaping (Any?, String?) -> Void) {
         guard let (batch, saved, id) = pendingBatch, body["token"] as? String == batch.token,
-              root == nil, !cloudBusy, !running, DeviceKey().isStored else {
+              root == nil, !cloudBusy, !running, DeviceKey().isStored else { // the page saves a key first, for either kind
             reply(nil, "Recovery expired. Try again."); return
         }
         pendingBatch = nil
         cloudBusy = true
+        let unlock = body["unlock"] as? String, staged = body["staged"] as? Int
         queue.async {
             let result = Result {
                 try self.checkAccount(saved)
@@ -517,12 +582,23 @@ extension SyncEngine {
                     throw self.cloudError("Recovery was not fully checked. Try again.")
                 }
                 // Records are read again one at a time, and each must be exactly what the page checked.
-                try self.db.restoreCloud(ring: batch.ring, time: batch.time, ids: batch.ids) { id in
+                let read = { (id: String) throws -> (record: String, time: Int64)? in
                     let record = try self.recoveryRecord(id, batch, auth: auth)
                     guard let known = batch.seen[id], known == record.map({ Data(SHA256.hash(data: Data($0.utf8))) }) else {
                         throw self.cloudError("Library is changing. Retry recovery later.")
                     }
                     return record.map { (record: $0, time: batch.expected[id] ?? 0) }
+                }
+                if let unlock = unlock, let staged = staged {
+                    let size = (try? FileManager.default.attributesOfItem(atPath: self.db.url.path))?[.size] as? Int64 ?? 0
+                    let room = try self.db.url.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? .max
+                    guard room > size * 2 + 200_000_000 else {
+                        throw self.cloudError("There isn't enough free storage to combine safely. Nothing was changed. Free up some space and try again.")
+                    }
+                    try self.db.copy(to: self.beforeCombining)
+                    try self.db.combineCloud(ring: batch.ring, time: batch.time, ids: batch.ids, staged: staged, unlock: unlock, read: read)
+                } else {
+                    try self.db.restoreCloud(ring: batch.ring, time: batch.time, ids: batch.ids, read: read)
                 }
             }
             DispatchQueue.main.async {

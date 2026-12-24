@@ -245,6 +245,14 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             case "del":
                 try database.delete(id: try string("id"))
                 reply(NSNull(), nil)
+            #if ALCOVE_CLOUD
+            case "stage":
+                try database.stage(id: try string("id"), record: try string("rec"))
+                reply(NSNull(), nil)
+            case "stageClear":
+                try database.clearStaged()
+                reply(NSNull(), nil)
+            #endif
             case "wipe":
                 // Stop sync and let a pass that is already running finish first, so it can't write into the erased database.
                 sync.turnOff()
@@ -281,7 +289,9 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             sync.commitRecovery(body, reply: reply)
         case "cloudHistory":
             sync.cloudHistory(body, reply: reply)
-        case "cloudEnroll", "cloudRestore", "cloudResume":
+        case "cloudBackup":
+            sync.cloudBackup(reply: reply)
+        case "cloudEnroll", "cloudRestore", "cloudResume", "cloudJoin":
             sync.connectCloud(body, reply: reply)
         #endif
         case "choose":
