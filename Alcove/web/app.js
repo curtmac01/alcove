@@ -3519,7 +3519,7 @@ function storedZip(entries) {
   if (entries.size >= 65535) throw Error('Too many files. Export smaller groups.');
   for (const [path,bytes] of entries) {
     const name = encoder.encode(path), crc = zipCRC(bytes);
-    if (name.length > 65535 || bytes.length > 64*1024*1024) throw Error('File too large for portable export.');
+    if (name.length > 65535 || bytes.length > MAX_FILE) throw Error('File too large for portable export.');
     function header(dir) {
       const data = new Uint8Array((dir ? 46 : 30) + name.length), v = new DataView(data.buffer);
       const short = (i,x) => v.setUint16(i,x,true), long = (i,x) => v.setUint32(i,x,true);
@@ -4561,7 +4561,7 @@ async function showHistory(n) {
 
 // ---------- attachments ----------
 // Files are records of type 'file' holding the bytes as base64, sealed with XChaCha20-Poly1305 like every other record. A note refers to them by id.
-const MAX_FILE = 10 * 1024 * 1024;
+const MAX_FILE = 100 * 1024 * 1024;
 const IMG_TYPES = /^image\/(png|jpe?g|gif|webp|avif|bmp|svg\+xml)$/;
 const fsize = b => b < 1024 ? b + ' B' : b < 1048576 ? Math.round(b / 1024) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
 const fileURL = f => `data:${f.mime};base64,${f.data}`;
@@ -4579,7 +4579,7 @@ async function attachFiles(files, range) {
   const parts = [];
   for (const f of [...files]) {
     if (!f.size) continue;
-    if (f.size > MAX_FILE) { toast(`${f.name || 'That file'} is over 10 MB, the limit in this preview.`); continue; }
+    if (f.size > MAX_FILE) { toast(`${f.name || 'That file'} is over ${megabytes(MAX_FILE)}, the most Alcove can hold in one file.`); continue; }
     const mime = f.type || mimeOf(f.name || '');
     const name = f.name || ('Pasted picture.' + ((mime.split('/')[1] || 'png').replace('jpeg', 'jpg').replace('svg+xml', 'svg')));
     const vault = n.locked ? openLocked : null, bytes = new Uint8Array(await f.arrayBuffer());
@@ -4744,7 +4744,7 @@ async function importFiles(fl, secure = false) {
   const extra = [r.files ? `${r.files} attachment${r.files === 1 ? '' : 's'}` : '', r.notebooks ? `${r.notebooks} notebook${r.notebooks === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
   const skipped = [r.remote ? `${r.remote} online image or PDF link(s) kept as links. Nothing downloaded.` : '',
     r.missing ? `${r.missing} attachment reference(s) could not be matched. Check the original export for missing or duplicate files.` : '',
-    r.large ? `${r.large} attachment(s) exceed the 10 MB limit and stay in your export.` : '',
+    r.large ? `${r.large} attachment(s) exceed the ${megabytes(MAX_FILE)} limit and stay in your export.` : '',
     r.left ? `${r.left} audio or video file(s) left out, as you chose.` : '', warning].filter(Boolean).join(' ');
   const where = r.rootTitles.length === 1 ? `“${r.rootTitles[0]}”` : r.rootTitles.length === 2 ? r.rootTitles.map(t => `“${t}”`).join(' and ') : `${r.rootTitles.length} new notebooks`;
   const v = await dialog({ title: 'Import Finished', text: `Imported ${r.notes} note${r.notes === 1 ? '' : 's'}${extra ? ' with ' + extra : ''} into ${where}. ${skipped}`.trim(), ok: 'Show Notes', cancel: 'Close' });
@@ -4767,15 +4767,16 @@ async function inflateRaw(raw, size) {
 // Attachments Alcove can hold. Anything else in an export (JSON, ENEX, Markdown, nested exports) is always read in full.
 const AV_FILE = /\.(m4a|mp3|wav|aac|ogg|opus|flac|aiff?|caf|amr|mp4|m4v|mov|webm|mkv|avi)$/i;
 const MEDIA_FILE = /\.(png|jpe?g|gif|webp|avif|bmp|svg|tiff?|heic|pdf|docx?|xlsx?|pptx?|m4a|mp3|wav|aac|ogg|opus|flac|aiff?|caf|amr|mp4|m4v|mov|webm|mkv|avi)$/i;
-const BIG_IMPORT = 150 * 1024 * 1024;
+const BIG_IMPORT = 150 * 1024 * 1024, MAX_IMPORT = 512 * 1024 * 1024;
 const megabytes = n => Math.round(n / 1048576) + ' MB';
 const tooBig = e => e.big || e.u8.length > MAX_FILE;
 // Every attachment is held in memory while Alcove is open, so a very large export asks before bringing in recordings.
-async function askMedia(total, av) {
-  if (total <= BIG_IMPORT || !av) return 'all';
-  const v = await dialog({ title: 'Large Import', text: `This export has ${megabytes(total)} of attachments, and ${megabytes(av)} of that is audio and video. Keeping everything can make Alcove slow, or close by itself on iPhone. Notes always come in, and your export file is not changed.`,
-    fields: [{ id: 'media', label: 'Bring In', type: 'select', value: 'noav', options: [{ value: 'noav', label: 'Pictures and documents' }, { value: 'all', label: 'Everything, with audio and video' }] }], ok: 'Import' });
-  return v ? v.media : null;
+async function askMedia(media, av, total) {
+  if (media <= BIG_IMPORT || !av) return 'all';
+  const fits = total <= MAX_IMPORT;
+  const v = await dialog({ title: 'Large Import', text: `This export has ${megabytes(media)} of attachments, and ${megabytes(av)} of that is audio and video. ${fits ? 'Keeping everything can make Alcove slow, or close by itself on iPhone.' : `That is more than the ${megabytes(MAX_IMPORT)} Alcove can bring in at once, so audio and video will be left out. To bring them in, export fewer notebooks at a time.`} Notes always come in, and your export file is not changed.`,
+    fields: !fits ? [] : [{ id: 'media', label: 'Bring In', type: 'select', value: 'noav', options: [{ value: 'noav', label: 'Pictures and documents' }, { value: 'all', label: 'Everything, with audio and video' }] }], ok: 'Import' });
+  return v ? v.media || 'noav' : null;
 }
 async function unzip(u8, ask = askMedia) {
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), td = new TextDecoder();
@@ -4831,7 +4832,7 @@ async function unzip(u8, ask = askMedia) {
     if (flags & 1) throw new Error('That zip file has a password. Export it again without one.');
     // Attachments over the per-file limit are never unpacked, so they don't count toward the size of the import.
     const big = MEDIA_FILE.test(name) && usize > MAX_FILE;
-    if (!big && usize > 64 * 1024 * 1024) throw Error(`“${name.split('/').pop()}” is ${megabytes(usize)}. Alcove can't read a file that large.`);
+    if (!big && usize > (MEDIA_FILE.test(name) ? MAX_FILE : 64 * 1024 * 1024)) throw Error(`“${name.split('/').pop()}” is ${megabytes(usize)}. Alcove can't read a file that large.`);
     if (!big && MEDIA_FILE.test(name)) { media += usize; if (AV_FILE.test(name)) av += usize; }
     if (!big) total += usize;
     const start = loff + 30 + dv.getUint16(loff + 26, true) + dv.getUint16(loff + 28, true), raw = u8.subarray(start, start + csize);
@@ -4839,9 +4840,9 @@ async function unzip(u8, ask = askMedia) {
     if (method !== 0 && method !== 8) throw new Error('Unsupported ZIP compression. Extract and compress the folder again.');
     found.push({ name, big, method, raw, usize, crc });
   }
-  const choice = await ask(media, av);
+  const choice = await ask(media, av, total);
   if (!choice) return null;
-  if (total - (choice === 'noav' ? av : 0) > 512 * 1024 * 1024) throw Error(`This export is ${megabytes(total)} unpacked and Alcove can read up to 512 MB at once. Export fewer notebooks at a time.`);
+  if (total - (choice === 'noav' ? av : 0) > MAX_IMPORT) throw Error(`This export is ${megabytes(total)} unpacked and Alcove can read up to ${megabytes(MAX_IMPORT)} at once. Export fewer notebooks at a time.`);
   for (const { name, big, method, raw, usize, crc } of found) {
     const left = !big && choice === 'noav' && AV_FILE.test(name);
     if (big || left) { out.push({ path: name, u8: new Uint8Array(), big, left, mark: `${usize}:${crc}:${left ? 'left' : 'big'}` }); continue; }
@@ -5359,7 +5360,7 @@ async function importEntries(entries,batch,secure = false) {
         }
       } else f = fileFromPath(base, src, e);
       if (f) return fileTag(f);
-      const why = r.left > leftBefore ? ' (left out of import)' : r.large > before ? ' (over 10 MB)' : ' (file missing)';
+      const why = r.left > leftBefore ? ' (left out of import)' : r.large > before ? ` (over ${megabytes(MAX_FILE)})` : ' (file missing)';
       if (why === ' (file missing)') r.missing++;
       return esc((label || 'Attachment') + why);
     };

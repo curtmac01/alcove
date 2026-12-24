@@ -1,7 +1,7 @@
 """Run at repo root with Playwright and Chromium. Uses disposable data, a local server and a stand-in picture downloader.
 
 Checks selecting several notes and notebooks, large exports, and downloading linked pictures.
-Name parts to run only those, at the same time in separate shells if you like: mac phone large pictures.
+Name parts to run only those, at the same time in separate shells if you like: mac phone large file pictures.
 """
 import base64
 import io
@@ -17,11 +17,24 @@ import zipfile
 from playwright.sync_api import sync_playwright
 
 PIC = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
-PARTS = sys.argv[1:] or ['mac', 'phone', 'large', 'pictures']
+PARTS = sys.argv[1:] or ['mac', 'phone', 'large', 'file', 'pictures']
 SHOTS = os.environ.get('SHOTS')
 API = '''
 window.qa = {items, all, notes, save, renderAll, go, blankNote, flush, runImport, importFiles, filtered,
   picking: () => picking, sel: () => sel, C, tagByName, startPicking,
+  // A file near the size limit is encrypted, saved, dropped from memory, read back and compared.
+  // Records are kept as text here, as the apps' SQLite store does. Browsers cap one IndexedDB record at about 128 MB.
+  async bigFile() {
+    await flush(); const kept = new Map((await store.all()).map(r => [r.id, JSON.stringify(r)]));
+    store.put = async r => { kept.set(r.id, JSON.stringify(r)); }; store.all = async () => [...kept.values()].map(x => JSON.parse(x));
+    const u8 = new Uint8Array(96 * 1024 * 1024); for (let i = 0; i < u8.length; i += 65536) crypto.getRandomValues(u8.subarray(i, i + 65536));
+    const sum = zipCRC(u8), id = addFileRecord('talk.m4a', 'audio/mp4', u8).id;
+    if (!await flush()) return 'not saved';
+    await loadAll();
+    const f = items.get(id), zip = f && storedZip(new Map([['talk.m4a', fromB64(f.data)]]));
+    if (zip && zip.size < f.size) return 'export lost data';
+    return f ? [f.size, zipCRC(fromB64(f.data)) === sum] : 'missing';
+  },
   async seed() {
     await go({kind:'notes'});
     const nb = (title, parentId = null) => { const o = {id:C.uid(),type:'notebook',title,parentId,createdAt:1}; save(o); return o.id; };
@@ -191,7 +204,7 @@ with sync_playwright() as pw:
     # A large export: oversized attachments never count, and recordings can be left out.
     def large():
         mb = 1024 * 1024
-        big = {'N/One.md': '![p](a/p.png) [rec](a/r0.m4a) [film](a/film.mp4)', 'N/a/p.png': base64.b64decode(PIC), 'N/a/film.mp4': bytes(70 * mb)}
+        big = {'N/One.md': '![p](a/p.png) [rec](a/r0.m4a) [film](a/film.mp4)', 'N/a/p.png': base64.b64decode(PIC), 'N/a/film.mp4': bytes(110 * mb)}
         for i in range(18):
             big[f'N/a/r{i}.m4a'] = bytes(9 * mb)
         Path(os.environ.get('TMPDIR', '/tmp'), f'alcove-big-test-{os.getpid()}.zip').write_bytes(archive(big))
@@ -218,6 +231,15 @@ with sync_playwright() as pw:
         finally:
             os.unlink(zpath)
         print('ok large export')
+
+    # One file near the size limit.
+    def file():
+        p = start()
+        p.evaluate('window.result = null; void qa.bigFile().then(r => window.result = r, e => window.result = e.message)')
+        until(p, '!!window.result', 60)
+        assert p.evaluate('window.result') == [96 * 1024 * 1024, True], p.evaluate('window.result')
+        p.close()
+        print('ok 96 MB file')
 
     # Linked pictures: nothing without agreement, then only pictures are kept and failures stay as links.
     def pictures():
@@ -246,7 +268,7 @@ with sync_playwright() as pw:
         print('ok online pictures')
 
     for part in PARTS:
-        dict(mac=mac, phone=phone, large=large, pictures=pictures)[part]()
+        dict(mac=mac, phone=phone, large=large, file=file, pictures=pictures)[part]()
     browser.close()
     assert not errors, errors
 server.shutdown()
