@@ -4324,10 +4324,13 @@ function importNotes() {
 async function importFiles(fl) {
   toast('Importing…');
   let r; try { r = await runImport(fl); } catch (e) { console.error(e); return toast(e.message || "That file couldn't be imported."); }
-  await flush(); renderAll();
+  const saved = await flush(); renderAll();
+  if (!saved) return toast('Some imported notes are still waiting to save. Keep Alcove open and check storage.');
   if (!r.notes) return dialog({ title: 'Nothing Imported', text: r.encrypted ? "That export is locked with the other app's password. Export it again without a password, or as Markdown, and import that instead." : 'No notes were found in those files. Choose Import Notes again to see which files each app makes.', ok: 'OK', cancel: null });
   const extra = [r.files ? `${r.files} attachment${r.files === 1 ? '' : 's'}` : '', r.notebooks ? `${r.notebooks} notebook${r.notebooks === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
-  const skipped = [r.locked ? `${r.locked} locked note${r.locked === 1 ? ' was' : 's were'} skipped because the other app keeps them encrypted.` : '', r.encrypted ? 'Part of the export was locked with a password and was skipped.' : ''].filter(Boolean).join(' ');
+  const skipped = [r.remote ? `${r.remote} online image or PDF link(s) kept as links. Nothing downloaded.` : '',
+    r.missing ? `${r.missing} attachment reference(s) could not be matched. Check the original export for missing or duplicate files.` : '',
+    r.large ? `${r.large} attachment(s) exceed the 10 MB limit.` : '', r.locked ? `${r.locked} locked note${r.locked === 1 ? ' was' : 's were'} skipped because the other app keeps them encrypted.` : '', r.encrypted ? 'Part of the export was locked with a password and was skipped.' : ''].filter(Boolean).join(' ');
   const where = r.rootTitles.length === 1 ? `“${r.rootTitles[0]}”` : r.rootTitles.length === 2 ? r.rootTitles.map(t => `“${t}”`).join(' and ') : `${r.rootTitles.length} new notebooks`;
   const v = await dialog({ title: 'Import Finished', text: `Imported ${r.notes} note${r.notes === 1 ? '' : 's'}${extra ? ' with ' + extra : ''} into ${where}. ${skipped}`.trim(), ok: 'Show Notes', cancel: 'Close' });
   if (v && r.root) { uiState().sideTab = 'notebooks'; setOpen(r.root, true); go({ kind: 'notebook', id: r.root }); }
@@ -4341,20 +4344,60 @@ async function inflateRaw(raw) {
 async function unzip(u8) {
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), td = new TextDecoder();
   let eocd = -1;
-  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50 && i + 22 + dv.getUint16(i + 20, true) === u8.length) { eocd = i; break; }
   if (eocd < 0) throw new Error('That zip file looks damaged.');
-  const count = dv.getUint16(eocd + 10, true); let p = dv.getUint32(eocd + 16, true);
+  const bad = () => { throw new Error('ZIP directory is incomplete or unsupported. Extract the folder and compress it again.'); };
+  const u64 = at => {
+    if (at < 0 || at + 8 > u8.length) bad();
+    const value = Number(dv.getBigUint64(at, true));
+    if (!Number.isSafeInteger(value)) bad();
+    return value;
+  };
+  let count = dv.getUint16(eocd + 10, true), p = dv.getUint32(eocd + 16, true);
+  if (eocd >= 20 && dv.getUint32(eocd - 20, true) === 0x07064b50) {
+    const end64 = u64(eocd - 12);
+    if (end64 + 56 > eocd - 20 || dv.getUint32(end64, true) !== 0x06064b50 || dv.getUint32(eocd - 4, true) !== 1) bad();
+    count = u64(end64 + 32); p = u64(end64 + 48);
+  }
+  if (p > eocd || count > (eocd - p) / 46) bad();
   const out = [];
   for (let i = 0; i < count; i++) {
-    if (p + 46 > u8.length || dv.getUint32(p, true) !== 0x02014b50) throw new Error('That zip file looks damaged.');
-    const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), usize = dv.getUint32(p + 24, true);
-    const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true), loff = dv.getUint32(p + 42, true);
-    const name = td.decode(u8.subarray(p + 46, p + 46 + nlen)); p += 46 + nlen + xlen + clen;
+    if (p + 46 > eocd || dv.getUint32(p, true) !== 0x02014b50) bad();
+    const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true);
+    let csize = dv.getUint32(p + 20, true), usize = dv.getUint32(p + 24, true), loff = dv.getUint32(p + 42, true);
+    const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+    const extra = p + 46 + nlen, end = extra + xlen;
+    if (end + clen > eocd) bad();
+    if ([usize, csize, loff].includes(0xffffffff)) {
+      let found = false;
+      for (let x = extra; x + 4 <= end;) {
+        const type = dv.getUint16(x, true), next = x + 4 + dv.getUint16(x + 2, true);
+        if (next > end) bad();
+        if (type === 1) {
+          let offset = x + 4;
+          const read = v => {
+            if (v !== 0xffffffff) return v;
+            if (offset + 8 > next) bad();
+            const result = u64(offset); offset += 8; return result;
+          };
+          usize = read(usize); csize = read(csize); loff = read(loff);
+          found = true; break;
+        }
+        x = next;
+      }
+      if (!found) bad();
+    }
+    if (loff + 30 > eocd || dv.getUint32(loff, true) !== 0x04034b50) bad();
+    const name = td.decode(u8.subarray(p + 46, extra)); p = end + clen;
     if (name.endsWith('/') || /(^|\/)(__MACOSX|\.DS_Store)/.test(name)) continue;
     if (flags & 1) throw new Error('That zip file has a password. Export it again without one.');
     if (usize > 64 * 1024 * 1024) continue;
     const start = loff + 30 + dv.getUint16(loff + 26, true) + dv.getUint16(loff + 28, true), raw = u8.subarray(start, start + csize);
-    if (method === 0) out.push({ path: name, u8: raw }); else if (method === 8) out.push({ path: name, u8: await inflateRaw(raw) });
+    if (start + csize > eocd) bad();
+    if (method !== 0 && method !== 8) throw new Error('Unsupported ZIP compression. Extract and compress the folder again.');
+    const bytes = method === 0 ? raw : await inflateRaw(raw);
+    if (bytes.length !== usize) bad();
+    out.push({ path: name, u8: bytes });
   }
   return out;
 }
@@ -4362,22 +4405,27 @@ async function runImport(fileList) {
   const entries = [];
   for (const f of fileList) {
     const u8 = new Uint8Array(await f.arrayBuffer());
-    if (isZip(u8)) entries.push(...(await unzip(u8)).map(e => ({ ...e, zip: f.name })));
+    if (isZip(u8)) entries.push(...(await unzip(u8)).map(e => ({ ...e, zip: f.name, source: f })));
     else entries.push({ path: f.name, u8 });
   }
   return importEntries(entries);
 }
 // Markdown to the editor's HTML. Covers headings, lists, checklists, quotes, code, rules, links, pictures, bold, italic and strikethrough.
-function mdToHTML(md, imgFor) {
+function mdToHTML(md, imgFor, attachment) {
   const lines = String(md).replace(/\r\n?/g, '\n').split('\n'), out = [];
   const fmt = s => {
     const ph = [], hold = h => `\u0000${ph.push(h) - 1}\u0000`;
     s = s.replace(/`([^`]+)`/g, (m, c) => hold(`<code>${esc(c)}</code>`));
     s = s.replace(/\\([\\`*_{}[\]()#+\-.!~|>=<])/g, (m, c) => hold(esc(c)));
-    s = s.replace(/!\[([^\]]*)\]\(<?([^)>\s]+)>?(?:\s+"[^"]*")?\)/g, (m, alt, src) => hold(imgFor ? imgFor(alt, src) : esc(alt)));
-    s = s.replace(/!\[\[([^\]]+)\]\]/g, (m, src) => hold(imgFor ? imgFor('', src) : esc(src)));
-    s = s.replace(/\[([^\]]+)\]\(<?([^)>\s]+)>?(?:\s+"[^"]*")?\)/g, (m, t, u) => hold(/^(https?:|mailto:)/i.test(u) ? `<a href="${esc(u)}">${esc(t)}</a>` : esc(t)));
-    s = s.replace(/<(https?:\/\/[^>\s]+)>/g, (m, u) => hold(`<a href="${esc(u)}">${esc(u)}</a>`));
+    // Handle angle-bracket destinations, spaces, a title, and filenames with parentheses.
+    const destination = u => u.trim().replace(/^<(.+)>$/, '$1').replace(/\\([() ])/g, '$1');
+    s = s.replace(/!\[\[([^\]]+)\]\]/g, (m, src) => hold(imgFor ? imgFor('', src.split('|')[0]) : esc(src)));
+    s = s.replace(/(!?)\[([^\]]*)\]\(\s*(<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))*?)(?:\s+["'][^"'\n]*["'])?\s*\)/g, (m, img, label, raw) => {
+      const src = destination(raw);
+      if (img) return hold(imgFor ? imgFor(label, src) : esc(label));
+      const tag = attachment?.(label, src);
+      return hold(tag ?? (/^(https?:|mailto:)/i.test(src) ? `<a href="${esc(src)}">${esc(label)}</a>` : esc(label)));
+    });
     s = esc(s)
       .replace(/\*\*(?=\S)(.+?)\*\*|__(?=\S)(.+?)__/g, (m, a, b) => `<b>${a ?? b}</b>`)
       .replace(/(^|[^*\w])\*(?=\S)([^*]+?)\*(?!\w)/g, '$1<i>$2</i>').replace(/(^|[^_\w])_(?=\S)([^_]+?)_(?!\w)/g, '$1<i>$2</i>')
@@ -4393,7 +4441,7 @@ function mdToHTML(md, imgFor) {
     const h = l.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);
     if (h) { const k = Math.min(3, h[1].length); out.push(`<h${k}>${fmt(h[2])}</h${k}>`); i++; continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out.push('<hr>'); i++; continue; }
-    if (/^\s*>/.test(l)) { const q = []; while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, '')); out.push(`<blockquote>${mdToHTML(q.join('\n'), imgFor) || '<br>'}</blockquote>`); continue; }
+    if (/^\s*>/.test(l)) { const q = []; while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, '')); out.push(`<blockquote>${mdToHTML(q.join('\n'), imgFor, attachment) || '<br>'}</blockquote>`); continue; }
     if (LI.test(l)) {
       const its = [];
       while (i < lines.length) {
@@ -4477,7 +4525,16 @@ function nnChecklists(html) {
 async function importEntries(entries) {
   const td = new TextDecoder(), now = Date.now(), r = { notes: 0, files: 0, notebooks: 0, locked: 0, encrypted: false, root: null, rootTitles: [] }, made = [];
   const norm = p => p.replace(/\\/g, '/').replace(/^\.?\//, '');
-  const byPath = new Map(entries.map(e => [norm(e.path).toLowerCase(), e]));
+  const canonical = path => norm(path).normalize('NFC').toLowerCase();
+  const byPath = new Map(), byName = new Map();
+  for (const e of entries) {
+    const key = canonical(e.path);
+    for (const [index, k] of [[byPath, key], [byName, key.split('/').pop()]]) {
+      if (!index.has(k)) index.set(k, []);
+      index.get(k).push(e);
+    }
+  }
+  r.remote = r.missing = r.large = 0;
   const nbCache = new Map();
   // Each app's notes go into their own notebook, such as “Imported from Day One”.
   const roots = new Map();
@@ -4494,12 +4551,25 @@ async function importEntries(entries) {
     return e.rec;
   };
   const fileNamed = (name, near = '') => { const n = String(name).toLowerCase(); const l = entries.filter(x => norm(x.path).split('/').pop().toLowerCase() === n); return fileOf(l.find(x => norm(x.path).startsWith(near)) || l[0]); };
-  const fileFromPath = (base, src) => {
-    if (/^(https?:|data:|mailto:)/i.test(src)) return null;
-    let p = decodeURIComponent(src.split(/[?#]/)[0]); const parts = (base ? base + '/' + p : p).split('/'), st = [];
-    for (const x of parts) { if (x === '..') st.pop(); else if (x && x !== '.') st.push(x); }
-    const e = byPath.get(st.join('/').toLowerCase()) || [...byPath.values()].find(e => norm(e.path).toLowerCase().endsWith('/' + p.toLowerCase().replace(/^\.?\//, '')));
-    return fileOf(e);
+  const fileFromPath = (base, src, owner) => {
+    if (!src || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(src)) return null;
+    let path = src.split(/[?#]/)[0];
+    try { path = decodeURIComponent(path); } catch { /* literal percent in a filename */ }
+    if (!path) return null;
+    const parts = (/^[\\/]/.test(path) || !base ? [] : base.split('/'));
+    path = canonical(path);
+    for (const x of path.split('/')) {
+      if (x === '..') parts.pop(); else if (x && x !== '.') parts.push(x);
+    }
+    const sameSource = e => !owner || e.source === owner.source;
+    const suffix = path.replace(/^(?:\.\.?\/)+/, '');
+    const candidates = (byName.get(path.split('/').pop()) || []).filter(sameSource);
+    const direct = (byPath.get(canonical(parts.join('/'))) || []).filter(sameSource);
+    const nested = candidates.filter(e => canonical(e.path) === suffix || canonical(e.path).endsWith('/' + suffix));
+    const matches = direct.length ? direct : nested.length ? nested : candidates;
+    if (matches.length !== 1) return null;
+    if (matches[0].u8.length > MAX_FILE && owner) { r.large++; return null; }
+    return fileOf(matches[0]);
   };
   const addNote = (o, html, nbId) => {
     html = clean(nnChecklists(html));
@@ -4706,7 +4776,37 @@ async function importEntries(entries) {
     let dirs = parts.filter(d => !SKIPDIR.test(d) && !/\.(textbundle|textpack|bearnote)$/i.test(d));
     if (e.zip && dirs.length && entries.filter(x => x.zip === e.zip).every(x => norm(x.path).startsWith(parts[0] + '/'))) dirs = dirs.slice(1);
     const stem = stemOver || file.replace(/\.[^.]+$/, ''), src = td.decode(e.u8);
-    const imgFor = (alt, s) => { const f = fileFromPath(base, s); return f ? fileTag(f) : esc(alt || ''); };
+    const media = (label, raw, image) => {
+      const src = String(raw || '').trim();
+      const pdf = /\.pdf(?:[?#]|$)/i.test(src);
+      if (!image && !pdf && !/^data:application\/pdf;base64,/i.test(src) && !/\.(png|jpe?g|gif|webp|avif|bmp|zip|csv|docx?|xlsx?|pptx?|mp3|mp4)(?:[?#]|$)/i.test(src)) return null;
+      if (/^https?:\/\//i.test(src)) {
+        if (image || pdf) r.remote++;
+        return `<a href="${esc(src)}">${esc(label || (pdf ? 'Open PDF' : 'Open image'))}</a>`;
+      }
+      const before = r.large;
+      let f;
+      const data = src.match(/^data:(image\/(?:png|jpeg|gif|webp|avif|bmp)|application\/pdf);base64,([a-z0-9+/=]+)$/i);
+      if (data) {
+        if (data[2].length > Math.ceil(MAX_FILE / 3) * 4) r.large++;
+        else {
+          try {
+            const bytes = fromB64(data[2]);
+            if (bytes.length > MAX_FILE) r.large++;
+            else if (bytes.length) {
+              const mime = data[1].toLowerCase();
+              f = addFileRecord((label || 'Attachment') + '.' + mime.split('/')[1], mime, bytes);
+              r.files++;
+            }
+          } catch { /* Report unreadable embedded data below. */ }
+        }
+      } else f = fileFromPath(base, src, e);
+      if (f) return fileTag(f);
+      if (before === r.large) r.missing++;
+      return esc((label || 'Attachment') + (before === r.large ? ' (file missing)' : ' (over 10 MB)'));
+    };
+    const imgFor = (label, src) => media(label, src, true);
+    const attachment = (label, src) => media(label, src, false);
     let o = { title: stem }, html;
     if (/\.(md|markdown)$/i.test(file)) {
       const { meta, body: md } = frontMatter(src);
@@ -4714,14 +4814,19 @@ async function importEntries(entries) {
       o = { title: meta.title || stem, tags, color: meta.color, favorite: truthy(meta.favorite), pinned: truthy(meta.pinned), created: dateFrom(meta.created_at || meta.created || meta.date), updated: dateFrom(meta.updated_at || meta.updated || meta.modified) };
       let mdb = md; const h1 = mdb.match(/^\s*#\s+(.+)\s*\n/);
       if (h1 && (!meta.title || h1[1].trim() === String(meta.title).trim())) { if (!meta.title) o.title = h1[1].trim(); mdb = mdb.slice(h1[0].length); }
-      html = mdToHTML(mdb, imgFor);
+      html = mdToHTML(mdb, imgFor, attachment);
     } else if (/\.html?$/i.test(file)) {
       const d = new DOMParser().parseFromString(src, 'text/html');
       d.querySelectorAll('script,style,noscript,template').forEach(x => x.remove());
       const h1 = d.body.querySelector('h1'), t = d.querySelector('title')?.textContent?.trim();
       o.title = t || h1?.textContent.trim() || stem;
       if (h1 && h1.textContent.trim() === o.title && d.body.firstElementChild === h1) h1.remove();
-      d.querySelectorAll('img').forEach(img => { const f = fileFromPath(base, img.getAttribute('src') || ''); if (f && IMG_TYPES.test(f.mime)) { img.setAttribute('data-file', f.id); img.removeAttribute('src'); } else img.remove(); });
+      d.querySelectorAll('img, a[href]').forEach(el => {
+        const image = el.tagName === 'IMG';
+        const tag = media(image ? el.alt : el.textContent, el.getAttribute(image ? 'src' : 'href'), image);
+        if (tag == null || (!image && el.querySelector('img'))) return;
+        const span = d.createElement('span'); span.innerHTML = tag; el.replaceWith(...span.childNodes);
+      });
       d.querySelectorAll('meta[name]').forEach(m => { const k = m.getAttribute('name').toLowerCase(), v = m.getAttribute('content'); if (k === 'tags') o.tags = String(v).split(',').map(x => x.trim()).filter(Boolean); if (/created/.test(k)) o.created = dateFrom(v); if (/updated|edited/.test(k)) o.updated = dateFrom(v); });
       html = d.body.innerHTML;
     } else html = src.replace(/\r\n?/g, '\n').split(/\n{2,}/).map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
