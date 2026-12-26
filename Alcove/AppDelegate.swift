@@ -225,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             command("Show Linked Mentions", "backlinks"),
             command("Copy Note as Markdown", "copymd"),
             command("Lock Note in Vault", "locknote"),
+            command("Remove Lock from Note", "unlocknote"),
             .separator(),
             command("Move Note to Trash", "trash"),
             command("Empty Trash", "emptytrash"),

@@ -42,7 +42,10 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         config.dataDetectorTypes = []
         // Tells the page it is in the iPhone app, and what the phone's unlock is called, before app.js runs.
         let name = bio.displayName
-        let platform = "window.folioPlatform = 'ios'; window.folioBioName = '\(name)';"
+        // iOS 26 floats the keyboard's arrows-and-checkmark bar over the page instead of above it, so the page leaves room.
+        var floatingBar = false
+        if #available(iOS 26, *) { floatingBar = true }
+        let platform = "window.folioPlatform = 'ios'; window.folioBioName = '\(name)'; window.folioFloatingKeyboardBar = \(floatingBar);"
         config.userContentController.addUserScript(WKUserScript(source: platform, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()

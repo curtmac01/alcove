@@ -560,6 +560,9 @@ html.phone body{-webkit-user-select:none;overscroll-behavior:none;font-size:15px
 html.phone #body,html.phone input,html.phone textarea,html.phone [contenteditable]{-webkit-user-select:text;-webkit-touch-callout:default}
 html.phone #lock{padding:calc(env(safe-area-inset-top) + 20px) 20px calc(env(safe-area-inset-bottom) + 20px)}
 html.phone .field{height:44px;font-size:17px;border-radius:10px}
+/* iPhone draws date and time boxes centred and taller than other fields: line them up with the rest */
+html.phone input.field[type=datetime-local],html.phone input.field[type=date],html.phone input.field[type=time]{-webkit-appearance:none;appearance:none;display:flex;align-items:center;min-width:0;max-width:100%;text-align:left;line-height:normal}
+html.phone input.field::-webkit-date-and-time-value{text-align:left;margin:0}
 html.phone .btn{height:40px;padding:0 16px;font-size:15px;border-radius:10px}
 html.phone .btn.wide{height:46px}
 html.phone .ib{width:38px;height:38px;border-radius:10px}
@@ -593,7 +596,7 @@ html.phone #listbody{padding:0 calc(env(safe-area-inset-right) + 10px) calc(env(
 html.phone .row{padding:12px;border-radius:10px}
 html.phone #listbody{position:relative}
 html.phone .row.swiping,html.phone .row.snap{background:var(--bg);z-index:1}
-html.phone .row.on.swiping,html.phone .row.on.snap{background:var(--sel)}
+html.phone .row.on.swiping,html.phone .row.on.snap{background:linear-gradient(var(--sel),var(--sel)),var(--bg)} /* --sel is see-through: lay it over the page colour so the swipe buttons stay hidden under the open note's row */
 html.phone .row.snap{transition:transform .22s ease}
 .swbg{position:absolute;display:flex;border-radius:10px;overflow:hidden;pointer-events:none;background:var(--red)}
 .swbg.right{background:var(--blue)}
@@ -848,6 +851,8 @@ html.phone #meta:not(.adding):has(#tagin:only-child),
 html.phone #edfoot span:not(#savestate):not(.ok),
 html.phone #edmain:has(#body:focus) #edfoot:not(:has(.unsaved)),
 html.phone #edmain:not(:focus-within) #tb {display:none}
+/* iOS 26 floats its own arrows-and-checkmark bar over the bottom of the page while a note is being edited, even with the keyboard down. There's no supported way to remove it, so the formatting bar stays clear of it. */
+html.phone.kbfloat #edmain:focus-within #tb{padding-bottom:calc(env(safe-area-inset-bottom) + 4px + var(--kbfloat,60px))}
 html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
 </style>
 </head>

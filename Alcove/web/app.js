@@ -9,6 +9,7 @@ const DEV = PHONE ? 'iPhone' : 'Mac';
 const BIO = window.folioBioName || 'Touch ID';
 const OTHER = 'other device';
 if (PHONE) document.documentElement.classList.add('phone');
+if (PHONE && window.folioFloatingKeyboardBar) document.documentElement.classList.add('kbfloat');
 
 // ---------- icons ----------
 const P = {
@@ -2061,12 +2062,23 @@ function notebookMenu(anchor, id) {
     { label: 'Move To…', act: () => moveNotebookDialog(id) },
     ...(nb.parentId ? [{ label: 'Move to Top Level', act: () => moveNotebook(id, null) }] : []),
     '-',
-    { label: 'Delete Notebook', danger: true, act: async () => {
-      const v = await dialog({ title: `Delete “${nb.title}”?`, text: 'Its sub-notebooks move up a level. Notes stay in Notes unless you also move them to Trash.', fields: [{ id: 'tr', label: 'Also move its notes to Trash', type: 'checkbox' }], ok: 'Delete', danger: true });
-      if (!v) return;
-      removeNotebook(id, v.tr); renderAll();
-    } }
+    { label: 'Delete Notebook', danger: true, act: () => deleteNotebookAsk(id) }
   ]);
+}
+// Asks before deleting a notebook. With sub-notebooks it asks whether they go too, or move up a level.
+// Notes are never deleted for good here: they stay in Notes, or go to the Trash when asked.
+async function deleteNotebookAsk(id) {
+  const nb = items.get(id); if (nb?.type !== 'notebook') return;
+  const subs = all('notebook').filter(b => b.id !== id && within(b.id, id));
+  const fields = subs.length ? [{ id: 'subs', label: `Also delete its ${countOf(subs.length, 'sub-notebook')}`, type: 'checkbox' }] : [];
+  fields.push({ id: 'tr', label: 'Also move the notes to Trash', type: 'checkbox' });
+  const v = await dialog({ title: `Delete “${nb.title}”?`, ok: 'Delete', danger: true, fields,
+    text: subs.length ? `It has ${countOf(subs.length, 'sub-notebook')}. Unless you delete them too, they move up a level. Notes stay in Notes unless you also move them to Trash.`
+      : 'Notes stay in Notes unless you also move them to Trash.' });
+  if (!v || !cipher) return;
+  if (v.subs) { const depth = b => { let d = 0; for (let x = b; x?.parentId && d < 64; x = items.get(x.parentId)) d++; return d; }; for (const b of subs.sort((a, b) => depth(b) - depth(a))) removeNotebook(b.id, v.tr); }
+  removeNotebook(id, v.tr); renderAll();
+  toast(v.subs ? `Deleted ${nb.title} and ${countOf(subs.length, 'sub-notebook')}` : `Deleted ${nb.title}`);
 }
 // Deletes one notebook. Its sub-notebooks move up a level; its notes stay unless they go to the Trash too.
 function removeNotebook(id, trashNotes) {
@@ -3379,6 +3391,7 @@ async function noteMenu(anchor, prev, extra = []) {
     { label: n.favorite ? 'Remove from Shortcuts' : 'Add to Shortcuts', act: () => { n.favorite = !n.favorite; touch(n); renderAll(); } },
     { label: 'Duplicate', act: () => duplicateNote(n) },
     { label: 'Select Notes…', act: () => startPicking(n.id) },
+    { label: n.locked ? 'Remove Lock…' : 'Lock Note…', icon: ic(n.locked ? 'unlock' : 'lock', 'currentColor', 14), act: () => lockSeveral([n], !n.locked) },
     '-',
     ...(n.locked ? [] : [{ label: 'Version History…', icon: ic('history', 'currentColor', 14), act: () => showHistory(n) }]),
     ...(locked ? [] : [{ label: 'Link to Note…', icon: ic('link', 'currentColor', 14), act: () => openLinkPicker(false) }]),
@@ -3962,11 +3975,20 @@ function cloudNotice(message, detail = message, quiet = false) {
 }
 // Notes from another device are still arriving. Sync carries on by itself, so this isn't a problem to report unless it
 // lasts. The list of notes can also arrive just before a note does, which settles in moments.
-let arrivingSince = 0;
+// Notes that just came in count as progress, so the wait is measured from the last one, not from the start.
+let arrivingSince = 0, syncProgressAt = 0, troubleSince = 0;
 function cloudArriving(reason) {
   const passing = /^Older cloud record/.test(reason || '');
   if (!passing && !/^(Waiting for (remaining iCloud records|a complete iCloud inventory|the iCloud keyring|complete, verified iCloud files)|iCloud is still updating)/.test(reason || '')) { arrivingSince = 0; return false; }
-  arrivingSince ||= Date.now(); return Date.now() - arrivingSince < (passing ? 2 : 15) * 60000;
+  arrivingSince ||= Date.now(); return Date.now() - Math.max(arrivingSince, syncProgressAt) < (passing ? 2 : 15) * 60000;
+}
+// Problems that need you. Anything else that turns up while notes are still coming in is a passing hiccup: it says
+// Syncing… and only says paused if it lasts a couple of minutes with nothing arriving.
+const SYNC_STOPS = /keys?\b|librar|account|Keychain|unavailable|Unverified|recovery|backup|Automatic setup|Unlock|newer version|lost access|storage|permission/i;
+function cloudBlip(st) {
+  if (!st.error || SYNC_STOPS.test(st.error)) { troubleSince = 0; return false; }
+  troubleSince ||= Date.now();
+  return !!st.busy || Date.now() - Math.max(troubleSince, syncProgressAt) < 120000;
 }
 const showArriving = () => cloudNotice('Syncing…', 'Getting your notes from iCloud. Keep Alcove open.', true);
 function cloudState(st) {
@@ -3984,9 +4006,10 @@ function cloudState(st) {
   nextCloudCheck = Date.now() + 30000;
   if (!navigator.onLine) cloudNotice('Offline', 'Changes stay on this device until you reconnect.');
   else if (cloudArriving(st.error)) showArriving();
+  else if (cloudBlip(st)) { cloudSoon(15000); cloudNotice('Syncing…', 'Syncing with iCloud Drive', true); }
   else if (st.error) cloudNotice('Sync paused', 'iCloud paused · ' + st.error);
   else if (st.skipped || !st.on) cloudNotice('Sync paused', 'Open Data settings');
-  else if (st.waiting || !st.last) { cloudSoon(2000); cloudNotice('Syncing…', 'Saving to iCloud Drive', true); }
+  else if (st.waiting || !st.last || st.busy) { cloudSoon(2000); cloudNotice('Syncing…', st.waiting ? 'Saving to iCloud Drive' : 'Syncing with iCloud Drive', true); }
   else cloudNotice('Synced', 'All notes saved to iCloud Drive', true);
 }
 async function connectLibrary(enroll = false) {
@@ -4392,6 +4415,9 @@ async function syncJoinFromLock() {
 window.folioSyncChanged = async (ids, keyChanged, others) => {
   if (keyChanged) { try { keyring = await store.getMeta('keyring') || keyring; } catch { /* keep the one we have */ } }
   if (!cipher || (!ids?.length && !others?.length)) return;
+  // Changes are coming in: say so straight away, and look again shortly for when they're done.
+  syncProgressAt = Date.now();
+  if (nextCloudCheck !== Infinity && navigator.onLine) { cloudNotice('Syncing…', 'Getting changes from iCloud Drive', true); cloudSoon(3000); }
   const active = cipher, rival = new Set((others || []).map(o => o.id));
   const kept = new Map(); // changed here but not yet saved: this device's copy wins, and the folder's becomes the other version
   let changed = false, openChanged = false;
@@ -6157,6 +6183,7 @@ function commandList() {
   add('color', 'Set Note Color…', 'Note', null, { icon: 'palette', when: !!n, sub: () => ({ ph: 'Pick a color', items: [{ name: 'No Color', icon: 'x', run: () => { n.color = null; touch(n); renderAll(); } }, ...COLORS.map(c => ({ name: c.name, dot: c.hex, check: n.color === c.id, run: () => { n.color = c.id; touch(n); renderAll(); } }))] }) });
   add('remind', 'Remind Me About This Note…', 'Note', () => editReminder(null, n.id), { icon: 'bell', when: !!n });
   add('locknote', 'Lock Note in Vault', 'Note', () => lockMenu(null, n), { icon: 'lock', when: !!n && !n.locked });
+  add('unlocknote', 'Remove Lock from Note', 'Note', () => lockSeveral([n], false), { icon: 'unlock', when: !!n && !!n.locked && !n.deletedAt });
   add('leaflet', 'Send a Copy…', 'Note', () => sendCopy(n), { icon: 'share', when: un });
   add('webpage', 'Export Note as Web Page…', 'Note', () => exportWebPage(n), { icon: 'dl', when: un });
   add('exportmd', 'Export Note as Markdown', 'Note', () => exportNote(n, 'md'), { icon: 'dl', when: un });
@@ -6467,9 +6494,7 @@ if (PHONE) {
         const name = v?.t.trim().replace(/^#/, ''); if (!name) return;
         const t = tagByName(name); if (!n.tags.includes(t.id)) { n.tags.push(t.id); touch(n); } renderAll(); toast('Tagged #' + t.title);
       } },
-      ...(n.locked ? [] : [{ label: 'Move to Vault', icon: ic('lock', 'currentColor', 15), act: async () => {
-        await select(n.id); $('#app').classList.remove('editing'); lockMenu(anchor, n);
-      } }])
+      { label: n.locked ? 'Remove Lock…' : 'Lock Note…', icon: ic(n.locked ? 'unlock' : 'lock', 'currentColor', 15), act: () => lockSeveral([n], !n.locked) }
     ]);
   }
   lb.addEventListener('touchstart', e => {
