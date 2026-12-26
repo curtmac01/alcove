@@ -138,6 +138,11 @@ final class Database {
 
     func put(id: String, record: String) throws {
         lock.lock(); defer { lock.unlock() }
+        try writeItem(id: id, record: record)
+        onLocalChange?()
+    }
+
+    private func writeItem(id: String, record: String) throws {
         // The change time always moves forward, even if another device's clock is ahead of this one.
         let now = String(Database.now())
         try run("""
@@ -145,6 +150,34 @@ final class Database {
             ON CONFLICT(id) DO UPDATE SET rec = excluded.rec, t = MAX(excluded.t, items.t + 1)
             """, [id, record, now])
         try run("DELETE FROM tomb WHERE id = ?", [id])
+    }
+
+    /// Commit a note and its newly sealed file records together, or keep the old vault box.
+    func replaceLocked(id: String, nonce: String, rows: [[String: String]]) throws {
+        lock.lock(); defer { lock.unlock() }
+        try exec("BEGIN IMMEDIATE")
+        do {
+            guard let current = try record(id: id),
+                  let saved = try JSONSerialization.jsonObject(with: Data(current.record.utf8)) as? [String: Any],
+                  saved["n"] as? String == nonce, rows.last?["id"] == id else {
+                throw Failure(message: "Note changed. Reopen it and try again.")
+            }
+            for (index, row) in rows.enumerated() {
+                guard let key = row["id"], let value = row["rec"],
+                      let parsed = try JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any],
+                      parsed["id"] as? String == key, parsed["n"] is String, parsed["c"] is String else {
+                    throw Failure(message: "Invalid encrypted record.")
+                }
+                if index < rows.count - 1 {
+                    guard try record(id: key) == nil else { throw Failure(message: "Attachment id in use.") }
+                }
+                try writeItem(id: key, record: value)
+            }
+            try exec("COMMIT")
+        } catch {
+            try? exec("ROLLBACK")
+            throw error
+        }
         onLocalChange?()
     }
 

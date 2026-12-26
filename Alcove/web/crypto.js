@@ -210,6 +210,24 @@ export class Store {
     if (!this.db) return ids.map(id => this.mem.items.get(id) || null);
     return Promise.all(ids.slice(0, 40).map(id => this._tx('items', 'readonly', s => s.get(id)).then(r => r || null)));
   }
+  async replaceLocked(id, nonce, records) {
+    if (!this.db) {
+      if (this.mem.items.get(id)?.n !== nonce) throw Error('Note changed.');
+      const next = new Map(this.mem.items);
+      for (const row of records) next.set(row.id, row);
+      this.mem.items = next;
+      return;
+    }
+    await this._tx('items', 'readwrite', s => {
+      const read = s.get(id);
+      read.onsuccess = () => {
+        try {
+          if (read.result?.n !== nonce) return s.transaction.abort();
+          for (const row of records) row.id === id ? s.put(row) : s.add(row);
+        } catch { s.transaction.abort(); }
+      };
+    });
+  }
   async put(rec) { return this.db ? this._tx('items', 'readwrite', s => s.put(rec)) : this.mem.items.set(rec.id, rec); }
   async del(id) { return this.db ? this._tx('items', 'readwrite', s => s.delete(id)) : this.mem.items.delete(id); }
   async wipe() {
@@ -232,6 +250,10 @@ class NativeStore {
     catch (e) { if (/Unknown store call/.test(e?.message || e)) return null; throw e; }
   }
   async some(ids) { return (await this._c('some', { ids: ids.slice(0, 1000) })).map(x => x == null ? null : JSON.parse(x)); }
+  async replaceLocked(id, nonce, records) {
+    const rows = records.map(r => ({id:r.id, rec:JSON.stringify(r)}));
+    if (await this._c('replaceLocked', {id, nonce, rows}) !== true) throw Error('Vault save failed.');
+  }
   async put(rec) { await this._c('put', { id: rec.id, rec: JSON.stringify(rec) }); }
   async del(id) { await this._c('del', { id }); }
   async wipe() { await this._c('wipe'); }

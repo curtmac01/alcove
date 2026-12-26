@@ -50,6 +50,7 @@ window.webkit = {messageHandlers:{
 '''
 API = '''
 window.qa = {C, items, all, notes, save, removeItem, flush, blankNote, addFileRecord, fileTag, fullItem, select, openSettings, tagByName, snapshot, lock, ready: () => !!cipher,
+  seal: n => sealNote(n,n,vaultC),
   vault: async () => { const v = await C.createVault('Vault-Example-456'); save({id:C.uid(), type:'vault', ...v.meta}); vaultC = v.cipher; }};
 '''
 
@@ -142,7 +143,7 @@ with sync_playwright() as pw:
             p.evaluate('id => qa.select(id)', p.evaluate('qa.notes()[0].id'))
             if 'Waiting for' in change:
                 # If it never finishes, it stops looking routine.
-                p.evaluate("window.realNow = Date.now; Date.now = () => realNow() + 16 * 60000; " + look)
+                p.evaluate("window.realNow = Date.now; Date.now = () => realNow() + 16 * 60000; dispatchEvent(new Event('pointermove')); " + look)
                 until(p, label + " === 'Sync paused'")
                 p.evaluate("Date.now = realNow; window.problem = ''; " + look)
                 until(p, label + " === 'Synced'")
@@ -260,5 +261,17 @@ with sync_playwright() as pw:
     p.click('.dlg .btn.primary')
     p.close()
     print('ok two vaults')
+    local=library([], """(async()=>{await qa.vault();const n=qa.blankNote({title:'Collision',html:'<p>Unique local body</p>',text:'Unique local body'});qa.save(n);await qa.seal(n);qa.save(qa.blankNote({title:'Identical',html:'<p>Hello</p>',favorite:true}));})()""")
+    remote=library([], """(()=>{qa.save(qa.blankNote({title:'Collision',html:''}));qa.save(qa.blankNote({title:'Identical',html:'<p>Hello</p>',favorite:false}));})()""")
+    p=start(local,remote)
+    connect(p)
+    expr="qa.notes().filter(n=>['Collision','Identical'].includes(n.title)).map(n=>[n.title,n.locked,n.favorite])"
+    before = p.evaluate(expr)
+    p.click('.dlg .btn.primary')
+    until(p, "calls.includes('cloudResume')")
+    after = p.evaluate(expr)
+    assert len(after) == 4 and all(row in after for row in before), after
+    assert ['Collision',False,False] in after and ['Identical',False,False] in after
+    print('ok locked and favorite notes survive matching titles and bodies')
     browser.close()
     assert not errors, errors
