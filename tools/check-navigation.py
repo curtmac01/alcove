@@ -126,6 +126,7 @@ def run():
     expect(t.inner_text("#listtitle") == "Daily", "intro link opens Daily")
     c("#cal .cday.today")
     t.wait_for_selector('#body :text("Open the calendar.")')
+    expect(t.inner_text("#flash").strip() == "No memories for this date yet.", "quiet empty Flashback")
     seed()
     verify()
     t.hover('.memory:has-text("Snow at the cabin")')
