@@ -6159,6 +6159,7 @@ function commandList() {
   add('color', 'Set Note Color…', 'Note', null, { icon: 'palette', when: !!n, sub: () => ({ ph: 'Pick a color', items: [{ name: 'No Color', icon: 'x', run: () => { n.color = null; touch(n); renderAll(); } }, ...COLORS.map(c => ({ name: c.name, dot: c.hex, check: n.color === c.id, run: () => { n.color = c.id; touch(n); renderAll(); } }))] }) });
   add('remind', 'Remind Me About This Note…', 'Note', () => editReminder(null, n.id), { icon: 'bell', when: !!n });
   add('locknote', 'Lock Note in Vault', 'Note', () => lockMenu(null, n), { icon: 'lock', when: !!n && !n.locked });
+  add('unlocknote', 'Remove Lock from Note', 'Note', () => lockSeveral([n], false), { icon: 'unlock', when: !!n && !!n.locked && !n.deletedAt });
   add('leaflet', 'Send a Copy…', 'Note', () => sendCopy(n), { icon: 'share', when: un });
   add('webpage', 'Export Note as Web Page…', 'Note', () => exportWebPage(n), { icon: 'dl', when: un });
   add('exportmd', 'Export Note as Markdown', 'Note', () => exportNote(n, 'md'), { icon: 'dl', when: un });
