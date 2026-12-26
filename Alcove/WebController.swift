@@ -290,6 +290,12 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
                 // A batch, so a large library is never handed over in one piece (see each() in crypto.js).
                 let ids = body["ids"] as? [String] ?? []
                 reply(try database.records(ids: ids, limit: 8 * 1024 * 1024).map { $0.map { $0 as Any } ?? NSNull() }, nil)
+            case "replaceLocked":
+                guard let rows = body["rows"] as? [[String: String]] else {
+                    throw Database.Failure(message: "Missing vault records")
+                }
+                try database.replaceLocked(id: try string("id"), nonce: try string("nonce"), rows: rows)
+                reply(true, nil)
             case "put":
                 try database.put(id: try string("id"), record: try string("rec"))
                 reply(NSNull(), nil)

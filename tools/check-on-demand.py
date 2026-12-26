@@ -21,6 +21,16 @@ window.webkit = {messageHandlers:{
       case 'ids': if (window.oldApp) throw Error('Unknown store call: ids'); return [...db.items.keys()];
       case 'some': { const out = []; let n = 0; for (const id of m.ids) { const r = db.items.get(id) ?? null; db.reads.push(id); out.push(r); n += r?.length || 0; if (n >= 8388608) break; }
         db.biggest = Math.max(db.biggest, n); return out; }
+      case 'replaceLocked': {
+        if (JSON.parse(db.items.get(m.id)).n !== m.nonce) throw Error('stale note');
+        const next = new Map(db.items);
+        for (const row of m.rows) {
+          if (db.failPut?.(row)) throw Error('disk full');
+          next.set(row.id, row.rec);
+        }
+        db.items = next;
+        return true;
+      }
       case 'put': if (db.failPut?.(m)) throw Error('disk full'); db.items.set(m.id, m.rec); db.puts.push(m.id); return null;
       case 'del': db.items.delete(m.id); return null;
     }
@@ -38,7 +48,7 @@ window.webkit = {messageHandlers:{
 '''
 API = '''
 window.qa = {C, items, all, notes, save, removeItem, flush, saveIndex, blankNote, addFileRecord, fileTag, fullItem, loadAll, go, renderAll, lock, touch,
-  snapshot, versionsOf, showHistory, sealNote, lockMenu, exportBackup, openBackup, backupChecker, restoreBackup, portableZip, exportNote, runImport, gcFiles, cloudHistory, commitBody,
+  snapshot, versionsOf, showHistory, sealNote, unsealNote, lockMenu, exportBackup, openBackup, backupChecker, restoreBackup, portableZip, exportNote, runImport, gcFiles, cloudHistory, commitBody,
   ready: () => !!store && hasSodium, lastActive: () => lastActive,
   async start() { const r = await C.createKeyring('Test-Example-456'); cipher = r.cipher; keyring = r.keyring; await store.setMeta('keyring', keyring); await loadAll(); enterApp(); await flush(); },
   open: id => { sel = id; loadedId = null; openLocked = null; renderAll(); },
@@ -145,6 +155,15 @@ with sync_playwright() as pw:
         r = p.evaluate('''async id => { await qa.setVault(); await qa.reopen(); const n = qa.items.get(id[0]); qa.open(id[0]); await qa.sealNote(n, n, qa.vault());
           const gone = !qa.items.has(id[1]) && !db.items.has(id[1]); return [n.locked, gone]; }''', d[0])
         assert r == [True, True], r
+        for fail_note in [False, True]:
+            assert p.evaluate('''async ([id,failNote]) => {
+              await qa.flush();
+              const n = qa.items.get(id), box = n.lockbox, before = JSON.stringify([...db.items]);
+              db.failPut = row => (row.id === id) === failNote;
+              try { await qa.unsealNote(n); return false; }
+              catch { return n.locked && box === n.lockbox && before === JSON.stringify([...db.items]); }
+              finally { db.failPut = null; }
+            }''', [d[0][0], fail_note])
         p.evaluate('id => { qa.open(id); void qa.lockMenu(document.querySelector("#edicons") || document.body, qa.items.get(id)); }', d[0][0])
         p.click('text=Remove Lock')
         until(p, '!qa.items.get(%s).locked' % json.dumps(d[0][0]))

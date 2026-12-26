@@ -851,8 +851,10 @@ html.phone #meta:not(.adding):has(#tagin:only-child),
 html.phone #edfoot span:not(#savestate):not(.ok),
 html.phone #edmain:has(#body:focus) #edfoot:not(:has(.unsaved)),
 html.phone #edmain:not(:focus-within) #tb {display:none}
-/* iOS 26 floats its own arrows-and-checkmark bar over the bottom of the page while a note is being edited, even with the keyboard down. There's no supported way to remove it, so the formatting bar stays clear of it. */
-html.phone.kbfloat #edmain:focus-within #tb{padding-bottom:calc(env(safe-area-inset-bottom) + 4px + var(--kbfloat,60px))}
+/* iOS 26 can cover the last ~30px of the resized editor. Count the safe area
+   toward that clearance. The floating accessory can cover more of the sidebar. */
+html.phone.kbfloat #edmain:focus-within #tb{padding-bottom:calc(4px + max(env(safe-area-inset-bottom),34px))}
+html.phone.kbfloat:has(:is(input,textarea,[contenteditable=true]):focus) #app.sideopen #sidefoot{padding-bottom:calc(10px + max(0px,60px - env(safe-area-inset-bottom)))}
 html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
 </style>
 </head>

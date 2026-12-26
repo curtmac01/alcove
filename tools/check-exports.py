@@ -19,6 +19,18 @@ const v=await C.createVault('Vault-Example-456');save({id:C.uid(),type:'vault',.
 sel=l.id;renderEditor();
 await lockMenu(null,l);
 if (!l.locked || !openLocked || items.has(txt.id)) throw Error('Vault lock failed');
+await flush();
+const originalPut = IDBObjectStore.prototype.put, beforeUnlock = JSON.stringify(await store.all());
+let interrupted = false;
+try {
+  IDBObjectStore.prototype.put = function(row,...args) {
+    if (row.id === l.id) { interrupted = true; throw Error('disk full'); }
+    return originalPut.call(this,row,...args);
+  };
+  await unsealNote(l);
+  throw Error('Expected rollback');
+} catch (e) { if (!interrupted || !l.locked || JSON.stringify(await store.all()) !== beforeUnlock) throw Error('Incomplete rollback'); }
+finally { IDBObjectStore.prototype.put = originalPut; }
 body.insertAdjacentHTML('beforeend','<p>Still private</p>');
 await commitBody();
 let blocked=false;
