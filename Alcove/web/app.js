@@ -5361,7 +5361,7 @@ async function importFiles(fl, pictures = !!pictureH()) {
   if (r.duplicate) return toast('Already imported. No duplicate notes added.');
   const warning = [r.locked || r.encrypted ? (r.locked ? r.locked + ' locked or unreadable notes skipped.' : 'Encrypted content skipped.') + ' Open them in the source app, export them as readable Markdown and import that. You can lock them here afterwards. Keep the source until you verify the import.' : '',
     r.cancelled ? 'Protected imports skipped or cancelled. No unlocked copies were made.' : '',
-    r.duplicates ? r.duplicates + ' unchanged notes skipped.' : '',
+    r.duplicates ? `${r.duplicates} note${r.duplicates === 1 ? ' was' : 's were'} already in Alcove from an earlier import, so ${r.duplicates === 1 ? 'it stays' : 'they stay'} where ${r.duplicates === 1 ? 'it is' : 'they are'}.` : '',
     r.revisions ? r.revisions + ' changed source files saved as separate notes. Originals kept.' : '',
     r.secured ? r.secured + ' imported into the vault. Update Alcove on every device to open protected attachments.' : ''].filter(Boolean).join(' ');
   if (!r.notes && warning) return dialog({ title:'Nothing Imported', text:warning, ok:'OK',cancel:null });
@@ -5758,7 +5758,8 @@ async function importEntries(entries,batch,secure = false) {
   const initial = cipher, vault = vaultC;
   const checkSession = () => { if (!initial || cipher !== initial) throw Error('Library locked. Reopen it before importing again.'); };
   const previous = new Set(), fingerprints = new Set();
-  for (const n of notes()) if (n.importPath) { previous.add(n.importPath); fingerprints.add(n.importKey); }
+  // Notes already here are skipped. Ones in the Trash don't count: importing again brings them back as new notes.
+  for (const n of alive()) if (n.importPath) { previous.add(n.importPath); fingerprints.add(n.importKey); }
   const digest = async value => b64(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))));
   const td = new TextDecoder(), now = Date.now(), r = { notes: 0, files: 0, notebooks: 0, locked: 0, encrypted: false, root: null, rootTitles: [] }, made = [];
   // Attachments wait here with only their details, then each is read, encrypted and saved in turn.
