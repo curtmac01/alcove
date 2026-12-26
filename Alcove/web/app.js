@@ -9,6 +9,7 @@ const DEV = PHONE ? 'iPhone' : 'Mac';
 const BIO = window.folioBioName || 'Touch ID';
 const OTHER = 'other device';
 if (PHONE) document.documentElement.classList.add('phone');
+if (PHONE && window.folioFloatingKeyboardBar) document.documentElement.classList.add('kbfloat');
 
 // ---------- icons ----------
 const P = {
@@ -3379,6 +3380,7 @@ async function noteMenu(anchor, prev, extra = []) {
     { label: n.favorite ? 'Remove from Shortcuts' : 'Add to Shortcuts', act: () => { n.favorite = !n.favorite; touch(n); renderAll(); } },
     { label: 'Duplicate', act: () => duplicateNote(n) },
     { label: 'Select Notes…', act: () => startPicking(n.id) },
+    { label: n.locked ? 'Remove Lock…' : 'Lock Note…', icon: ic(n.locked ? 'unlock' : 'lock', 'currentColor', 14), act: () => lockSeveral([n], !n.locked) },
     '-',
     ...(n.locked ? [] : [{ label: 'Version History…', icon: ic('history', 'currentColor', 14), act: () => showHistory(n) }]),
     ...(locked ? [] : [{ label: 'Link to Note…', icon: ic('link', 'currentColor', 14), act: () => openLinkPicker(false) }]),
@@ -6467,9 +6469,7 @@ if (PHONE) {
         const name = v?.t.trim().replace(/^#/, ''); if (!name) return;
         const t = tagByName(name); if (!n.tags.includes(t.id)) { n.tags.push(t.id); touch(n); } renderAll(); toast('Tagged #' + t.title);
       } },
-      ...(n.locked ? [] : [{ label: 'Move to Vault', icon: ic('lock', 'currentColor', 15), act: async () => {
-        await select(n.id); $('#app').classList.remove('editing'); lockMenu(anchor, n);
-      } }])
+      { label: n.locked ? 'Remove Lock…' : 'Lock Note…', icon: ic(n.locked ? 'unlock' : 'lock', 'currentColor', 15), act: () => lockSeveral([n], !n.locked) }
     ]);
   }
   lb.addEventListener('touchstart', e => {
