@@ -2062,12 +2062,23 @@ function notebookMenu(anchor, id) {
     { label: 'Move To…', act: () => moveNotebookDialog(id) },
     ...(nb.parentId ? [{ label: 'Move to Top Level', act: () => moveNotebook(id, null) }] : []),
     '-',
-    { label: 'Delete Notebook', danger: true, act: async () => {
-      const v = await dialog({ title: `Delete “${nb.title}”?`, text: 'Its sub-notebooks move up a level. Notes stay in Notes unless you also move them to Trash.', fields: [{ id: 'tr', label: 'Also move its notes to Trash', type: 'checkbox' }], ok: 'Delete', danger: true });
-      if (!v) return;
-      removeNotebook(id, v.tr); renderAll();
-    } }
+    { label: 'Delete Notebook', danger: true, act: () => deleteNotebookAsk(id) }
   ]);
+}
+// Asks before deleting a notebook. With sub-notebooks it asks whether they go too, or move up a level.
+// Notes are never deleted for good here: they stay in Notes, or go to the Trash when asked.
+async function deleteNotebookAsk(id) {
+  const nb = items.get(id); if (nb?.type !== 'notebook') return;
+  const subs = all('notebook').filter(b => b.id !== id && within(b.id, id));
+  const fields = subs.length ? [{ id: 'subs', label: `Also delete its ${countOf(subs.length, 'sub-notebook')}`, type: 'checkbox' }] : [];
+  fields.push({ id: 'tr', label: 'Also move the notes to Trash', type: 'checkbox' });
+  const v = await dialog({ title: `Delete “${nb.title}”?`, ok: 'Delete', danger: true, fields,
+    text: subs.length ? `It has ${countOf(subs.length, 'sub-notebook')}. Unless you delete them too, they move up a level. Notes stay in Notes unless you also move them to Trash.`
+      : 'Notes stay in Notes unless you also move them to Trash.' });
+  if (!v || !cipher) return;
+  if (v.subs) { const depth = b => { let d = 0; for (let x = b; x?.parentId && d < 64; x = items.get(x.parentId)) d++; return d; }; for (const b of subs.sort((a, b) => depth(b) - depth(a))) removeNotebook(b.id, v.tr); }
+  removeNotebook(id, v.tr); renderAll();
+  toast(v.subs ? `Deleted ${nb.title} and ${countOf(subs.length, 'sub-notebook')}` : `Deleted ${nb.title}`);
 }
 // Deletes one notebook. Its sub-notebooks move up a level; its notes stay unless they go to the Trash too.
 function removeNotebook(id, trashNotes) {
