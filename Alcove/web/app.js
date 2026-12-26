@@ -3975,11 +3975,20 @@ function cloudNotice(message, detail = message, quiet = false) {
 }
 // Notes from another device are still arriving. Sync carries on by itself, so this isn't a problem to report unless it
 // lasts. The list of notes can also arrive just before a note does, which settles in moments.
-let arrivingSince = 0;
+// Notes that just came in count as progress, so the wait is measured from the last one, not from the start.
+let arrivingSince = 0, syncProgressAt = 0, troubleSince = 0;
 function cloudArriving(reason) {
   const passing = /^Older cloud record/.test(reason || '');
   if (!passing && !/^(Waiting for (remaining iCloud records|a complete iCloud inventory|the iCloud keyring|complete, verified iCloud files)|iCloud is still updating)/.test(reason || '')) { arrivingSince = 0; return false; }
-  arrivingSince ||= Date.now(); return Date.now() - arrivingSince < (passing ? 2 : 15) * 60000;
+  arrivingSince ||= Date.now(); return Date.now() - Math.max(arrivingSince, syncProgressAt) < (passing ? 2 : 15) * 60000;
+}
+// Problems that need you. Anything else that turns up while notes are still coming in is a passing hiccup: it says
+// Syncing… and only says paused if it lasts a couple of minutes with nothing arriving.
+const SYNC_STOPS = /keys?\b|librar|account|Keychain|unavailable|Unverified|recovery|backup|Automatic setup|Unlock|newer version|lost access|storage|permission/i;
+function cloudBlip(st) {
+  if (!st.error || SYNC_STOPS.test(st.error)) { troubleSince = 0; return false; }
+  troubleSince ||= Date.now();
+  return !!st.busy || Date.now() - Math.max(troubleSince, syncProgressAt) < 120000;
 }
 const showArriving = () => cloudNotice('Syncing…', 'Getting your notes from iCloud. Keep Alcove open.', true);
 function cloudState(st) {
@@ -3997,9 +4006,10 @@ function cloudState(st) {
   nextCloudCheck = Date.now() + 30000;
   if (!navigator.onLine) cloudNotice('Offline', 'Changes stay on this device until you reconnect.');
   else if (cloudArriving(st.error)) showArriving();
+  else if (cloudBlip(st)) { cloudSoon(15000); cloudNotice('Syncing…', 'Syncing with iCloud Drive', true); }
   else if (st.error) cloudNotice('Sync paused', 'iCloud paused · ' + st.error);
   else if (st.skipped || !st.on) cloudNotice('Sync paused', 'Open Data settings');
-  else if (st.waiting || !st.last) { cloudSoon(2000); cloudNotice('Syncing…', 'Saving to iCloud Drive', true); }
+  else if (st.waiting || !st.last || st.busy) { cloudSoon(2000); cloudNotice('Syncing…', st.waiting ? 'Saving to iCloud Drive' : 'Syncing with iCloud Drive', true); }
   else cloudNotice('Synced', 'All notes saved to iCloud Drive', true);
 }
 async function connectLibrary(enroll = false) {
@@ -4405,6 +4415,9 @@ async function syncJoinFromLock() {
 window.folioSyncChanged = async (ids, keyChanged, others) => {
   if (keyChanged) { try { keyring = await store.getMeta('keyring') || keyring; } catch { /* keep the one we have */ } }
   if (!cipher || (!ids?.length && !others?.length)) return;
+  // Changes are coming in: say so straight away, and look again shortly for when they're done.
+  syncProgressAt = Date.now();
+  if (nextCloudCheck !== Infinity && navigator.onLine) { cloudNotice('Syncing…', 'Getting changes from iCloud Drive', true); cloudSoon(3000); }
   const active = cipher, rival = new Set((others || []).map(o => o.id));
   const kept = new Map(); // changed here but not yet saved: this device's copy wins, and the folder's becomes the other version
   let changed = false, openChanged = false;
