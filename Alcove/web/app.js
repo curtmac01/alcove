@@ -1664,6 +1664,11 @@ function renderFlash() {
   if (!cipher) { el.replaceChildren(); return; }
   const base = fbBase(), entries = flashbackGroups(base).flatMap(g =>
     g.notes.map(({n,k}) => ({n,k,label:k.slice(5) === dayKey(base).slice(5) ? k.slice(0,4) : g.label})));
+  if (!entries.length) {
+    el.innerHTML = '<p class="fbempty">No memories for this date yet.</p>';
+    el.dataset.base = dayKey(base);
+    return;
+  }
   const collapsed = !!settings().flashCollapsed;
   const rows = collapsed ? '' : entries.map(({n,k,label}) => {
     const date = dailyTitle(k), title = (n.title || '').trim();
@@ -1674,7 +1679,7 @@ function renderFlash() {
   }).join('');
   const old = el.querySelector('.memories')?.scrollTop || 0;
   el.innerHTML = `<button class="flashToggle" aria-expanded="${!collapsed}">${ic('flash')} Flashback <span>${entries.length}</span>${ic('chev','currentColor',13)}</button>
-    ${collapsed ? '' : `<div class="memories">${rows || '<p class="fbempty">No matching notes for this date.</p>'}
+    ${collapsed ? '' : `<div class="memories">${rows}
     <button class="fbset" data-fbset>${ic('gear','currentColor',13)} Flashback Settings</button></div>`}`;
   if (!collapsed && el.dataset.base === dayKey(base)) el.querySelector('.memories').scrollTop = old;
   el.dataset.base = dayKey(base);
@@ -3315,14 +3320,40 @@ $('#edicons').addEventListener('click', async e => {
 });
 // Takes a note out of the vault. Its files become ordinary encrypted attachments again.
 async function unsealNote(n, keepDate = false) {
-  const box = n.lockbox, key = vaultC, edited = n.updatedAt, d = await openVaultBody(key, n.id, box);
+  if (!await flush()) throw Error('Save pending changes before removing the lock.');
+  const key = vaultC, session = cipher, box = n.lockbox, stamp = lastSave.get(n.id);
+  const unchanged = () => key && key === vaultC && session === cipher && items.get(n.id) === n &&
+    n.locked && n.lockbox === box && lastSave.get(n.id) === stamp && !dirty.has(n.id);
+  if (!unchanged()) return false;
+  const [prior] = await store.some([n.id]);
+  const disk = prior && await C.openJSON(session, prior, C.itemAD(n.id));
+  if (!disk?.locked || disk.lockbox?.c !== box.c || disk.lockbox?.n !== box.n || !unchanged()) return false;
+  const d = await openVaultBody(key, n.id, box);
   const files = await loadFiles(d.html, id => d.files?.find(x => x.id === id) || fullItem(id));
-  if (!key || vaultC !== key || !n.locked || items.get(n.id) !== n || n.lockbox !== box) return false;
-  const ids = new Map();
-  for (const f of files) { const id = C.uid(); ids.set(f.id, id); save({ ...f, id }); }
+  const ids = new Map(), copies = files.map(f => {
+    const id = C.uid(); ids.set(f.id, id); return { ...f, id };
+  });
+  const html = clean(d.html).replace(/data-file="([\w-]+)"/g, (_, id) => 'data-file="' + ids.get(id) + '"');
+  const next = { ...n, html, text:d.text, locked:false, updatedAt:keepDate ? n.updatedAt : Date.now() };
+  delete next.lockbox; delete next.fileRefs;
+  // Prepare sealed records off the live map. Only publish them after one durable transaction.
+  const records = [];
+  for (const obj of [...copies, next]) {
+    if (!unchanged()) return false;
+    records.push({ id:obj.id, ...await C.sealJSON(session, obj, C.itemAD(obj.id)) });
+  }
+  if (!unchanged()) return false;
+  await store.replaceLocked(n.id, prior.n, records);
+  if (session !== cipher || items.get(n.id) !== n) return false;
+  for (const f of copies) {
+    items.set(f.id, slim(f)); lastSave.set(f.id, performance.now());
+    if (lazy) remember(f);
+  }
+  if (copies.length && lazy) indexSoon();
   if (sel === n.id) { loadedId = null; openLocked = null; }
-  n.html = clean(d.html).replace(/data-file="([\w-]+)"/g, (_, id) => 'data-file="' + ids.get(id) + '"'); n.text = d.text; n.locked = false; delete n.lockbox; delete n.fileRefs;
-  touch(n); if (keepDate) n.updatedAt = edited;
+  Object.assign(n, next); delete n.lockbox; delete n.fileRefs;
+  lastSave.set(n.id, performance.now()); edited = true; listEdits.add(n.id); queueList(true);
+  if (cloudCalm) { cloudNotice('Syncing…', 'Saving to iCloud Drive', true); cloudSoon(3000); }
   return true;
 }
 /** Locks or unlocks many notes with one vault password. Each note is finished before the next, so stopping is safe. */
@@ -3347,14 +3378,15 @@ async function lockSeveral(list, lock) {
         if (lock) await sealNote(n, n, key, true); else if (!await unsealNote(n, true)) throw Error('Note changed. Try again.');
         if (unsaved > 16e6 && !await flush()) throw Error('Not saved yet. Check storage.');
         done++;
-      } catch (e) { failed.push([n.title || 'Untitled', String(e.message || e)]); }
+      } catch (e) { failed.push([n.title || 'Untitled', String(e?.message || e || 'Save failed.')]); }
     }
     box.querySelector('p').textContent = `${done + failed.length} of ${todo.length}`;
     await new Promise(r => setTimeout(r)); // lets Stop and the count through
   }
   if (cipher !== session) return;
   const cut = vaultC !== key ? ' The vault locked before the rest.' : '';
-  box.close(); await flush(); loadedId = null; renderAll();
+  box.close(); const saved = await flush(); loadedId = null; renderAll();
+  if (!saved) return toast('Some changes are still waiting to save. Check storage and retry.');
   const said = `${lock ? 'Locked' : 'Removed the lock from'} ${countOf(done, 'note')}.${cut}`;
   if (!failed.length) return toast(said);
   await dialog({ title: `${countOf(failed.length, 'Note')} Couldn't Be ${lock ? 'Locked' : 'Unlocked'}`, html: `<p>${esc(said)}</p><div class="lost"><ul>${failed.slice(0, 200).map(([a, b]) => `<li><b>${esc(a)}</b><span>${esc(b)}</span></li>`).join('')}</ul></div>`, ok: 'OK', cancel: null });
@@ -3377,7 +3409,14 @@ async function lockMenu(anchor, n) {
     { label: 'Remove Lock', act: async () => {
       if (!(await ensureVault('Enter your vault password to remove the lock.'))) return;
       await commitBody();
-      if (await unsealNote(n)) { renderEditor(); toast('Lock removed'); }
+      const busy = document.createElement('dialog');
+      busy.textContent = 'Removing lock…'; busy.oncancel = e => e.preventDefault();
+      document.body.append(busy); busy.showModal();
+      try {
+        if (!await unsealNote(n)) return toast('Note changed. Reopen it and try again.');
+        renderEditor(); toast('Lock removed');
+      } catch { toast('Could not remove the lock. Check storage and your app version, then retry.'); }
+      finally { busy.remove(); }
     } }
   ]);
 }
@@ -4006,6 +4045,8 @@ function cloudState(st) {
   nextCloudCheck = Date.now() + 30000;
   if (!navigator.onLine) cloudNotice('Offline', 'Changes stay on this device until you reconnect.');
   else if (cloudArriving(st.error)) showArriving();
+  // An expired arrival timeout must not start a second transient-error timer.
+  else if (arrivingSince) cloudNotice('Sync paused', 'No recent iCloud progress. Retrying automatically.');
   else if (cloudBlip(st)) { cloudSoon(15000); cloudNotice('Syncing…', 'Syncing with iCloud Drive', true); }
   else if (st.error) cloudNotice('Sync paused', 'iCloud paused · ' + st.error);
   else if (st.skipped || !st.on) cloudNotice('Sync paused', 'Open Data settings');
@@ -4114,7 +4155,6 @@ async function combineLibraries() {
         // Both libraries came from the same notes at some point. Attachments and old versions with one id are the same
         // item. A note may have been edited on both, so this one is added as its own note.
         if (o.type !== 'note' || other.type !== 'note') { away.add(o.id); continue; }
-        if (o.html === other.html && o.title === other.title && !o.locked) { away.add(o.id); continue; }
         if (o.locked) throw Error(`A vault note is on both devices. Unlock it on this ${DEV}, then try again. Nothing was changed.`);
         full = { ...o, id: C.uid() };
       }
@@ -4321,11 +4361,25 @@ async function syncJoin(remoteKeyring, recs, info) {
   for (const r of recs) { try { theirs.set(r.id, await C.openJSON(rc, r, C.itemAD(r.id))); } catch { /* not readable with that password: left alone */ } }
   if (recs.length && !theirs.size) { rc.wipe(); return dialog({ title: "Couldn't Open Those Notes", text: "The password worked, but the notes in that folder didn't open with it. Nothing was changed.", ok: 'OK', cancel: null }); }
   const { keep, drop } = syncMergePlan(theirs);
+  if (keep.some(o => o.type === 'note' && o.locked && theirs.has(o.id)) ||
+      (all('vault').length && [...theirs.values()].some(o => o.type === 'vault'))) {
+    rc.wipe();
+    await dialog({ title: 'Vault Conflict', text: 'Resolve locked notes before combining these libraries. Nothing was changed.', ok: 'OK', cancel: null });
+    return false;
+  }
+  // A conflicting local note must not overwrite the folder's record under the same id.
+  for (const o of keep) if (o.type === 'note' && theirs.has(o.id)) {
+    drop.push(o.id);
+    o.id = C.uid();
+  }
   for (const o of keep) {
     const full = o.stub ? await fullItem(o.id) : o; // never write a stub over the record it stands for
     if (full) await store.put({ id: o.id, ...(await C.sealJSON(rc, full, C.itemAD(o.id))) });
   }
-  for (const id of drop) await store.del(id);
+  for (const id of drop) {
+    if (theirs.has(id)) await store.put(recs.find(r => r.id === id));
+    else await store.del(id);
+  }
   await store.setMeta('keyring', remoteKeyring);
   const hadDev = dev.stored, pres = dev.presence;
   keyring = remoteKeyring; cipher.wipe(); cipher = rc; dirty.clear();
@@ -4363,7 +4417,10 @@ function syncMergePlan(theirs) {
   for (const t of all('tag')) { const m = T.find(o => o.type === 'tag' && o.title === t.title); if (m) map.set(t.id, m.id); }
   const R = id => map.get(id) ?? id;
   const tNotes = T.filter(o => o.type === 'note' && !o.deletedAt);
-  const sameList = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+  // Two distinct notes can look identical. In particular all vault bodies look empty.
+  // Only collapse an unchanged copy of the same record. Uncertain matches keep both.
+  const sameNote = (a, b) => b?.type === 'note' && !a.locked && !b.locked &&
+    JSON.stringify(a) === JSON.stringify(b);
   const keep = [], drop = [];
   const exDrop = new Set(tNotes.length ? [...items.values()].filter(o => o.type === 'note' && o.example && !o.locked && o.updatedAt === o.createdAt).map(o => o.id) : []);
   const usedHere = id => [...items.values()].some(n => n.type === 'note' && !exDrop.has(n.id) && ((n.notebooks || []).includes(id) || (n.tags || []).includes(id)));
@@ -4373,9 +4430,7 @@ function syncMergePlan(theirs) {
     if (map.has(o.id) || (o.type === 'settings' && ts) || (o.type === 'vault' && T.some(x => x.type === 'vault'))) { drop.push(o.id); continue; }
     if (o.type === 'note') {
       c = { ...o, notebooks: (o.notebooks || []).map(R), tags: (o.tags || []).map(R) };
-      const untouchedWelcome = !o.locked && o.title === 'Welcome to Alcove' && o.html === WELCOME_HTML;
-      const twin = tNotes.some(t => t.title === c.title && t.html === c.html && sameList(t.notebooks || [], c.notebooks));
-      if ((untouchedWelcome && tNotes.length) || twin) { drop.push(o.id); continue; }
+      if (sameNote(c, theirs.get(o.id))) { drop.push(o.id); continue; }
     } else if (o.type === 'notebook') c = { ...o, parentId: o.parentId ? R(o.parentId) : null };
     else if (o.type === 'settings') {
       c = { ...o };
