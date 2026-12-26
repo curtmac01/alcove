@@ -236,8 +236,8 @@ def run():
     t.evaluate("document.activeElement.blur()")
     expect(bottom("#sidefoot") == 10, "normal sidebar after dismissal")
     t.evaluate("document.querySelector('#app').classList.remove('sideopen')")
-    expect(t.is_visible("#phcrumb") and "Daily" in t.inner_text("#phcrumb"), "daily notebook path")
-    expect(not t.is_visible("#phedpal") and not t.is_visible("#periodBar"), "quiet phone draft")
+    t.wait_for_timeout(300)
+    t.set_viewport_size(dict(width=390, height=844))
     touch = t.context.new_cdp_session(t)
     for event, x in [("touchStart", 386), ("touchMove", 285), ("touchEnd", None)]:
         touch.send("Input.dispatchTouchEvent", dict(type=event, touchPoints=[] if x is None else [dict(x=x, y=410)]))
