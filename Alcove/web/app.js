@@ -1165,14 +1165,32 @@ function sidePage(tab) {
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
     el.animate([{transform:'translateX('+(tab === 'home' ? -20 : 20)+'px)',opacity:.4}, {transform:'none',opacity:1}],{duration:155});
 }
+function notebookOrder(pid) {
+  const jn = journalNb();
+  const rank = n => { const i = JOURNAL_ORDER.indexOf(n.title); return i < 0 ? 99 : i; };
+  return (a, b) => pid && pid === jn ? rank(a) - rank(b) || byTitle(a, b) : !pid ? (b.id === jn) - (a.id === jn) || byTitle(a, b) : byTitle(a, b);
+}
+// A note can belong to several branches. Count it only once in each shared ancestor.
+function countNotebooks(notes) {
+  const counts = new Map();
+  for (const n of notes) {
+    const seen = new Set();
+    for (const id of n.notebooks) {
+      for (let b = items.get(id); b?.type === 'notebook' && !seen.has(b.id); b = items.get(b.parentId)) {
+        seen.add(b.id);
+        counts.set(b.id, (counts.get(b.id) || 0) + 1);
+      }
+    }
+  }
+  return counts;
+}
 function renderSide() {
   const live = alive(), s = uiState(), tab = s.sideTab;
   document.querySelectorAll('#tabs [data-tab]').forEach(b => { const on = b.dataset.tab === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
   // One pass over the notes for every count, rather than one pass per notebook, tag and color.
-  const nbC = new Map(), tagC = new Map(), colC = new Map(), bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+  const nbC = countNotebooks(live), tagC = new Map(), colC = new Map(), bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
   const tplNb = templatesNb(); let nTpl = 0, nDaily = 0, nFav = 0;
   for (const n of live) {
-    for (const b of n.notebooks) bump(nbC, b);
     for (const t of n.tags) bump(tagC, t);
     if (n.color) bump(colC, n.color);
     if (tplNb && n.notebooks.includes(tplNb)) nTpl++;
@@ -1204,9 +1222,7 @@ function renderSide() {
     h += `<div class="spacehead droproot" data-drop-root title="Drop a notebook here to move it to the top level"><span class="lbl">Notebooks</span>${hb('picknb', 'checks', 'Select Notebooks') + hb('collapse', 'collapse', 'Collapse All') + hb('newnb', 'newfolder', 'New Notebook')}</div>`;
     const jn = journalNb(), dn = defaultNb(), hp = settings().homepage;
     const periodIds = new Set([dailyNb(), ...Object.keys(PERIODS).map(p => pcfg(p).nb)].filter(Boolean));
-    const rank = n => { const i = JOURNAL_ORDER.indexOf(n.title); return i < 0 ? 99 : i; };
-    const order = pid => (a, b) => pid && pid === jn ? rank(a) - rank(b) || byTitle(a, b) : !pid ? (b.id === jn) - (a.id === jn) || byTitle(a, b) : byTitle(a, b);
-    const tree = (pid, depth) => nbs.filter(n => (n.parentId || null) === pid).sort(order(pid)).map(n => {
+    const tree = (pid, depth) => nbs.filter(n => (n.parentId || null) === pid).sort(notebookOrder(pid)).map(n => {
       const has = nbs.some(c => c.parentId === n.id), open = has && isOpen(n.id), isT = n.id === templatesNb();
       const badge = n.id === hp ? [ic('home', 'currentColor', 12), 'Homepage'] : n.id === dn ? [ic('check', 'currentColor', 12), 'Default notebook for new notes'] : null;
       let r = navRow({ kind: 'notebook', id: n.id, icon: ic(n.id === jn || periodIds.has(n.id) ? 'cal' : isT ? 'tpl' : open ? 'folderOpen' : 'folder', 'currentColor', 15), label: n.title, count: cnt(nbCount(n.id)), depth, chev: has ? (open ? 'open' : true) : false, more: true, drag: true, badge });
@@ -2283,7 +2299,7 @@ function filtered() {
     case 'trash': l = l.filter(n => n.deletedAt); break;
     case 'favorites': l = l.filter(n => !n.deletedAt && n.favorite); break;
     case 'daily': l = l.filter(n => !n.deletedAt && n.daily); break;
-    case 'notebook': l = l.filter(n => !n.deletedAt && n.notebooks.includes(view.id)); break;
+    case 'notebook': l = notesInside([view.id]); break;
     case 'tag': l = l.filter(n => !n.deletedAt && n.tags.includes(view.id)); break;
     case 'color': l = l.filter(n => !n.deletedAt && n.color === view.id); break;
     default: l = l.filter(n => !n.deletedAt && (!isTpl(n) || q));
@@ -2313,12 +2329,32 @@ const ROWS_STEP = 80;
 const listRows = { key: '', shown: 0, seq: [] };
 const seqHTML = ([n, name]) => n ? rowHTML(n) : `<div class="grp">${name === 'Pinned' ? ic('pin', 'currentColor', 12) : ''}${name}</div>`;
 let remindIds = new Set();
-function rowHTML(n) {
+function notebookIcon(id) {
+  return id === journalNb() || id === dailyNb() || Object.keys(PERIODS).some(p => pcfg(p).nb === id)
+    ? 'cal' : id === templatesNb() ? 'tpl' : 'folder';
+}
+function notebookOverview(children, list) {
+  const counts = countNotebooks(list);
+  const rows = children.map(b => `<button class="subbook" data-subbook="${esc(b.id)}">
+    ${ic(notebookIcon(b.id), 'currentColor', 17)}<span>${esc(b.title)}</span>
+    ${settings().sideCounts === false ? '' : '<small>' + (counts.get(b.id) || 0) + '</small>'}
+    ${ic('chev','currentColor',13)}</button>`).join('');
+  return `<div class="grp">Notebooks</div>${rows}` + (list.length ?
+    '<div class="grp recentHead">Recent notes<button data-overview="all">See all</button></div>' : '');
+}
+function rowHTML(n, recent = false) {
   const nbs = n.notebooks.map(id => items.get(id)?.title).filter(Boolean);
   const tags = n.tags.map(id => items.get(id)?.title).filter(Boolean);
   const meta = [];
   if (view.kind === 'trash') { const td = settings().trashDays, left = Math.max(0, Math.ceil((n.deletedAt + td * 864e5 - Date.now()) / 864e5)); meta.push(`<span>Deleted ${esc(rel(n.deletedAt))}${td > 0 ? ` · ${left} day${left === 1 ? '' : 's'} left` : ''}</span>`); }
   else meta.push(`<span>${esc(rel(n.updatedAt))}</span>`);
+  if (view.kind === 'notebook') {
+    const id = n.notebooks.includes(view.id) ? view.id : n.notebooks.find(id => within(id, view.id));
+    if (id && (recent || id !== view.id)) {
+      if (recent) meta.length = 0;
+      meta.push(`<span class="chip">${ic(notebookIcon(id), 'currentColor', 12)}<span class="cn">${esc(items.get(id)?.title || '')}</span></span>`);
+    }
+  }
   if (view.kind !== 'notebook') nbs.slice(0, 1).forEach(b => meta.push(`<span class="chip">${ic('folder', 'currentColor', 11)}<span class="cn">${esc(b)}</span></span>`));
   tags.slice(0, 3).forEach(t => meta.push(`<span class="chip"><span class="cn">#${esc(t)}</span></span>`));
   const marks = (n.favorite ? ic('star', 'var(--yellow)', 12, true) : '') + (n.locked ? ic('lock', 'var(--ink3)', 12) : '') + (remindIds.has(n.id) ? ic('bell', 'var(--ink3)', 13) : '');
@@ -2369,13 +2405,33 @@ function renderList() {
     ]);
   });
   $('#empty')?.addEventListener('click', emptyTrash);
+  let prefix = '';
+  if (view.kind === 'notebook' && !q && !picking) {
+    const children = all('notebook').filter(b => b.parentId === view.id).sort(notebookOrder(view.id));
+    const parent = items.get(items.get(view.id)?.parentId);
+    if (view.allNotes && children.length) {
+      prefix = `<button class="overviewBack" data-overview="recent">${ic('chevL')}Notebook overview</button>`;
+    } else {
+      if (parent?.type === 'notebook') prefix = `<button class="overviewBack" data-subbook="${esc(parent.id)}">${ic('chevL')}<span>${esc(parent.title)}</span></button>`;
+      if (children.length) {
+        const recent = l.sort((a,b) => b.updatedAt - a.updatedAt).slice(0, 5);
+        remindIds = new Set(all('reminder').filter(r => !r.done && r.noteId).map(r => r.noteId));
+        const lb = $('#listbody');
+        if (listRows.key !== listKey()) lb.scrollTop = 0;
+        Object.assign(listRows, {key:listKey(), shown:recent.length, seq:recent.map(n => [n])});
+        lb.innerHTML = prefix + notebookOverview(children, l) + recent.map(n => rowHTML(n, true)).join('');
+        return;
+      }
+    }
+  }
   if (!l.length) {
+    Object.assign(listRows, { key:listKey(), shown:0, seq:[] });
     if (!PHONE && !q && ['notes','notebook','favorites','color','tag'].includes(view.kind)) {
-      $('#listbody').innerHTML = `<div class="empty firstNote">${ic('notes','currentColor',36)}<strong>No notes yet</strong><button id="createFirst">Create your first note <kbd>${isMac ? '⌘N' : 'Alt+N'}</kbd></button></div>`;
+      $('#listbody').innerHTML = prefix + `<div class="empty firstNote">${ic('notes','currentColor',36)}<strong>No notes yet</strong><button id="createFirst">Create your first note <kbd>${isMac ? '⌘N' : 'Alt+N'}</kbd></button></div>`;
       $('#createFirst').onclick = () => newNote();
       return;
     }
-    $('#listbody').innerHTML = `<div class="empty">${ic(view.kind === 'trash' ? 'trash' : q ? 'search' : view.kind === 'daily' ? 'cal' : 'notes', 'currentColor', 36)}<div>${q ? 'No notes match your search.' : view.kind === 'trash' ? 'Trash is empty.' : view.kind === 'daily' ? 'No daily notes yet. Pick a day in the calendar.' : 'No notes here yet.'}</div></div>`;
+    $('#listbody').innerHTML = prefix + `<div class="empty">${ic(view.kind === 'trash' ? 'trash' : q ? 'search' : view.kind === 'daily' ? 'cal' : 'notes', 'currentColor', 36)}<div>${q ? 'No notes match your search.' : view.kind === 'trash' ? 'Trash is empty.' : view.kind === 'daily' ? 'No daily notes yet. Pick a day in the calendar.' : 'No notes here yet.'}</div></div>`;
     return;
   }
   const groups = [];
@@ -2405,9 +2461,9 @@ function renderList() {
   const at = sel ? seq.findIndex(([n]) => n?.id === sel) : -1;
   if (at >= want) want = at + ROWS_STEP; // keep the open note's row in the list
   listRows.seq = seq; listRows.shown = Math.min(want, seq.length);
-  $('#listbody').innerHTML = seq.slice(0, listRows.shown).map(seqHTML).join('') + (listRows.shown < seq.length ? '<div class="more-rows"></div>' : '');
+  $('#listbody').innerHTML = prefix + seq.slice(0, listRows.shown).map(seqHTML).join('') + (listRows.shown < seq.length ? '<div class="more-rows"></div>' : '');
 }
-const listKey = () => [view.kind, view.id, q, settings().sort, settings().sortRev, listMode()].join('|');
+const listKey = () => [view.kind, view.id, !!view.allNotes, !!picking, q, settings().sort, settings().sortRev, listMode()].join('|');
 // Redraws only the rows of notes that were edited, moving each to the top of Today when the list is newest first.
 // Returns false when that can't keep the list right (a note joined or left it, its order changed some other way),
 // and the whole list is drawn again instead. Short lists are always drawn again: that's quick.
@@ -2445,6 +2501,14 @@ function moreRows() {
 }
 $('#listbody').addEventListener('scroll', moreRows, { passive: true });
 $('#listbody').addEventListener('click', e => {
+  const child = e.target.closest('[data-subbook]');
+  if (child && nbExists(child.dataset.subbook)) return go({kind:'notebook', id:child.dataset.subbook});
+  const scope = e.target.closest('[data-overview]');
+  if (scope) {
+    view = { ...view, allNotes:scope.dataset.overview === 'all' };
+    renderList();
+    return;
+  }
   const rmo = e.target.closest('[data-rmore]');
   if (rmo && !picking) { e.stopPropagation(); const rr = rmo.closest('.row'), b = rr.getBoundingClientRect(); rr.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.right - 20, clientY: b.top + 20 })); return; }
   const r = e.target.closest('.row');

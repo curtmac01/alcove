@@ -95,6 +95,39 @@ def caltest():
     expect(t.input_value("#title") == old, "return to original note")
 
 
+def overview(phone):
+    page(390 if phone else 1440, 844, phone)
+    if phone:
+        c("#back")
+    js("""for(const [id,title,parentId] of [['root','Travel',null],['a','Trips','root'],['b','Empty','root'],['c','Coast','a']])
+        save({id,type:'notebook',title,parentId});
+      await qa.go({kind:'notebook',id:'root'})""")
+    expect(t.locator(".subbook").count() == 2 and not t.locator("#createFirst").count(), "empty children are navigable")
+    js("""for(let i=0;i<9;i++)save(blankNote({title:'Entry '+i,
+        notebooks:i===0?['c','a']:['c'],updatedAt:1000+i,deletedAt:i===8?2000:null}));
+      settings().sort='title';renderAll(); await flush()""")
+    rows = t.locator("#listbody .row")
+    expect(t.inner_text("#listsub") == "8 notes" and t.inner_text(".subbook[data-subbook=a] small") == '8', "count descendants once and omit Trash")
+    expect(rows.count()==5 and "Entry 7" in rows.first.inner_text() and "Coast" in rows.first.inner_text(), "recent preview and origin")
+    c('[data-overview=all]')
+    expect(rows.count()==8 and 'Entry 0' in rows.first.inner_text(), "See all respects sort preference")
+    c('[data-overview=recent]')
+    t.fill('#q','Entry 1')
+    expect(rows.count()==1 and 'Entry 1' in rows.first.inner_text(), "search beyond recent notes")
+    t.fill('#q','')
+    c('.subbook[data-subbook=a]')
+    t.wait_for_selector('.subbook[data-subbook=c]')
+    c('.overviewBack')
+    t.wait_for_selector('.subbook[data-subbook=a]')
+    c('#fabnew' if phone else '#newnote')
+    t.fill('#title','Winter plans')
+    t.wait_for_function("qa.all('note').some(n=>n.title==='Winter plans' && n.notebooks.join(',')==='root')")
+    if phone:
+        c('#back')
+    t.wait_for_selector('#listbody .row:has-text("Winter plans")')
+    expect(t.inner_text('#listsub') == '9 notes', "compose inside parent")
+
+
 def run():
     page()
     expect(t.input_value("#title") == "A Private Place to Think", "first-launch introduction")
@@ -262,6 +295,8 @@ def run():
 
 
 try:
+    overview(False)
+    overview(True)
     run()
 finally:
     b.close()
