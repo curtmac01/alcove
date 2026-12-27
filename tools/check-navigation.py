@@ -224,7 +224,23 @@ def run():
     seed()
     expect(t.is_visible("#phcrumb") and "Daily" in t.inner_text("#phcrumb"), "daily notebook path")
     expect(not t.is_visible("#phedpal") and not t.is_visible("#periodBar"), "quiet phone draft")
+    expect(t.eval_on_selector("#body", "e=>parseFloat(getComputedStyle(e).fontSize)") >= 16, "phone editor default text size")
+    for width in (320, 390, 430):
+        t.set_viewport_size(dict(width=width, height=494))
+        t.focus("#body")
+        strip = t.locator("#tb .tbcommands")
+        for fraction in (0, 0.5, 1):
+            strip.evaluate("(e,f)=>e.scrollLeft=(e.scrollWidth-e.clientWidth)*f", fraction)
+            expect(strip.evaluate("""e=>{
+                const b=e.nextElementSibling,r=b.getBoundingClientRect();
+                return r.width>=44 && r.height>=44 && r.right<=innerWidth &&
+                    e.getBoundingClientRect().right<=r.left &&
+                    b.contains(document.elementFromPoint(r.left+22,r.top+22));
+            }"""), f"keyboard control reachable at {width}, scroll {fraction}")
+        t.tap("#tb [data-kb]")
+        expect(t.evaluate("!document.querySelector('#edmain').matches(':focus-within')"), "dismiss editor focus")
     t.set_viewport_size(dict(width=390, height=494))
+    t.eval_on_selector("#tb .tbcommands", "e=>e.scrollLeft=0")
     t.focus("#body")
     t.evaluate("document.documentElement.classList.add('kbfloat')")
     def bottom(selector):
