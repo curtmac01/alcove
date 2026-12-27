@@ -671,10 +671,11 @@ html.phone .phtop #searchico{display:none!important}
 html.phone .phtop .search input{text-align:center;font-size:17px}
 html.phone .phtop .search input:focus{text-align:left}
 html.phone .phtop .ib{width:44px;height:44px;color:var(--ink2)}
-html.phone .phhead{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:18px 4px 2px}
-html.phone #phico{color:var(--ink3);display:grid}
+html.phone .phhead{display:flex;align-items:flex-start;gap:10px;padding:18px 4px 2px}
+html.phone #phico{color:var(--ink3);display:grid;place-items:center;flex:none;height:32.2px}
+html.phone #phico svg{width:23px;height:23px}
 html.phone #phico:empty{display:none}
-html.phone .phhead #listtitle{font-size:28px;line-height:1.15;white-space:normal}
+html.phone .phhead #listtitle{min-width:0;overflow-wrap:anywhere;font-size:28px;line-height:1.15;white-space:normal}
 html.phone .psub{display:flex;align-items:center;gap:6px;padding:4px 0 8px 4px;border-bottom:1px solid var(--line)}
 html.phone .psub #listsub{flex:1;margin:0;font-size:13.5px}
 html.phone .psub #tools{gap:4px!important}

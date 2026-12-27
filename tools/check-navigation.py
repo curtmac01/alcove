@@ -255,6 +255,24 @@ def run():
     expect(t.inner_text("#listtitle") == "Getting Started", "back to introductory notebook")
     c("#menu")
     c(".nav[data-kind=notes]:not([data-pin])")
+    for width in (320, 390, 430):
+        t.set_viewport_size(dict(width=width, height=812))
+        expect(t.evaluate("""()=>{
+            const rect = s => document.querySelector(s).getBoundingClientRect();
+            const icon = rect('#phico svg'), title = rect('#listtitle'), count = rect('#listsub');
+            return icon.width > 0 && icon.right < title.left &&
+                Math.abs(icon.top + icon.height/2 - title.top - title.height/2) < 1 &&
+                Math.abs(count.left - icon.left) < 1 && count.top >= title.bottom &&
+                rect('#tools').right <= innerWidth;
+        }"""), f"inline Notes icon and left-aligned count at {width}")
+    t.set_viewport_size(dict(width=320, height=812))
+    js("""save({type:'notebook', id:'longname', title:'WeekendTravelIdeasAndPackingLists'});
+        await qa.go({kind:'notebook', id:'longname'})""")
+    expect(t.eval_on_selector("#listtitle", """e=>e.clientHeight > 40 &&
+        e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth"""),
+        "long notebook name wraps on narrow phones")
+    expect(not t.is_visible("#phoneCalendar"), "notebook calendar stays hidden")
+    js("await qa.go({kind:'notes'})")
     c("#phoneCalendar")
     t.wait_for_timeout(300)
     expect(t.is_visible("#cal"), "light phone calendar")
