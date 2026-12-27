@@ -856,6 +856,21 @@ html.phone #edmain:not(:focus-within) #tb {display:none}
 html.phone.kbfloat #edmain:focus-within #tb{padding-bottom:calc(4px + max(env(safe-area-inset-bottom),34px))}
 html.phone.kbfloat:has(:is(input,textarea,[contenteditable=true]):focus) #app.sideopen #sidefoot{padding-bottom:calc(10px + max(0px,60px - env(safe-area-inset-bottom)))}
 html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
+
+/* Keep the calendar in its own track. Narrow Mac windows use the existing overlay. */
+html.phone #layoutToggle{display:none}
+#layoutToggle{color:var(--blue);flex:none;margin-right:5px}
+@media(min-width:681px){
+  #app[data-layout=compact]{grid-template-columns:0px 300px minmax(0,1fr) var(--layout-calendar,0px)}
+  #app[data-layout=focus]{grid-template-columns:0px 0px minmax(0,1fr) var(--layout-calendar,0px)}
+  #app[data-layout=compact] #menu{display:grid}
+  #app[data-layout=focus] #list,#app:is([data-layout=compact],[data-layout=focus]) #side{pointer-events:none;opacity:0}
+}
+@media(min-width:1280px){#app.calopen{--layout-calendar:272px}}
+@media(prefers-reduced-motion:no-preference){
+  #app.sliding{transition:grid-template-columns .2s ease-out}
+  #app.sliding :is(#side,#list){transition:opacity .14s ease-out}
+}
 </style>
 </head>
 <body>
@@ -899,6 +914,7 @@ html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-
   <section id="ed">
     <div id="tabbar" class="hidden" role="tablist" aria-label="Open notes"></div>
     <div id="edbar">
+        <button class="ib" id="layoutToggle" aria-label="Toggle Focus" aria-keyshortcuts="Meta+Shift+F" aria-haspopup="menu"></button>
         <button class="ib" id="back" aria-label="Back to list"></button>
         <div class="crumb" id="crumb"></div>
         <span id="edicons" style="display:flex;gap:1px;align-items:center"></span><span class="vsep"></span><button class="ib" id="calbtn" title="Show or Hide Calendar" aria-label="Show or hide calendar"></button>
