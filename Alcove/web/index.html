@@ -235,6 +235,15 @@ body.dnd-nb .dropspace.drop{border-color:var(--blue);background:var(--sel);box-s
 .search input::-webkit-search-cancel-button{opacity:.5}
 #listbody{flex:1;overflow-y:auto;padding:0 8px 30px}
 .grp{font-size:11.5px;font-weight:600;color:var(--ink2);padding:12px 10px 4px;display:flex;align-items:center;gap:4px}
+.subbook,.overviewBack{display:flex;align-items:center;gap:9px;width:100%;padding:0 10px;min-height:36px;border-radius:6px;text-align:left}
+.subbook:hover,.overviewBack:hover{background:var(--hover)}
+.subbook span,.overviewBack span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.subbook svg,.subbook small{color:var(--ink2);flex:none}
+.subbook small{font-size:12px}
+.overviewBack,.recentHead button{color:var(--blue);font-size:12.5px;font-weight:500}
+.grp.recentHead{border-top:1px solid var(--line);margin-top:10px;padding-top:5px;justify-content:space-between}
+.recentHead button{min-height:32px}
+html.phone :is(.subbook,.overviewBack,.recentHead button){min-height:44px;font-size:15px}
 .row{display:block;width:100%;text-align:left;padding:8px 10px;border-radius:6px;position:relative}
 .row+.row::before{content:"";position:absolute;top:0;left:10px;right:10px;border-top:1px solid var(--line)}
 .row.on::before,.row.on+.row::before,.row:hover::before,.row:hover+.row::before{display:none}
