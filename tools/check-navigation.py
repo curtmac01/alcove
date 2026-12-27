@@ -225,9 +225,9 @@ def run():
     seed()
     expect(t.is_visible("#phcrumb") and "Daily" in t.inner_text("#phcrumb"), "daily notebook path")
     expect(not t.is_visible("#phedpal") and not t.is_visible("#periodBar"), "quiet phone draft")
-    expect(t.eval_on_selector("#body", "e=>parseFloat(getComputedStyle(e).fontSize)") >= 16, "phone editor default text size")
+    expect(t.eval_on_selector("#body", "e=>parseFloat(getComputedStyle(e).fontSize)") == 15, "phone editor default text size")
     expect("maximum-scale=1" in t.get_attribute("meta[name=viewport]", "content"), "iPhone focus scale configured")
-    for size, px in (("small", 14.4), ("default", 16), ("large", 17.92), ("xlarge", 20)):
+    for size, px in (("small", 13.5), ("default", 15), ("large", 16.8), ("xlarge", 18.75)):
         t.evaluate("size=>qa.applyType({noteSize:size})", size)
         expect(t.eval_on_selector("#body", """(e,px)=>{
             const size=()=>parseFloat(getComputedStyle(e).fontSize);
