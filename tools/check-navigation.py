@@ -37,7 +37,7 @@ def page(w=1440, h=875, phone=False, theme="dark"):
         lambda r: r.fulfill(
             content_type="text/javascript",
             body=open("Alcove/web/app.js").read()
-            + "\nwindow.qa={items,settings,all,save,renderAll,openDaily,blankNote,dayKey,flashbackGroups,shiftBack,fbBase,toggleShortcut,pins,flush,lock,go};",
+            + "\nwindow.qa={applyType,items,settings,all,save,renderAll,openDaily,blankNote,dayKey,flashbackGroups,shiftBack,fbBase,toggleShortcut,pins,flush,lock,go};",
         ),
     )
     t.goto(f"http://127.0.0.1:{server.server_port}")
@@ -97,6 +97,7 @@ def caltest():
 
 def run():
     page()
+    expect("maximum-scale" not in t.get_attribute("meta[name=viewport]", "content"), "Mac viewport unchanged")
     expect(t.input_value("#title") == "A Private Place to Think", "first-launch introduction")
     intro = "A Private Place to Think"
 
@@ -224,7 +225,35 @@ def run():
     seed()
     expect(t.is_visible("#phcrumb") and "Daily" in t.inner_text("#phcrumb"), "daily notebook path")
     expect(not t.is_visible("#phedpal") and not t.is_visible("#periodBar"), "quiet phone draft")
+    expect(t.eval_on_selector("#body", "e=>parseFloat(getComputedStyle(e).fontSize)") == 15, "phone editor default text size")
+    expect("maximum-scale=1" in t.get_attribute("meta[name=viewport]", "content"), "iPhone focus scale configured")
+    for size, px in (("small", 13.5), ("default", 15), ("large", 16.8), ("xlarge", 18.75)):
+        t.evaluate("size=>qa.applyType({noteSize:size})", size)
+        expect(t.eval_on_selector("#body", """(e,px)=>{
+            const size=()=>parseFloat(getComputedStyle(e).fontSize);
+            const before=size();
+            e.focus();
+            const focused=size();
+            e.blur();
+            return Math.abs(before-px)<0.01 && before===focused && before===size();
+        }""", px), f"editor size stable through focus: {size}")
+    t.evaluate("qa.applyType()")
+    for width in (320, 390, 430):
+        t.set_viewport_size(dict(width=width, height=494))
+        t.focus("#body")
+        strip = t.locator("#tb .tbcommands")
+        for fraction in (0, 0.5, 1):
+            strip.evaluate("(e,f)=>e.scrollLeft=(e.scrollWidth-e.clientWidth)*f", fraction)
+            expect(strip.evaluate("""e=>{
+                const b=e.nextElementSibling,r=b.getBoundingClientRect();
+                return r.width>=44 && r.height>=44 && r.right<=innerWidth &&
+                    e.getBoundingClientRect().right<=r.left &&
+                    b.contains(document.elementFromPoint(r.left+22,r.top+22));
+            }"""), f"keyboard control reachable at {width}, scroll {fraction}")
+        t.tap("#tb [data-kb]")
+        expect(t.evaluate("!document.querySelector('#edmain').matches(':focus-within')"), "dismiss editor focus")
     t.set_viewport_size(dict(width=390, height=494))
+    t.eval_on_selector("#tb .tbcommands", "e=>e.scrollLeft=0")
     t.focus("#body")
     t.evaluate("document.documentElement.classList.add('kbfloat')")
     def bottom(selector):

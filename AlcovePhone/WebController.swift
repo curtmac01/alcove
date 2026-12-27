@@ -40,6 +40,8 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         config.setURLSchemeHandler(files, forURLScheme: WebController.scheme)
         config.userContentController = WKUserContentController()
         config.dataDetectorTypes = []
+        // Keep user-directed scaling independent of the page's focus zoom limit.
+        config.ignoresViewportScaleLimits = true
         // Tells the page it is in the iPhone app, and what the phone's unlock is called, before app.js runs.
         let name = bio.displayName
         // iOS 26 floats the keyboard's arrows-and-checkmark bar over the page instead of above it, so the page leaves room.

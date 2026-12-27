@@ -8,7 +8,12 @@ const PHONE = window.folioPlatform === 'ios';
 const DEV = PHONE ? 'iPhone' : 'Mac';
 const BIO = window.folioBioName || 'Touch ID';
 const OTHER = 'other device';
-if (PHONE) document.documentElement.classList.add('phone');
+if (PHONE) {
+  document.documentElement.classList.add('phone');
+  // Set the focus scale once before any editor is shown. Never resize text on focus.
+  const viewport = $('meta[name="viewport"]');
+  if (viewport && !/maximum-scale/i.test(viewport.content)) viewport.content += ',maximum-scale=1';
+}
 if (PHONE && window.folioFloatingKeyboardBar) document.documentElement.classList.add('kbfloat');
 
 // ---------- icons ----------
@@ -2708,14 +2713,16 @@ function renderTB() {
     else if (!hide.has(x)) out.push(TB_BY.get(x));
   }
   while (out.at(-1) === '|') out.pop();
-  $('#tb').innerHTML = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
-  // iPhone: this bar ends with Hide Keyboard, so the keyboard can be lowered without reaching for the system's bar.
-  if (PHONE) $('#tb').insertAdjacentHTML('beforeend', `<button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('kbdown', 'currentColor', 20)}</button>`);
+  const commands = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
+  // Only the commands scroll. Keep the keyboard control reachable at either end.
+  $('#tb').innerHTML = PHONE
+    ? `<div class="tbcommands">${commands}</div><button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('kbdown', 'currentColor', 20)}</button>`
+    : commands;
 }
 renderTB();
 document.execCommand('defaultParagraphSeparator', false, 'p');
 $('#tb').addEventListener('mousedown', e => e.preventDefault());
-$('#tb').addEventListener('click', e => { if (e.target.closest('[data-kb]')) return $('#body').blur(); const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd); });
+$('#tb').addEventListener('click', e => { if (e.target.closest('[data-kb]')) return document.activeElement?.blur(); const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd); });
 
 function curBlock() {
   const s = getSelection(); if (!s.rangeCount) return null;
