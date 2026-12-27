@@ -8,7 +8,12 @@ const PHONE = window.folioPlatform === 'ios';
 const DEV = PHONE ? 'iPhone' : 'Mac';
 const BIO = window.folioBioName || 'Touch ID';
 const OTHER = 'other device';
-if (PHONE) document.documentElement.classList.add('phone');
+if (PHONE) {
+  document.documentElement.classList.add('phone');
+  // Set the focus scale once before any editor is shown. Never resize text on focus.
+  const viewport = $('meta[name="viewport"]');
+  if (viewport && !/maximum-scale/i.test(viewport.content)) viewport.content += ',maximum-scale=1';
+}
 if (PHONE && window.folioFloatingKeyboardBar) document.documentElement.classList.add('kbfloat');
 
 // ---------- icons ----------
