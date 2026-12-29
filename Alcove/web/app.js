@@ -910,6 +910,7 @@ async function lock(auto) {
   await keepStart(); await keepSettingsPlace(); setPlace = null; stopPicking(false);
   lockVault(true);
   await saveIndex(); if (!cipher) return;
+  $('#journalDetails').replaceChildren(); ouraEpoch++;
   cipher.wipe(); cipher = null; items.clear(); opened.clear(); openedSize = 0; sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
   $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; $('#periodBar').replaceChildren(); historyOrigin = null; calMonth = null;
   $('#banner')?.remove(); closePop(); document.querySelectorAll('#scrim').forEach(s => s.remove());
@@ -1812,6 +1813,219 @@ function templateList() {
 function htmlText(html) {
   return new DOMParser().parseFromString(html.replace(/<\/(p|li|h[1-6]|blockquote|pre|div|tr)>|<br\s*\/?>/gi, '$&\n').replace(/<\/t[dh]>/gi, '$&\t'), 'text/html').body.textContent.replace(/\n{3,}/g, '\n\n').trim();
 }
+// Daily journal details are encrypted library records, never part of note HTML or search text.
+const journalDate = key => typeof key === 'string' && /^\d{4}-\d\d-\d\d$/.test(key) && dayKey(keyDate(key)) === key;
+const dayDistance = (from, to) => (Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000;
+function cycleInfo(log, key) {
+  const past = log.filter(p => journalDate(p.start) && p.start <= key).sort((a,b) => a.start.localeCompare(b.start));
+  const last = past.at(-1);
+  if (!last) return {};
+  const day = dayDistance(last.start, key) + 1;
+  const lengths = past.slice(-7).map((p,i,list) => i ? dayDistance(list[i-1].start,p.start) : 0).slice(1);
+  const result = { day, last, bleeding: key === last.start || (last.end && key <= last.end) };
+  // A missed entry or very uneven spacing makes a short forecast misleading.
+  if (lengths.length >= 3 && Math.min(...lengths) > 0 && Math.max(...lengths) - Math.min(...lengths) <= 7) {
+    const shift = days => { const date = keyDate(last.start); date.setDate(date.getDate() + days); return dayKey(date); };
+    result.range = [shift(Math.min(...lengths)), shift(Math.max(...lengths))];
+  }
+  return result;
+}
+function periodError(log, id, start, end, today) {
+  if (!journalDate(start) || start > today) return 'Choose a start date on or before today.';
+  if (end && (!journalDate(end) || end < start || end > today)) return 'End must be between the start and today.';
+  if (log.some(p => p.id !== id && p.start <= (end || start) && (p.end || p.start) >= start))
+    return 'These dates overlap a saved period. Edit that entry instead.';
+}
+async function editPeriod(key, previous) {
+  const session = cipher, today = dayKey(new Date());
+  const fields = [
+    { id:'start', type:'date', label:'First day', value:previous?.start || key },
+    { id:'end', type:'date', label:'Last day (optional)', value:previous?.end || '' }
+  ];
+  fields.validate = v => periodError(all('periodLog'), previous?.id, v.start, v.end, dayKey(new Date()));
+  const value = await dialog({title:previous ? 'Edit period' : 'Log period', fields, ok:'Save',
+    text:'The first day of bleeding starts a new cycle. Leave the last day blank if you’re unsure.',
+    onOpen: f => {
+      f.elements.start.max = f.elements.end.max = today;
+      if (!previous) return;
+      const del = document.createElement('button');
+      del.type = 'button'; del.textContent = 'Remove'; del.className = 'journalRemove';
+      del.onclick = async () => {
+        if (!await dialog({title:'Remove this period?',text:'Cycle days will be recalculated. Your notes stay intact.',ok:'Remove',danger:true})) return;
+        if (session !== cipher || !f.isConnected) return;
+        f.close(); removeItem(previous.id); renderJournal();
+      };
+      f.querySelector('.acts').prepend(del);
+    }
+  });
+  if (!value || !session || session !== cipher) return;
+  if (previous && items.get(previous.id) !== previous) return toast('Entry changed. Reopen to edit.');
+  save({type:'periodLog',id:previous?.id || C.uid(),start:value.start,end:value.end || null});
+  renderJournal();
+}
+function showCycle(key) {
+  const today = dayKey(new Date()), log = all('periodLog').sort((a,b) => b.start.localeCompare(a.start));
+  const { day, range, last } = cycleInfo(log,today);
+  const format = k => fmtDate(keyDate(k),'MMM D, YYYY');
+  let hint = 'Log four starts for an estimated range based on recent cycle lengths.';
+  if (range && today <= range[1]) hint = 'Estimated next start · ' + [...new Set(range)].map(format).join(' – ');
+  else if (log.length >= 4) hint = 'Timing is uncertain. Only a logged start resets the count.';
+  const existing = log.find(p => p.start <= key && key <= (p.end || p.start));
+  dialog({title:'Cycle history',text:hint,ok:null,cancel:'Done',
+    html:'<button type="button" class="btn primary" data-log></button><div class="periodHistory"></div><small>Estimates are for journaling only. Do not use for contraception.</small>',
+    onOpen:f => {
+      const open = p => { f.close(); editPeriod(key,p); };
+      const add = f.querySelector('[data-log]');
+      add.textContent = existing ? 'Edit this period' : 'Log period';
+      add.onclick = () => open(existing);
+      if (day && last) f.querySelector('h2').textContent = 'Cycle day ' + day + ' today';
+      for (const p of log) {
+        const row = document.createElement('button'); row.type = 'button';
+        row.textContent = format(p.start) + (p.end ? ' – ' + format(p.end) : '') + '  ›';
+        row.onclick = () => open(p); f.querySelector('.periodHistory').append(row);
+      }
+    }
+  });
+}
+
+const ouraBridge = () => window.webkit?.messageHandlers?.folioOura;
+const ouraCall = (op, date) => ouraBridge().postMessage({op, date:date || '', library:settings().id});
+const ouraMetrics = [
+  ['sleep','Sleep', v => Math.floor(v / 60) + 'h ' + v % 60 + 'm'],
+  ['sleepScore','Sleep score'], ['readiness','Readiness'], ['restingHR','Lowest heart rate', v => v + ' bpm'],
+  ['hrv','Average HRV',v => v + ' ms'], ['activity','Activity score'], ['steps','Steps',v => v.toLocaleString()]
+];
+function ouraValues(raw) {
+  const result = {};
+  for (const [key] of ouraMetrics) {
+    const v = raw?.[key];
+    if (Number.isFinite(v) && v >= 0) result[key] = Math.round(v);
+  }
+  return result;
+}
+const ouraRecord = key => all('ouraDay').find(o => o.day === key);
+const ouraPending = new Set();
+let ouraEpoch = 0;
+async function refreshOura(key, manual = false) {
+  const session = cipher, epoch = ouraEpoch;
+  if (!session || !ouraBridge() || ouraPending.has(key) || key > dayKey(new Date())) return;
+  ouraPending.add(key);
+  try {
+    const status = await ouraCall('status');
+    if (session !== cipher || epoch !== ouraEpoch) return;
+    if (status !== 'connected') {
+      if (manual) toast('Connect Oura in Settings → Daily Notes on this device.');
+      return;
+    }
+    const raw = await ouraCall('day', key);
+    if (session !== cipher || epoch !== ouraEpoch || !settings()?.ouraEnabled) return;
+    const values = ouraValues(raw);
+    if (!Object.keys(values).length) {
+      if (manual) toast('No Oura data for this date yet. Sync your ring and try again.');
+      return;
+    }
+    const old = ouraRecord(key);
+    save({id:old?.id || C.uid(),type:'ouraDay',day:key,values,updatedAt:Date.now()});
+    if (manual) toast('Oura updated');
+  } catch {
+    if (manual && session === cipher && epoch === ouraEpoch) toast('Couldn’t refresh. Check your connection or reconnect Oura in Daily Notes.');
+  } finally {
+    ouraPending.delete(key);
+    if (session === cipher && items.get(sel)?.daily === key) renderJournal();
+  }
+}
+function showOura(key) {
+  const session = cipher, record = ouraRecord(key);
+  const rows = ouraMetrics.flatMap(([field,name,format]) => {
+    const value = record?.values[field];
+    return value == null ? [] : ['<div><span>' + name + '</span><b>' + esc(format ? format(value) : value) + '</b></div>'];
+  });
+  dialog({title:'Oura · ' + fmtDay(keyDate(key)),text:record ? 'Updated ' + new Date(record.updatedAt).toLocaleString() : 'Sync your ring in Oura, then refresh here.',
+    html:'<div class="ouraRows">' + rows.join('') + '</div>',ok:ouraBridge() ? 'Refresh' : null,cancel:'Close'
+  }).then(v => { if (v && cipher === session) refreshOura(key,true); });
+}
+function renderJournal(auto = false) {
+  const box = $('#journalDetails'), note = items.get(sel);
+  box.replaceChildren();
+  if (!cipher || !note?.daily || note.locked || note.deletedAt || !journalDate(note.daily)) return;
+  const key = note.daily, today = dayKey(new Date());
+  if (key > today) return;
+  function chip(label, action) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+    b.onclick = action; box.append(b);
+  }
+  if (settings()?.cycleEnabled) {
+    const info = cycleInfo(all('periodLog'),key);
+    chip(info.day ? 'Cycle day ' + info.day + (info.bleeding ? ' · Period' : '') : 'Log period', () => showCycle(key));
+  }
+  if (settings()?.ouraEnabled && (ouraRecord(key) || ouraBridge())) {
+    const record = ouraRecord(key);
+    const summary = ouraMetrics.slice(0,3).flatMap(([field,name,format]) => {
+      const v = record?.values[field];
+      return v == null ? [] : [name + ' ' + (format ? format(v) : v)];
+    });
+    chip(['Oura', ...summary].join(' · '), () => showOura(key));
+    if (auto && key === today && ouraBridge() && (!record || Date.now() - record.updatedAt > 3600000))
+      void refreshOura(key);
+  }
+}
+
+// Journal dates use the actual occasion, not a substitute weekday off.
+// Federal dates: https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/
+const fixedOccasions = {
+  '01-01': 'New Year’s Day', '02-02': 'Groundhog Day', '02-14': 'Valentine’s Day',
+  '03-17': 'St. Patrick’s Day', '04-01': 'April Fools’ Day', '04-22': 'Earth Day',
+  '05-05': 'Cinco de Mayo', '06-19': 'Juneteenth', '07-04': 'Independence Day',
+  '09-11': 'Patriot Day', '10-31': 'Halloween', '11-11': 'Veterans Day',
+  '12-24': 'Christmas Eve', '12-25': 'Christmas Day', '12-31': 'New Year’s Eve'
+};
+// March, June, September, December UTC instants, converted to local dates.
+// https://www.timeanddate.com/calendar/seasons.html?n=1440
+const seasonTimes = {
+  2025: ['20T09:01','21T02:42','22T18:19','21T15:03'],
+  2026: ['20T14:46','21T08:24','23T00:05','21T20:50'],
+  2027: ['20T20:24','21T14:10','23T06:01','22T02:42'],
+  2028: ['20T02:17','20T20:02','22T11:45','21T08:19'],
+  2029: ['20T08:02','21T01:48','22T17:38','21T14:14'],
+  2030: ['20T13:51','21T07:31','22T23:26','21T20:09'],
+  2031: ['20T19:41','21T13:17','23T05:15','22T01:55'],
+  2032: ['20T01:21','20T19:08','22T11:10','21T07:55'],
+  2033: ['20T07:22','21T01:01','22T16:51','21T13:45'],
+  2034: ['20T13:17','21T06:44','22T22:39','21T19:33'],
+  2035: ['20T19:02','21T12:33','23T04:39','22T01:30']
+};
+function noteworthy(date) {
+  const year = date.getFullYear(), month = date.getMonth() + 1, day = date.getDate();
+  const key = dayKey(date), events = [fixedOccasions[key.slice(5)]];
+  const nth = (m, weekday, n) => month === m && date.getDay() === weekday && Math.ceil(day / 7) === n;
+  if (nth(1, 1, 3)) events.push('Martin Luther King Jr. Day');
+  if (nth(2, 1, 3)) events.push('Presidents’ Day');
+  if (nth(5, 0, 2)) events.push('Mother’s Day');
+  if (month === 5 && date.getDay() === 1 && day >= 25) events.push('Memorial Day');
+  if (nth(6, 0, 3)) events.push('Father’s Day');
+  if (nth(9, 1, 1)) events.push('Labor Day');
+  if (nth(10, 1, 2)) events.push('Columbus Day / Indigenous Peoples’ Day');
+  if (nth(11, 4, 4)) events.push('Thanksgiving');
+  // Gregorian Easter (Meeus/Jones/Butcher), including dates relative to Easter.
+  if (month === 3 || month === 4) {
+    const floor = Math.floor, a = year % 19, b = floor(year / 100), c = year % 100;
+    const f = floor((b + 8) / 25), g = floor((b - f + 1) / 3);
+    const h = (19 * a + b - floor(b / 4) - g + 15) % 30;
+    const l = (32 + 2 * (b % 4) + 2 * floor(c / 4) - h - c % 4) % 7;
+    const epact = h + l - 7 * floor((a + 11 * h + 22 * l) / 451) + 114;
+    const easter = new Date(year, floor(epact / 31) - 1, epact % 31 + 1);
+    for (const [offset, label] of [[7, 'Palm Sunday'], [2, 'Good Friday'], [0, 'Easter Sunday']]) {
+      if (dayKey(new Date(year, easter.getMonth(), easter.getDate() - offset)) === key) events.push(label);
+    }
+  }
+  if (month % 3 === 0 && seasonTimes[year]) {
+    const index = month / 3 - 1;
+    const instant = new Date(year + '-' + p2(month) + '-' + seasonTimes[year][index] + 'Z');
+    if (dayKey(instant) === key) events.push(['Spring Equinox', 'Summer Solstice', 'Fall Equinox', 'Winter Solstice'][index]);
+  }
+  return events.filter(Boolean).join(' · ');
+}
+
 // Template variables: {{title}}, {{date}}, {{date:FORMAT}}, {{time}}, {{time:FORMAT}}, {{weekstart:FORMAT}}, {{weekend:FORMAT}} and day names like {{monday:FORMAT}}.
 function fillTemplate(src, ctx = {}) {
   const now = new Date(), base = ctx.date || now, ws = weekStart(), wkS = startOfWeek(base, ws);
@@ -1819,6 +2033,7 @@ function fillTemplate(src, ctx = {}) {
   const at = i => new Date(wkS.getFullYear(), wkS.getMonth(), wkS.getDate() + i);
   return src.replace(/\{\{\s*([a-zA-Z]+)\s*(?::([^}]*))?\}\}/g, (m, name, f) => {
     const nm = name.toLowerCase(), fm = (f || '').trim();
+    if (nm === 'noteworthy') return esc(noteworthy(base));
     if (nm === 'title') return esc(ctx.title || '');
     if (nm === 'date') return esc(fmtDate(base, fm || ds('dailyFormat')));
     if (nm === 'time') return esc(fmtDate(now, fm || 'h:mm A'));
@@ -3198,6 +3413,7 @@ function renderEditor() {
   renderTabs();
   const n = sel && items.get(sel);
   renderPeriodBar(n);
+  renderJournal(true);
   $('#edempty').classList.toggle('hidden', !!n); $('#edmain').classList.toggle('hidden', !n);
   $('#edbar .vsep').classList.toggle('hidden', !n);
   if (!n) { loadedId = null; $('#crumb').innerHTML = ''; $('#edicons').innerHTML = ''; $('#app').classList.remove('editing'); return; }
@@ -4633,6 +4849,8 @@ async function openSettings(pane) {
     ${line('Template', 'The note each new one starts from. Choose None for a blank page.', opt('s_pt_' + p, c.template || '', tplOpts))}
     </div>`;
   };
+  const ouraState = ouraBridge() ? await ouraCall('status').catch(() => 'unavailable') : 'unavailable';
+  if (!cipher || settings() !== s) return;
   const look = s.theme || 'folio', mode = s.mode || 'system';
   const panes = [
     ['general', 'General', 'gear', `
@@ -4661,7 +4879,9 @@ async function openSettings(pane) {
   ${line('Date Format', 'Choose how daily notes are named', opt('s_df', isPreset ? fmt : 'custom', [...DATE_PRESETS.map(p => [p, esc(`${p}  ·  ${dailyTitle(tk, p)}`)]), ['custom', 'Custom']]))}
   ${line('Custom Format', `${esc(TOK)}<br>Your current format looks like this: <b class="prev" id="s_cfprev">${esc(dailyTitle(tk, fmt))}</b>`, `<input class="field sm" id="s_cf" value="${esc(fmt)}" spellcheck="false" aria-label="Custom date format">`, ` id="s_cfline"${isPreset ? ' hidden' : ''}`)}
   ${line('New Note Location', 'New daily notes are placed in this notebook', opt('s_dnb', s.dailyNb || '', nbOpts))}
-  ${line('Template', 'The note each new one starts from. Choose None for a blank page.', opt('s_tpl', ds('dailyTemplate'), tplOpts))}</div>
+  ${line('Template', 'The note each new one starts from. Choose None for a blank page.', opt('s_tpl', ds('dailyTemplate'), tplOpts))}
+  ${line('Cycle day', 'Log periods in daily notes. Dates are saved in your encrypted library, including sync and backups.', sw('s_cycle', !!s.cycleEnabled, 'Show cycle day'))}
+  ${line('Oura', '<span id="ouraStatus">Sleep, readiness and activity</span>', '<button type="button" class="btn" id="s_oura"></button>')}</div>
   ${Object.keys(PERIODS).map(perSec).join('')}`],
     ['calendar', 'Calendar', 'cal', `
   ${line('Start Week On', 'Choose the first day of the week. Locale Default follows your language for dates.', opt('s_ws', ds('weekStart'), [['locale', `Locale Default (${esc(wsName(localeWeekStart(calLocale())))})`], ...[0, 1, 2, 3, 4, 5, 6].map(i => [String(i), esc(wsName(i))])]))}
@@ -4677,7 +4897,7 @@ async function openSettings(pane) {
     ['templates', 'Templates', 'tpl', `
   ${line('Template Notebook', 'Notes in this notebook are offered as templates', opt('s_tnb', templatesNb() || '', [['', 'Any Note'], ...all('notebook').sort(byTitle).map(n => [n.id, esc(n.title)])]))}
   ${line('Starter Templates', 'Add back any of the starter templates you deleted', '<button type="button" class="btn" id="s_tadd">Add</button>')}
-  <div class="vars"><b>Variables you can use in a template</b><code>{{title}}</code> the note's title<br><code>{{date}}</code> the note's date, or today, in your daily note format<br><code>{{date:YYYY-MM-DD}}</code> the date in any format<br><code>{{time}}</code> the time now, or <code>{{time:HH:mm}}</code><br><code>{{weekstart:MMM D}}</code> and <code>{{weekend:MMM D}}</code> the first and last day of the week<br><code>{{monday:MMM D}}</code> any day of the note's week</div>`],
+  <div class="vars"><b>Variables you can use in a template</b><code>{{title}}</code> the note's title<br><code>{{date}}</code> the note's date, or today, in your daily note format<br><code>{{date:YYYY-MM-DD}}</code> the date in any format<br><code>{{noteworthy}}</code> U.S. holidays and observances, plus seasonal events (2025–2035)<br><code>{{time}}</code> the time now, or <code>{{time:HH:mm}}</code><br><code>{{weekstart:MMM D}}</code> and <code>{{weekend:MMM D}}</code> the first and last day of the week<br><code>{{monday:MMM D}}</code> any day of the note's week</div>`],
     ['security', 'Security', 'shield', `
   ${dev.available ? line('Unlock Alcove With', 'What Alcove asks for before it shows your notes', opt('s_open', openMode, openOpts)) : ''}
   ${openMode === 'none' ? '' : line('Lock Alcove After', openMode === 'password' ? 'You type your password again after this' : `Then it asks for ${presenceWord()} again`, opt('s_al', s.autolock, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [0, 'Never']]))}
@@ -4800,6 +5020,34 @@ async function openSettings(pane) {
     $f('#s_cf').oninput = e => { $f('#s_cfprev').textContent = e.target.value.trim() ? dailyTitle(tk, e.target.value) : '—'; };
     $f('#s_cf').onchange = e => setFmt(e.target.value);
     $f('#s_dnb').onchange = e => { s.dailyNb = e.target.value; save(s); renderSide(); };
+    $f('#s_cycle').onchange = e => { s.cycleEnabled = e.target.checked; save(s); renderJournal(); };
+    const ouraButton = $f('#s_oura'), status = $f('#ouraStatus');
+    let connected = ouraState === 'connected';
+    function updateOura() {
+      ouraButton.textContent = connected ? 'Disconnect' : s.ouraEnabled ? 'Reconnect' : 'Connect';
+      if (ouraState === 'unavailable') {
+        ouraButton.disabled = true; ouraButton.textContent = 'Setup pending';
+        status.textContent = 'Requires a configured Mac or iPhone app.';
+      } else status.textContent = connected ? 'Connected on this device' : 'Sleep, readiness and activity';
+    }
+    updateOura();
+    ouraButton.onclick = async () => {
+      const session = cipher;
+      const confirm = await dialog(connected ?
+        {title:'Disconnect Oura?', text:'Stop fetching from this device. Saved summaries stay in your library.',ok:'Disconnect'} :
+        {title:'Connect Oura?',text:'Read daily sleep, readiness and activity on this device. Summaries are stored with your encrypted notes and included in sync and backups. Period logs stay separate and are never sent to Oura.',ok:'Continue'});
+      if (!confirm || session !== cipher) return;
+      ouraButton.disabled = true;
+      try {
+        ++ouraEpoch;
+        await ouraCall(connected ? 'disconnect' : 'connect');
+        if (session !== cipher) return;
+        connected = !connected;
+        if (connected) { s.ouraEnabled = true; save(s); }
+        updateOura(); renderJournal(connected);
+      } catch { status.textContent = 'Connection unchanged. Check Oura or try again.'; }
+      finally { ouraButton.disabled = false; }
+    };
     $f('#s_tpl').onchange = e => { s.dailyTemplate = e.target.value; save(s); };
     // periodic
     for (const p of Object.keys(PERIODS)) {

@@ -1,0 +1,55 @@
+"""Run with disposable Chromium profiles from the repo root."""
+from pathlib import Path
+exec(Path('tools/check-navigation.py').read_text().split('def run():')[0].replace('2200','8000').replace('window.qa={','window.qa={openSettings,renderJournal,'))
+try:
+    for phone in [False,True]:
+        page(390 if phone else 1300,800,phone)
+        t.evaluate("qa.openDaily(qa.dayKey(new Date()))")
+        expect(not t.is_visible('#journalDetails button'), 'journal is opt-in')
+        t.evaluate("""window.connected=false;window.calls=[];window.webkit={messageHandlers:{folioOura:{postMessage:async m=>{
+          calls.push(m);
+          if(m.op==='connect')window.connected=true;
+          if(m.op==='disconnect')window.connected=false;
+          return m.op==='status'?(window.connected?'connected':'ready'):m.op==='day'?{steps:0,readiness:84,hrv:53,sleep:482}:true
+        }}}}""")
+        t.evaluate("qa.openSettings('daily')")
+        c('#s_cycle + span')
+        c('#s_oura')
+        c('#scrim .primary')
+        t.wait_for_selector('#s_oura:has-text("Disconnect")')
+        t.keyboard.press('Escape')
+        c('#journalDetails button:has-text("Log period")')
+        c('[data-log]')
+        t.fill('#f_start','2025-02-03')
+        t.fill('#f_end','2025-02-07')
+        c('.dlg .primary')
+        t.evaluate("qa.openDaily('2025-02-06')")
+        expect('Cycle day 4' in t.inner_text('#journalDetails'), 'backdated period')
+        c('#journalDetails button:has-text("Cycle day")')
+        c('.periodHistory button')
+        t.fill('#f_start','2025-02-02')
+        c('.dlg .primary')
+        expect('Cycle day 5' in t.inner_text('#journalDetails'), 'corrected start')
+        t.evaluate("qa.openDaily(qa.dayKey(new Date()))")
+        c('#journalDetails button:has-text("Oura")')
+        expect('53 ms' in t.inner_text('.ouraRows') and '8h 2m' in t.inner_text('.ouraRows'),'summary details')
+        t.keyboard.press('Escape')
+        expect(t.evaluate("calls.every(m=>Object.keys(m).sort().join()==='date,library,op')"),'no cycle log in Oura request')
+        expect(t.evaluate("!document.querySelector('#body').innerHTML.includes('Cycle day')"),'journal stays outside note export')
+        t.evaluate("qa.openSettings('daily')")
+        c('#s_oura')
+        c('#scrim .primary')
+        t.wait_for_selector('#s_oura:has-text("Reconnect")')
+        t.keyboard.press('Escape')
+        t.evaluate("window.calls=[]")
+        c('#journalDetails button:has-text("Oura")')
+        c('#scrim .primary')
+        t.wait_for_selector('.toast:has-text("Connect Oura")')
+        expect(t.evaluate("!calls.some(m=>m.op==='day')"),'disconnect stops fetches')
+        t.evaluate("qa.flush()")
+        t.close()
+    expect(not errors,'no page errors')
+finally:
+    b.close()
+    p.stop()
+    server.shutdown()

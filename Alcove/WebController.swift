@@ -28,6 +28,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     }
     let sync: SyncEngine
     private let shared = SharedNotes()
+    private let oura = Oura()
     private let pictures = PictureFetcher()
     private var updateTimer: Timer?
 
@@ -52,6 +53,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioSync")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioShare")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioSend")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioOura")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioFetch")
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -253,6 +255,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         case "folioSync": syncCall(body, replyHandler)
         case "folioShare": shareCall(body, replyHandler)
         case "folioSend": send(body, replyHandler)
+        case "folioOura": oura.handle(body, window: webView.window, reply: replyHandler)
         case "folioFetch": fetchPicture(body, replyHandler)
         default: replyHandler(nil, "Unknown message")
         }
