@@ -26,6 +26,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     let updater: Updater
     let sync: SyncEngine
     private let shared = SharedNotes()
+    private let oura = Oura()
     private let pictures = PictureFetcher()
     private var updateTimer: Timer?
 
@@ -50,7 +51,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
 
-        for handler in ["folioStore", "folioSave", "folioBio", "folioDevice", "folioUpdate", "folioSync", "folioShare", "folioSend", "folioFetch"] {
+        for handler in ["folioStore", "folioSave", "folioBio", "folioDevice", "folioUpdate", "folioSync", "folioShare", "folioSend", "folioFetch", "folioOura"] {
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: handler)
         }
         webView.navigationDelegate = self
@@ -205,6 +206,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         case "folioSync": syncCall(body, replyHandler)
         case "folioShare": shareCall(body, replyHandler)
         case "folioSend": send(body, replyHandler)
+        case "folioOura": oura.handle(body, window: webView.window, reply: replyHandler)
         case "folioFetch": fetchPicture(body, replyHandler)
         default: replyHandler(nil, "Unknown message")
         }
