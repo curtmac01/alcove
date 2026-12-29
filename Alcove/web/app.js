@@ -1812,6 +1812,62 @@ function templateList() {
 function htmlText(html) {
   return new DOMParser().parseFromString(html.replace(/<\/(p|li|h[1-6]|blockquote|pre|div|tr)>|<br\s*\/?>/gi, '$&\n').replace(/<\/t[dh]>/gi, '$&\t'), 'text/html').body.textContent.replace(/\n{3,}/g, '\n\n').trim();
 }
+// Journal dates use the actual occasion, not a substitute weekday off.
+// Federal dates: https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/
+const fixedOccasions = {
+  '01-01': 'New Year’s Day', '02-02': 'Groundhog Day', '02-14': 'Valentine’s Day',
+  '03-17': 'St. Patrick’s Day', '04-01': 'April Fools’ Day', '04-22': 'Earth Day',
+  '05-05': 'Cinco de Mayo', '06-19': 'Juneteenth', '07-04': 'Independence Day',
+  '09-11': 'Patriot Day', '10-31': 'Halloween', '11-11': 'Veterans Day',
+  '12-24': 'Christmas Eve', '12-25': 'Christmas Day', '12-31': 'New Year’s Eve'
+};
+// March, June, September, December UTC instants, converted to local dates.
+// https://www.timeanddate.com/calendar/seasons.html?n=1440
+const seasonTimes = {
+  2025: ['20T09:01','21T02:42','22T18:19','21T15:03'],
+  2026: ['20T14:46','21T08:24','23T00:05','21T20:50'],
+  2027: ['20T20:24','21T14:10','23T06:01','22T02:42'],
+  2028: ['20T02:17','20T20:02','22T11:45','21T08:19'],
+  2029: ['20T08:02','21T01:48','22T17:38','21T14:14'],
+  2030: ['20T13:51','21T07:31','22T23:26','21T20:09'],
+  2031: ['20T19:41','21T13:17','23T05:15','22T01:55'],
+  2032: ['20T01:21','20T19:08','22T11:10','21T07:55'],
+  2033: ['20T07:22','21T01:01','22T16:51','21T13:45'],
+  2034: ['20T13:17','21T06:44','22T22:39','21T19:33'],
+  2035: ['20T19:02','21T12:33','23T04:39','22T01:30']
+};
+function noteworthy(date) {
+  const year = date.getFullYear(), month = date.getMonth() + 1, day = date.getDate();
+  const key = dayKey(date), events = [fixedOccasions[key.slice(5)]];
+  const nth = (m, weekday, n) => month === m && date.getDay() === weekday && Math.ceil(day / 7) === n;
+  if (nth(1, 1, 3)) events.push('Martin Luther King Jr. Day');
+  if (nth(2, 1, 3)) events.push('Presidents’ Day');
+  if (nth(5, 0, 2)) events.push('Mother’s Day');
+  if (month === 5 && date.getDay() === 1 && day >= 25) events.push('Memorial Day');
+  if (nth(6, 0, 3)) events.push('Father’s Day');
+  if (nth(9, 1, 1)) events.push('Labor Day');
+  if (nth(10, 1, 2)) events.push('Columbus Day / Indigenous Peoples’ Day');
+  if (nth(11, 4, 4)) events.push('Thanksgiving');
+  // Gregorian Easter (Meeus/Jones/Butcher), including dates relative to Easter.
+  if (month === 3 || month === 4) {
+    const floor = Math.floor, a = year % 19, b = floor(year / 100), c = year % 100;
+    const f = floor((b + 8) / 25), g = floor((b - f + 1) / 3);
+    const h = (19 * a + b - floor(b / 4) - g + 15) % 30;
+    const l = (32 + 2 * (b % 4) + 2 * floor(c / 4) - h - c % 4) % 7;
+    const epact = h + l - 7 * floor((a + 11 * h + 22 * l) / 451) + 114;
+    const easter = new Date(year, floor(epact / 31) - 1, epact % 31 + 1);
+    for (const [offset, label] of [[7, 'Palm Sunday'], [2, 'Good Friday'], [0, 'Easter Sunday']]) {
+      if (dayKey(new Date(year, easter.getMonth(), easter.getDate() - offset)) === key) events.push(label);
+    }
+  }
+  if (month % 3 === 0 && seasonTimes[year]) {
+    const index = month / 3 - 1;
+    const instant = new Date(year + '-' + p2(month) + '-' + seasonTimes[year][index] + 'Z');
+    if (dayKey(instant) === key) events.push(['Spring Equinox', 'Summer Solstice', 'Fall Equinox', 'Winter Solstice'][index]);
+  }
+  return events.filter(Boolean).join(' · ');
+}
+
 // Template variables: {{title}}, {{date}}, {{date:FORMAT}}, {{time}}, {{time:FORMAT}}, {{weekstart:FORMAT}}, {{weekend:FORMAT}} and day names like {{monday:FORMAT}}.
 function fillTemplate(src, ctx = {}) {
   const now = new Date(), base = ctx.date || now, ws = weekStart(), wkS = startOfWeek(base, ws);
@@ -1819,6 +1875,7 @@ function fillTemplate(src, ctx = {}) {
   const at = i => new Date(wkS.getFullYear(), wkS.getMonth(), wkS.getDate() + i);
   return src.replace(/\{\{\s*([a-zA-Z]+)\s*(?::([^}]*))?\}\}/g, (m, name, f) => {
     const nm = name.toLowerCase(), fm = (f || '').trim();
+    if (nm === 'noteworthy') return esc(noteworthy(base));
     if (nm === 'title') return esc(ctx.title || '');
     if (nm === 'date') return esc(fmtDate(base, fm || ds('dailyFormat')));
     if (nm === 'time') return esc(fmtDate(now, fm || 'h:mm A'));
@@ -4677,7 +4734,7 @@ async function openSettings(pane) {
     ['templates', 'Templates', 'tpl', `
   ${line('Template Notebook', 'Notes in this notebook are offered as templates', opt('s_tnb', templatesNb() || '', [['', 'Any Note'], ...all('notebook').sort(byTitle).map(n => [n.id, esc(n.title)])]))}
   ${line('Starter Templates', 'Add back any of the starter templates you deleted', '<button type="button" class="btn" id="s_tadd">Add</button>')}
-  <div class="vars"><b>Variables you can use in a template</b><code>{{title}}</code> the note's title<br><code>{{date}}</code> the note's date, or today, in your daily note format<br><code>{{date:YYYY-MM-DD}}</code> the date in any format<br><code>{{time}}</code> the time now, or <code>{{time:HH:mm}}</code><br><code>{{weekstart:MMM D}}</code> and <code>{{weekend:MMM D}}</code> the first and last day of the week<br><code>{{monday:MMM D}}</code> any day of the note's week</div>`],
+  <div class="vars"><b>Variables you can use in a template</b><code>{{title}}</code> the note's title<br><code>{{date}}</code> the note's date, or today, in your daily note format<br><code>{{date:YYYY-MM-DD}}</code> the date in any format<br><code>{{noteworthy}}</code> U.S. holidays and observances, plus seasonal events (2025–2035)<br><code>{{time}}</code> the time now, or <code>{{time:HH:mm}}</code><br><code>{{weekstart:MMM D}}</code> and <code>{{weekend:MMM D}}</code> the first and last day of the week<br><code>{{monday:MMM D}}</code> any day of the note's week</div>`],
     ['security', 'Security', 'shield', `
   ${dev.available ? line('Unlock Alcove With', 'What Alcove asks for before it shows your notes', opt('s_open', openMode, openOpts)) : ''}
   ${openMode === 'none' ? '' : line('Lock Alcove After', openMode === 'password' ? 'You type your password again after this' : `Then it asks for ${presenceWord()} again`, opt('s_al', s.autolock, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [0, 'Never']]))}
