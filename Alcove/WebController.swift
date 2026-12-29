@@ -28,6 +28,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     }
     let sync: SyncEngine
     private let shared = SharedNotes()
+    private let oura = Oura()
     private let pictures = PictureFetcher()
     private var updateTimer: Timer?
 
@@ -43,6 +44,9 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         config.userContentController = WKUserContentController()
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
+        #if DEBUG
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioGarmin")
+        #endif
 
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioStore")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioSave")
@@ -52,6 +56,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioSync")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioShare")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioSend")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioOura")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioFetch")
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -234,6 +239,10 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
 
     // MARK: Messages from the page
 
+    #if DEBUG
+    @MainActor private lazy var garmin = Garmin()
+    #endif
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
         // Only Alcove's own page may use the database or the Save panel.
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.protocol == WebController.scheme else {
@@ -248,11 +257,15 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         case "folioStore": store(body, replyHandler)
         case "folioSave": save(body, replyHandler)
         case "folioBio": touch(body, replyHandler)
+        #if DEBUG
+        case "folioGarmin": garmin.handle(body, window: webView.window, reply: replyHandler)
+        #endif
         case "folioDevice": deviceCall(body, replyHandler)
         case "folioUpdate": update(body, replyHandler)
         case "folioSync": syncCall(body, replyHandler)
         case "folioShare": shareCall(body, replyHandler)
         case "folioSend": send(body, replyHandler)
+        case "folioOura": oura.handle(body, window: webView.window, reply: replyHandler)
         case "folioFetch": fetchPicture(body, replyHandler)
         default: replyHandler(nil, "Unknown message")
         }

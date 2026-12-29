@@ -386,6 +386,12 @@ html.phone #body>:is(h1,h2,h3)[data-folded=true]::before{opacity:.9}
 #scrim{position:fixed;inset:0;background:rgba(0,0,0,.2);z-index:70;display:grid;place-items:center;padding:20px}
 .dlg{width:min(420px,100%);max-height:88vh;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:20px}
 .dlg.wide{width:min(580px,100%)}
+.garminStats{margin:10px 0 0}
+.garminStats>div{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:7px 0}
+.garminStats>div+div{border-top:1px solid var(--line)}
+.garminStats dt{color:var(--ink2)}
+.garminStats dd{margin:0;white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums}
+.garminStats+.lockmsg:empty{display:none}
 .dlg h2{margin:0 0 4px;font-size:15px;font-weight:600}
 .dlg p{margin:0 0 10px;color:var(--ink2)}
 .dlg label{display:block;font-size:12.5px;font-weight:500;color:var(--ink2);margin:10px 0 4px}
@@ -856,6 +862,21 @@ html.phone #edmain:not(:focus-within) #tb {display:none}
 html.phone.kbfloat #edmain:focus-within #tb{padding-bottom:calc(4px + max(env(safe-area-inset-bottom),34px))}
 html.phone.kbfloat:has(:is(input,textarea,[contenteditable=true]):focus) #app.sideopen #sidefoot{padding-bottom:calc(10px + max(0px,60px - env(safe-area-inset-bottom)))}
 html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
+#journalDetails:not(:empty){display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+#journalDetails button{color:var(--ink2);background:var(--fill);padding:5px 10px;font-size:12.5px;text-align:left;border-radius:9px}
+#journalDetails button:hover,.periodHistory button:hover{color:var(--blue)}
+html.phone #journalDetails button{font-size:13px;min-height:36px}
+.periodHistory{max-height:30vh;overflow:auto;margin:12px 0}
+.ouraRows{margin:10px 0 0}
+.ouraRows>div{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:7px 0}
+.ouraRows>div+div{border-top:1px solid var(--line)}
+.ouraRows span{color:var(--ink2)}
+.ouraRows b{white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums}
+.ouraRows+.lockmsg:empty{display:none}
+.periodHistory button{display:flex;justify-content:space-between;align-items:center;min-height:42px;width:100%;text-align:left;border-bottom:1px solid var(--line)}
+.journalRemove{margin-right:auto;color:var(--red)}
+#s_oura{white-space:nowrap;flex:none}
+#s_oura:disabled{color:var(--ink3);cursor:default}
 </style>
 </head>
 <body>
@@ -907,7 +928,7 @@ html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-
     <div id="edmain" class="hidden" style="display:flex;flex-direction:column;flex:1;overflow:hidden">
       <div id="edscroll"><div id="edwrap">
         <div id="periodBar"></div><input id="title" placeholder="Title" aria-label="Note title" autocomplete="off">
-        <div id="meta"></div>
+        <div id="meta"></div><div id="journalDetails"></div>
         <div id="lockednote" class="hidden"></div>
         <div id="edcontent">
           <div id="tb" role="toolbar" aria-label="Formatting"></div>
