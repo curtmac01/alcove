@@ -23,3 +23,24 @@ assert.equal(fill('2026-07-04'), 'Independence Day');
 process.env.TZ = 'UTC';
 assert.equal(fill('2026-09-23'), 'Fall Equinox');
 console.log('Journal template checks passed');
+const {cycleInfo, periodError, ouraValues} = Function(`
+  ${section('const p2 =', 'const DAILY_DEFAULTS')}
+  ${section('const journalDate =', 'async function editPeriod(')}
+  ${section('const ouraMetrics =', 'const ouraRecord =')}
+  return {cycleInfo,periodError,ouraValues};
+`)();
+process.env.TZ = 'America/Chicago';
+const log = ['2026-01-01','2026-01-29','2026-02-26','2026-03-27'].map((start,id)=>({start,id}));
+assert.equal(cycleInfo(log,'2025-12-31').day,undefined);
+assert.equal(cycleInfo(log,'2026-03-09').day,12);
+assert.equal(cycleInfo(log,'2026-03-27').day,1);
+assert.equal(cycleInfo(log,'2026-04-26').day,31);
+assert.deepEqual(cycleInfo(log,'2026-03-30').range,['2026-04-24','2026-04-25']);
+assert.equal(cycleInfo([...log,{start:'2026-06-01'}],'2026-06-02').range,undefined);
+assert.equal(cycleInfo([{start:'2024-02-28'}],'2024-03-01').day,3);
+assert(periodError(log,null,'2026-01-28','2026-02-01','2026-04-01'));
+assert(periodError(log,null,'2026-01-10','2026-01-05','2026-04-01'));
+assert(periodError(log,null,'2026-04-10','','2026-04-01'));
+assert(!periodError(log,1,'2026-01-29','2026-02-01','2026-04-01'));
+assert.deepEqual(ouraValues({steps:0,hrv:41.6,sleep:null,other:4}),{steps:0,hrv:42});
+console.log('Cycle dates, edits, estimates and Oura summary checks passed');

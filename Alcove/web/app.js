@@ -1911,6 +1911,12 @@ async function refreshOura(key, manual = false) {
   if (!session || !ouraBridge() || ouraPending.has(key) || key > dayKey(new Date())) return;
   ouraPending.add(key);
   try {
+    const status = await ouraCall('status');
+    if (session !== cipher || epoch !== ouraEpoch) return;
+    if (status !== 'connected') {
+      if (manual) toast('Connect Oura in Settings → Daily Notes on this device.');
+      return;
+    }
     const raw = await ouraCall('day', key);
     if (session !== cipher || epoch !== ouraEpoch || !settings()?.ouraEnabled) return;
     const values = ouraValues(raw);
@@ -1952,7 +1958,7 @@ function renderJournal(auto = false) {
     const info = cycleInfo(all('periodLog'),key);
     chip(info.day ? 'Cycle day ' + info.day + (info.bleeding ? ' · Period' : '') : 'Log period', () => showCycle(key));
   }
-  if (settings()?.ouraEnabled) {
+  if (settings()?.ouraEnabled && (ouraRecord(key) || ouraBridge())) {
     const record = ouraRecord(key);
     const summary = ouraMetrics.slice(0,3).flatMap(([field,name,format]) => {
       const v = record?.values[field];
