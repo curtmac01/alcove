@@ -344,6 +344,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 2.1;
+				OURA_CLIENT_ID = "3be26790-0204-430f-bb56-1446937b7b67";
 				PRODUCT_BUNDLE_IDENTIFIER = com.curtmac.alcove;
 				PRODUCT_NAME = Alcove;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -422,6 +423,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 2.1;
+				OURA_CLIENT_ID = "3be26790-0204-430f-bb56-1446937b7b67";
 				PRODUCT_BUNDLE_IDENTIFIER = com.curtmac.alcove;
 				PRODUCT_NAME = Alcove;
 				SWIFT_EMIT_LOC_STRINGS = YES;

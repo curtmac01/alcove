@@ -349,6 +349,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 2.0;
+				OURA_CLIENT_ID = "3be26790-0204-430f-bb56-1446937b7b67";
 				PRODUCT_BUNDLE_IDENTIFIER = com.curtmac.alcove.phone;
 				PRODUCT_NAME = Alcove;
 				SDKROOT = iphoneos;
@@ -383,6 +384,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 2.0;
+				OURA_CLIENT_ID = "3be26790-0204-430f-bb56-1446937b7b67";
 				PRODUCT_BUNDLE_IDENTIFIER = com.curtmac.alcove.phone;
 				PRODUCT_NAME = Alcove;
 				SDKROOT = iphoneos;
