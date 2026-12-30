@@ -993,7 +993,24 @@ function tourHTML(ids) {
 <p>What’s one small thing you want to remember?</p><p><br></p>
 <hr><p>Find ${exLink(ids.priv, 'A Private Place to Think')}, ${exLink(ids.read, 'Reading List')} and the other examples in <b>Getting Started</b>. This page is yours to edit.</p>`;
 }
-function privacyHTML(automatic = false) {
+function privacyHTML(automatic = false, firstDay = null) {
+  const unlock = dev.stored
+    ? dev.presence ? ` Unlock with ${esc(presenceWord())}. No extra password to remember.` : ''
+    : ' Keep your password safe. It can’t be reset.';
+  const sync = automatic ? ' Your notes sync through your own iCloud Drive.' : '';
+  const link = firstDay ? `<p>Open your first daily note → ${exLink(esc(firstDay.id), esc(firstDay.title))}</p>` : '';
+  return `<p><b>al·cove</b> &nbsp; <i>noun</i><br>A quiet recess in a room, often just wide enough for a chair.</p>
+<hr>
+<p>There’s a kind of thinking that happens only when you write. A sentence leads somewhere you didn’t expect. A small detail brings back a whole day.</p>
+<p>Start with one detail.</p>
+<blockquote>A year from now, what would you like to remember about today?</blockquote>
+${link}
+<hr>
+<p><i>Alcove encrypts every note as you write.${sync}${unlock}</i></p>`;
+}
+
+// Used only to identify untouched copies of the previous welcome note.
+function previousPrivacyHTML(automatic = false) {
   const open = dev.stored && dev.presence ? `Unlock your notes with ${esc(presenceWord())}. There’s no new password to remember.`
     : dev.stored ? 'You can change how you unlock Alcove in Settings → Security.'
     : 'Keep your Alcove password safe. Nobody can reset it for you.';
@@ -1044,7 +1061,7 @@ function seed(automatic) {
   const [travel, reading, work] = ['travel', 'reading', 'work'].map(tag);
   const note = (title, html, extra) => { const n = blankNote({ title, html, text: htmlText(html), notebooks: [nbg.id], ...ex, ...extra }); save(n); return n; };
   const firstDay = blankNote({ title: dailyTitle(today), daily: today, notebooks: [nbd.id], ...ex });
-  const intro = privacyHTML(automatic) + `<h2>Start with today</h2><p>Open ${exLink(firstDay.id, firstDay.title)} and finish this thought.</p><blockquote>One thing on my mind today is…</blockquote>`;
+  const intro = privacyHTML(automatic, firstDay);
   const priv = note('A Private Place to Think', intro, { pinned: true, favorite: true, color: 'blue' });
   const trip = note('Weekend Away', TRIP_HTML, { tags: [travel], color: 'green' });
   const read = note('Reading List', READ_HTML, { tags: [reading], color: 'purple' });
@@ -2119,6 +2136,22 @@ function ensureTemplates() {
     const t = templatesNb(), d = s.dailyTemplate && items.get(s.dailyTemplate), starter = Object.fromEntries(STARTER_TEMPLATES)['Daily Note'];
     if (d && d.title === 'Daily Note' && (!t || d.notebooks.includes(t)) && d.html === starter) s.dailyTemplate = '';
     s.v21 = true; save(s);
+  }
+  if (!s.welcomeRevision1) {
+    for (const n of notes()) {
+      if (!n.example || n.locked || n.deletedAt || n.title !== 'A Private Place to Think') continue;
+      const firstDay = items.get(n.html?.match(/data-note="([^"]+)"/)?.[1]);
+      if (!firstDay?.example || !firstDay.daily || firstDay.deletedAt || firstDay.locked) continue;
+      for (const automatic of [false, true]) {
+        const intro = previousPrivacyHTML(automatic) + `<h2>Start with today</h2><p>Open ${exLink(firstDay.id, firstDay.title)} and finish this thought.</p><blockquote>One thing on my mind today is…</blockquote>`;
+        if (n.html !== intro) continue;
+        n.html = privacyHTML(automatic, firstDay);
+        n.text = htmlText(n.html);
+        save(n);
+        break;
+      }
+    }
+    s.welcomeRevision1 = true; save(s);
   }
   if (!s.v31) {
     // One-time update (December 15): the starter privacy note gets its plainer wording, and today's tour page on iPhone says
