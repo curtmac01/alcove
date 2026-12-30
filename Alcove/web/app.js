@@ -3224,16 +3224,12 @@ function renderTB() {
     else if (!hide.has(x)) out.push(TB_BY.get(x));
   }
   while (out.at(-1) === '|') out.pop();
-  // iPhone: no More button. Every formatting tool is in one row that scrolls sideways, the toolbar's own first.
-  if (PHONE) {
-    const shown = new Set(out.filter(t => t !== '|').map(t => t[0]));
-    const rest = tbOrder().filter(id => id !== '|' && !shown.has(id)).map(id => TB_BY.get(id));
-    if (rest.length) out.push('|', ...rest);
-  }
+  // iPhone: the toolbar's tools (Settings > Toolbar) in one row that scrolls sideways, none cut, with More at its end.
   const buttons = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
+  const more = `<button type="button" data-overflow title="More formatting" aria-label="More formatting" aria-haspopup="menu">${ic('more', 'currentColor', 18)}</button>`;
   $('#tb').innerHTML = PHONE
-    ? `<div class="tbpill">${buttons}</div><button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('x', 'currentColor', 20)}</button>`
-    : buttons + `<button type="button" data-overflow title="More formatting" aria-label="More formatting" aria-haspopup="menu">${ic('more', 'currentColor', 18)}</button>`;
+    ? `<div class="tbpill">${buttons}${more}</div><button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('x', 'currentColor', 20)}</button>`
+    : buttons + more;
   fitToolbar();
 }
 const toolbar = $('#tb');
