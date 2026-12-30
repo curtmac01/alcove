@@ -744,7 +744,10 @@ html.phone .fab svg{width:24px;height:24px}
 html.phone .fab:active{transform:scale(.94)}
 html.phone .fab[hidden]{display:none}
 html.phone #app.sideopen #fabs,html.phone #app.calopen #fabs{display:none}
-html.phone #edbar .crumb,html.phone #edicons,html.phone #edbar .vsep,html.phone #calbtn{display:none!important}
+html.phone #edbar .crumb,html.phone #edicons,html.phone #edbar .vsep,html.phone #syncBadge{display:none!important}
+/* iPhone: the calendar sits where the sync badge was, next to Back. Sync details open from the sync line instead. */
+html.phone #calbtn{width:42px;height:42px;color:var(--ink2)}
+html.phone #savestate{cursor:pointer}
 html.phone #edbar{border-bottom:1px solid var(--line)}
 html.phone #back{width:44px;height:44px}
 html.phone #phed{display:flex;align-items:center;gap:6px;margin-left:auto}

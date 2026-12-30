@@ -3907,7 +3907,7 @@ $('#crumb').addEventListener('click', crumbClick);
 function renderFoot() {
   const n = items.get(sel); if (!n) return;
   const words = n.locked ? (openLocked ? (htmlText(openLocked.html).match(/\S+/g) || []).length : null) : ((n.text || '').match(/\S+/g) || []).length;
-  $('#edfoot').innerHTML = `${words != null ? `<span>${words} word${words === 1 ? '' : 's'}</span>` : ''}<span>Edited ${esc(rel(n.updatedAt))}</span><span class="ok" title="${n.locked ? 'Locked with your password and your vault password' : 'Locked with your password'}">${ic(n.locked ? 'lock' : 'shield', 'var(--green)', 12)}${n.locked ? 'Vault encrypted' : 'Encrypted'}</span><span id="savestate"${saveFails && dirty.size ? ' class="unsaved"' : ''}>${saveFails && dirty.size ? 'Not saved' : dirty.size || bodyTimer ? 'Saving…' : savedText()}</span>`;
+  $('#edfoot').innerHTML = `${words != null ? `<span>${words} word${words === 1 ? '' : 's'}</span>` : ''}<span>Edited ${esc(rel(n.updatedAt))}</span><span class="ok" title="${n.locked ? 'Locked with your password and your vault password' : 'Locked with your password'}">${ic(n.locked ? 'lock' : 'shield', 'var(--green)', 12)}${n.locked ? 'Vault encrypted' : 'Encrypted'}</span><span id="savestate"${PHONE ? ' role="button" tabindex="0" aria-label="Sync details"' : ''}${saveFails && dirty.size ? ' class="unsaved"' : ''}>${saveFails && dirty.size ? 'Not saved' : dirty.size || bodyTimer ? 'Saving…' : savedText()}</span>`;
 }
 function renderEditorIcons() {
   const n = items.get(sel); if (!n) return;
@@ -4827,7 +4827,7 @@ function cloudNotice(message, detail = message, quiet = false) {
   banner.textContent = message; banner.title = detail; banner.setAttribute('aria-label', detail);
   banner.hidden = !message;
   setSaving(dirty.size > 0 || !!flushing || !!bodyTimer);
-  banner.onclick = () => openSettings('data');
+  banner.onclick = () => void showSyncDetails();
 }
 // Notes from another device are still arriving. Sync carries on by itself, so this isn't a problem to report unless it
 // lasts. The list of notes can also arrive just before a note does, which settles in moments.
@@ -7390,16 +7390,19 @@ async function refreshSyncBadge() {
 }
 window.folioSyncStatusChanged = refreshSyncBadge;
 for (const event of ['online', 'offline', 'focus', 'visibilitychange']) addEventListener(event, refreshSyncBadge);
-badge.onclick = async () => {
+// Sync details: what the cloud badge says, when the folder last synced, and a way to Data settings. The iPhone shows
+// them from the sync line under a note or at the bottom of the sidebar, since it has no badge in its top bar.
+const showSyncDetails = badge.onclick = async () => {
   await refreshSyncBadge();
   if (!cipher) return;
   const st = latestSync;
   const detail = st?.on ? syncLine(st) : st?.cloudEnabled ? syncLine(st) : '';
   const when = st?.last ? 'Last folder sync: ' + new Date(st.last).toLocaleString() + '.' : '';
   const delivery = st?.cloudEnabled ? 'iCloud Drive handles delivery to your other devices. Alcove can’t confirm when they receive changes.' : '';
-  if (await dialog({ title: badge.title, text: [st?.error || st?.skipped || !st?.on ? detail : '', when, delivery].filter(Boolean).join(' '), ok: 'Data Settings', cancel: 'Close' })) openSettings('data');
+  if (await dialog({ title: badge.title || 'Sync', text: [st?.error || st?.skipped || !st?.on ? detail : '', when, delivery].filter(Boolean).join(' '), ok: 'Data Settings', cancel: 'Close' })) openSettings('data');
 };
 
+if (PHONE) $('#edfoot').addEventListener('click', e => { if (e.target.closest('#savestate')) void showSyncDetails(); });
 const focusButton = $('#writingFocus');
 function writingMode(on) {
   if (PHONE) return;
@@ -7414,7 +7417,7 @@ focusButton.onmousedown = e => e.preventDefault();
 focusButton.onclick = () => writingMode(!$('#app').classList.contains('writing'));
 writingMode(false);
 
-$('#calbtn').innerHTML = ic('cal', 'currentColor', 16); $('#calclose').innerHTML = ic('sidebarR', 'currentColor', 15);
+$('#calbtn').innerHTML = ic('cal', 'currentColor', PHONE ? 20 : 16); $('#calclose').innerHTML = ic('sidebarR', 'currentColor', 15);
 $('#calbtn').onclick = () => setCal(!$('#app').classList.contains('calopen')); $('#calclose').onclick = () => setCal(false);
 $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
 $('#menu').innerHTML = ic('menu', 'currentColor', 18); $('#back').innerHTML = ic('back', 'currentColor', 18); $('#searchico').innerHTML = ic('search', 'currentColor', 15);
