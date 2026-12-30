@@ -44,8 +44,9 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         // Tells the page it is in the iPhone app, and what the phone's unlock is called, before app.js runs.
         let name = bio.displayName
         // iOS 26 floats the keyboard's arrows-and-checkmark bar over the page instead of above it, so the page leaves room.
+        // With that bar hidden (see hidesFormBar) there is nothing to leave room for.
         var floatingBar = false
-        if #available(iOS 26, *) { floatingBar = true }
+        if #available(iOS 26, *) { floatingBar = !WebController.hidesFormBar }
         let platform = "window.folioPlatform = 'ios'; window.folioBioName = '\(name)'; window.folioFloatingKeyboardBar = \(floatingBar);"
         config.userContentController.addUserScript(WKUserScript(source: platform, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView = WKWebView(frame: .zero, configuration: config)
@@ -62,6 +63,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
         webView.isOpaque = false
+        if WebController.hidesFormBar { removeFormAccessoryBar(from: webView) }
         webView.backgroundColor = .systemBackground
         sync.onStatusChange = { [weak self] in
             self?.webView.evaluateJavaScript("void window.folioSyncStatusChanged?.()", completionHandler: nil)
@@ -685,4 +687,28 @@ final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
         default: return "application/octet-stream"
         }
     }
+}
+
+extension WebController {
+    /// Hides the arrows-and-checkmark bar that iPhone puts above the keyboard for a web view, so the keyboard looks like
+    /// a native app's, with Alcove's own formatting bar and Hide Keyboard button above it. Set to false to turn it off.
+    static let hidesFormBar = true
+}
+
+/// There's no public API for this bar. This is the same approach as Capacitor's Keyboard plugin
+/// (setAccessoryBarVisible(false)), used by many App Store apps, Obsidian's among them: the web view's text view is
+/// given a subclass whose inputAccessoryView is nil. It names no private API, only WebKit's view by its class name, and
+/// if WebKit changes that view it does nothing and the bar simply shows again.
+private func removeFormAccessoryBar(from webView: WKWebView) {
+    guard let content = webView.scrollView.subviews.first(where: { NSStringFromClass(type(of: $0)).hasPrefix("WKContent") }) else { return }
+    let base: AnyClass = type(of: content)
+    let name = NSStringFromClass(base) + "_AlcoveNoFormBar"
+    var subclass: AnyClass? = NSClassFromString(name)
+    if subclass == nil, let made = objc_allocateClassPair(base, name, 0) {
+        let none: @convention(block) (AnyObject) -> AnyObject? = { _ in nil }
+        class_addMethod(made, #selector(getter: UIResponder.inputAccessoryView), imp_implementationWithBlock(none), "@@:")
+        objc_registerClassPair(made)
+        subclass = made
+    }
+    if let subclass = subclass { object_setClass(content, subclass) }
 }

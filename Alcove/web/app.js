@@ -3226,7 +3226,7 @@ function renderTB() {
   while (out.at(-1) === '|') out.pop();
   $('#tb').innerHTML = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
   $('#tb').insertAdjacentHTML('beforeend', `<button type="button" data-overflow title="More formatting" aria-label="More formatting" aria-haspopup="menu">${ic('more', 'currentColor', 18)}</button>`);
-  if (PHONE) $('#tb').insertAdjacentHTML('beforeend', `<button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('kbdown', 'currentColor', 20)}</button>`);
+  if (PHONE) $('#tb').insertAdjacentHTML('beforeend', `<button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('x', 'currentColor', 20)}</button>`);
   fitToolbar();
 }
 const toolbar = $('#tb');
@@ -3246,7 +3246,9 @@ function fitToolbar() {
     const style = getComputedStyle(el);
     return el.getBoundingClientRect().width + parseFloat(style.marginLeft) + parseFloat(style.marginRight);
   });
-  const available = width - (toolbar.querySelector('[data-kb]')?.offsetWidth || 0);
+  const kb = toolbar.querySelector('[data-kb]');
+  // On iPhone the tools sit in a rounded pill with Hide Keyboard as a round button beside it, so leave room for both.
+  const available = width - (kb ? kb.offsetWidth + parseFloat(getComputedStyle(kb).marginLeft) + (PHONE ? 12 : 0) : 0);
   const moreWidth = more.offsetWidth;
   const visible = new Set(buttons);
   // Keep one separator between groups, even when a whole group moves into More.

@@ -940,7 +940,11 @@ html.phone #edmain:not(:focus-within) #tb {display:none}
    toward that clearance. The floating accessory can cover more of the sidebar. */
 html.phone.kbfloat:not(.kbup) #edmain:focus-within #tb{padding-bottom:calc(4px + max(env(safe-area-inset-bottom),34px))}
 /* Keyboard up: the page already ends above the keyboard and its arrows bar, so the formatting bar sits right on it. */
-html.phone.kbup #edmain:focus-within #tb{padding-bottom:4px}
+html.phone.kbup #edmain:focus-within #tb{padding-bottom:6px}
+/* iPhone: the tools float in a rounded pill over the note, with Hide Keyboard as a separate round button. */
+html.phone #tb{position:relative;isolation:isolate;background:transparent;border-top:0;padding-top:6px;padding-left:calc(env(safe-area-inset-left) + 16px)}
+html.phone #tb::before{content:'';position:absolute;z-index:-1;left:calc(env(safe-area-inset-left) + 8px);right:calc(env(safe-area-inset-right) + 8px + 44px + 8px);top:6px;height:44px;border-radius:22px;background:var(--side);border:1px solid var(--line)}
+html.phone #tb .kbdone{margin-left:auto;flex:none;width:44px;border-radius:50%;background:var(--side);border:1px solid var(--line);color:var(--ink)}
 html.phone.kbfloat:has(:is(input,textarea,[contenteditable=true]):focus) #app.sideopen #sidefoot{padding-bottom:calc(10px + max(0px,60px - env(safe-area-inset-bottom)))}
 html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
 #journalDetails:not(:empty){display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
