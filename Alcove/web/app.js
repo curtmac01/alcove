@@ -933,7 +933,7 @@ async function lock(auto) {
   lockVault(true);
   closeSlash(); writingMode(false); latestSync = null; statusVersion++;
   await saveIndex(); if (!cipher) return;
-  localPeriods = []; periodSession = null;
+  localPeriods = []; periodSession = null; $('#cycleLog')?.remove();
   $('#journalDetails').replaceChildren(); ouraEpoch++; ouraDays.clear();
   cipher.wipe(); cipher = null; items.clear(); opened.clear(); openedSize = 0; sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
   $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; $('#periodBar').replaceChildren(); historyOrigin = null; calMonth = null;
@@ -1870,7 +1870,7 @@ function templateList() {
 function htmlText(html) {
   return new DOMParser().parseFromString(html.replace(/<\/(p|li|h[1-6]|blockquote|pre|div|tr)>|<br\s*\/?>/gi, '$&\n').replace(/<\/t[dh]>/gi, '$&\t'), 'text/html').body.textContent.replace(/\n{3,}/g, '\n\n').trim();
 }
-// Daily journal details are encrypted library records, never part of note HTML or search text.
+// Journal details stay outside note HTML and search text.
 const journalDate = key => typeof key === 'string' && /^\d{4}-\d\d-\d\d$/.test(key) && dayKey(keyDate(key)) === key;
 const dayDistance = (from, to) => (Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000;
 function cycleInfo(log, key) {
@@ -1883,8 +1883,15 @@ function cycleInfo(log, key) {
   // A missed entry or very uneven spacing makes a short forecast misleading.
   if (lengths.length >= 3 && Math.min(...lengths) > 0 && Math.max(...lengths) - Math.min(...lengths) <= 7) {
     const shift = days => { const date = keyDate(last.start); date.setDate(date.getDate() + days); return dayKey(date); };
-    result.range = [shift(Math.min(...lengths)), shift(Math.max(...lengths))];
+    const low = Math.min(...lengths), high = Math.max(...lengths);
+    result.range = [shift(low), shift(high)];
+    // Calendar estimates only. Avoid assigning ovulation or extrapolating past a missed start.
+    const elapsed = day - 1;
+    if (low >= 21 && high <= 35 && elapsed < low) {
+      result.phase = elapsed < low - 16 ? 'Follicular' : elapsed > high - 10 ? 'Luteal' : 'Around ovulation';
+    }
   }
+  if (result.bleeding) result.phase = "Menstrual";
   return result;
 }
 function periodError(log, id, start, end, today) {
@@ -1963,12 +1970,13 @@ async function editPeriod(key, previous) {
 }
 function showCycle(key) {
   const today = dayKey(new Date()), log = localPeriods.slice().sort((a,b) => b.start.localeCompare(a.start));
-  const { day, range, last } = cycleInfo(log,today);
+  const { day, range, last, phase, bleeding } = cycleInfo(log,key);
   const format = k => fmtDate(keyDate(k),'MMM D, YYYY');
   let hint = 'Log four starts for an estimated range based on recent cycle lengths.';
-  if (range && today <= range[1]) hint = 'Estimated next start · ' + [...new Set(range)].map(format).join(' – ');
+  if (range && key <= range[1]) hint = 'Estimated next start · ' + [...new Set(range)].map(format).join(' – ');
   else if (log.length >= 4) hint = 'Timing is uncertain. Only a logged start resets the count.';
   const existing = log.find(p => p.start <= key && key <= (p.end || p.start));
+  if (phase) hint = (bleeding ? 'Menstrual phase logged. ' : 'Estimated phase · ' + phase + '. Dates alone cannot confirm ovulation. ') + hint;
   dialog({title:'Cycle history',text:hint,ok:null,cancel:'Done',
     html:'<button type="button" class="btn primary" data-log></button><div class="periodHistory"></div><small>Estimates are for journaling only. Do not use for contraception.</small>',
     onOpen:f => {
@@ -1976,7 +1984,7 @@ function showCycle(key) {
       const add = f.querySelector('[data-log]');
       add.textContent = existing ? 'Edit this period' : 'Log period';
       add.onclick = () => open(existing);
-      if (day && last) f.querySelector('h2').textContent = 'Cycle day ' + day + ' today';
+      if (day && last) f.querySelector('h2').textContent = 'Cycle day ' + day + ' · ' + format(key);
       for (const p of log) {
         const row = document.createElement('button'); row.type = 'button';
         row.textContent = format(p.start) + (p.end ? ' – ' + format(p.end) : '') + '  ›';
@@ -2043,7 +2051,23 @@ function showOura(key) {
     html:'<div class="ouraRows">' + rows.join('') + '</div>',ok:ouraBridge() ? 'Refresh' : null,cancel:'Close'
   }).then(v => { if (v && cipher === session) refreshOura(key,true); });
 }
+function renderCycleLog() {
+  $('#cycleLog')?.remove();
+  const tag = $('#tagin'), note = items.get(sel), key = note?.daily;
+  if (!cipher || !tag || !settings()?.cycleEnabled || periodSession !== cipher ||
+      !journalDate(key) || note.locked || note.deletedAt || key > dayKey(new Date())) return;
+  const info = cycleInfo(localPeriods,key);
+  const button = document.createElement('button');
+  button.type = 'button'; button.id = 'cycleLog';
+  button.textContent = info.day ? 'Cycle day ' + info.day +
+    (info.phase ? ' · ' + info.phase + (info.bleeding ? '' : ' (est.)') : '') : 'Log';
+  button.title = info.day ? 'Log or edit a period' : 'Log period';
+  button.setAttribute('aria-label', info.day ? button.textContent + '. Log or edit a period' : 'Log period');
+  button.onclick = () => localPeriods.length ? showCycle(key) : editPeriod(key);
+  tag.after(button);
+}
 function renderJournal(auto = false) {
+  renderCycleLog();
   const box = $('#journalDetails'), note = items.get(sel);
   box.replaceChildren();
   if (!cipher || !note?.daily || note.locked || note.deletedAt || !journalDate(note.daily)) return;
@@ -2053,10 +2077,7 @@ function renderJournal(auto = false) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
     b.onclick = action; box.append(b);
   }
-  if (settings()?.cycleEnabled && periodSession === cipher) {
-    const info = cycleInfo(localPeriods,key);
-    chip(info.day ? 'Cycle day ' + info.day + (info.bleeding ? ' · Period' : '') : 'Log period', () => showCycle(key));
-  }
+
   if (settings()?.ouraEnabled && (ouraRecord(key) || ouraBridge())) {
     const record = ouraRecord(key);
     const summary = ouraMetrics.slice(0,3).flatMap(([field,name,format]) => {
@@ -3872,7 +3893,7 @@ function renderMeta() {
   h += n.tags.map(id => items.get(id)).filter(Boolean).map(t => `<span class="chip"><span class="cn">#${esc(t.title)}</span>${ro ? '' : `<button data-rmtag="${esc(t.id)}" aria-label="Remove tag ${esc(t.title)}">${ic('x', 'currentColor', 12)}</button>`}</span>`).join('');
   for (const r of all('reminder')) if (r.noteId === n.id && !r.done) h += reminderTime(r, true);
   if (!ro) h += `<input id="tagin" list="taglist" placeholder="+ Add tag" aria-label="Add tag">`;
-  $('#meta').innerHTML = h; renderSyncBar();
+  $('#meta').innerHTML = h; renderCycleLog(); renderSyncBar();
   if (garminBridge() && cipher && !ro && !n.locked && /^\d{4}-\d{2}-\d{2}$/.test(n.daily) && n.daily <= dayKey(new Date())) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'chip'; b.textContent = 'Garmin'; b.style.display = "none";
