@@ -31,6 +31,7 @@ const P = {
   pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7',
   gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
   plus: 'M12 5v14M5 12h14',
+  minus: 'M5 12h14',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
   tag: 'M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9zM8 8h.01',
   bell: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20.5a2 2 0 0 0 4 0',
@@ -68,6 +69,7 @@ const P = {
   home: 'M4 10.5L12 4l8 6.5V20h-5.5v-6h-5v6H4z',
   share: 'M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7',
   sidebarR: 'M4 5h16v14H4zM15 5v14',
+  sidebarL: 'M4 5h16v14H4zM9 5v14',
   cards: 'M4 4h16v7H4zM4 14h16v6H4z',
   listv: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
   tpl: 'M4 4h16v5H4zM4 12h7v8H4zM14 12h6v8h-6z',
@@ -324,8 +326,12 @@ function toast(msg, action, keep) { // keep: it stays until the caller removes i
 }
 let popEl = null;
 function closePop() { popEl?.remove(); popEl = null; }
+// A second tap on the button that opened a menu closes it, as menus do elsewhere: the tap that closes it isn't also
+// taken as a tap to open it again.
+let popFrom = null, popClosedBy = null, popClosedAt = 0;
 function menu(anchor, entries) {
-  closePop();
+  if (anchor && anchor === popClosedBy && Date.now() - popClosedAt < 800) { popClosedBy = null; return; }
+  closePop(); popFrom = anchor;
   const m = document.createElement('div'); m.className = 'pop'; m.setAttribute('role', 'menu');
   for (const e of entries) {
     if (e === '-') { m.append(document.createElement('hr')); continue; }
@@ -354,7 +360,11 @@ function menu(anchor, entries) {
     m.addEventListener('mousedown', e => e.preventDefault());
   } else m.querySelector('button')?.focus();
 }
-document.addEventListener('pointerdown', e => { if (popEl && !popEl.contains(e.target)) closePop(); }, true);
+document.addEventListener('pointerdown', e => {
+  if (!popEl || popEl.contains(e.target)) return;
+  if (popFrom?.contains?.(e.target)) { popClosedBy = popFrom; popClosedAt = Date.now(); }
+  closePop();
+}, true);
 
 function dialog({ title, text, fields = [], ok = 'OK', cancel = 'Cancel', danger, wide, html, onOpen, stay }) { // stay: only its buttons close it
   return new Promise(resolve => {
@@ -1373,7 +1383,7 @@ $('#side').addEventListener('drop', async e => {
   if (t.kind === 'trash') { if (sel !== n.id) await select(n.id); trashNote(n); }
 });
 
-async function go(v, query = '') { await commitBody(); historyOrigin = null; dropBlankDaily(); view = v; q = query; if (v.kind !== 'reminders' && !filtered().some(x => x.id === sel)) { sel = null; openLocked = null; } $('#q').value = q; $('#app').classList.remove('sideopen'); renderAll(); }
+async function go(v, query = '') { await commitBody(); showList(); historyOrigin = null; dropBlankDaily(); view = v; q = query; if (v.kind !== 'reminders' && !filtered().some(x => x.id === sel)) { sel = null; openLocked = null; } $('#q').value = q; $('#app').classList.remove('sideopen'); renderAll(); }
 function noteView(note) {
   const id = note.notebooks.find(nbExists);
   return id ? { kind: 'notebook', id, shortcut: note.id } : { kind: 'notes', shortcut: note.id };
@@ -2419,11 +2429,12 @@ const NOTE_FONTS = { system: ['System', ''], serif: ['Serif', 'ui-serif,"New Yor
 const NOTE_SIZES = { small: ['Small', 0.9], default: ['Default', 1], large: ['Large', 1.12], xlarge: ['Extra Large', 1.25] };
 const NOTE_LEADING = { compact: ['Compact', 1.45], default: ['Default', 1.6], relaxed: ['Relaxed', 1.8] };
 const NOTE_WIDTHS = { narrow: ['Narrow', 600], default: ['Default', 720], wide: ['Wide', 900] };
+function noteScale(s = settings()) { return s?.noteScale || NOTE_SIZES[s?.noteSize || 'default']?.[1] || 1; }
 function applyType(s = settings()) {
   const r = document.documentElement.style;
   const set = (k, v) => v === undefined || v === '' ? r.removeProperty(k) : r.setProperty(k, String(v));
   set('--nfont', NOTE_FONTS[s?.noteFont]?.[1]);
-  set('--ns', NOTE_SIZES[s?.noteSize]?.[1]);
+  set('--ns', s?.noteScale || NOTE_SIZES[s?.noteSize]?.[1]);
   set('--nlh', NOTE_LEADING[s?.noteLeading]?.[1]);
   set('--nw', NOTE_WIDTHS[s?.noteWidth] ? NOTE_WIDTHS[s.noteWidth][1] + 'px' : undefined);
 }
@@ -2588,6 +2599,7 @@ let picking = null; // { notes: Set, nbs: Set, last }
 const noteDone = new Set(['reminders', 'leaflets']);
 function startPicking(noteId, nbId) {
   if (noteDone.has(view.kind) && !nbId) return;
+  showList();
   picking = { notes: new Set(noteId ? [noteId] : []), nbs: new Set(nbId ? [nbId] : []), last: noteId || null };
   if (PHONE) $('#app').classList.remove('editing');
   document.documentElement.classList.add('picking'); renderList(); renderSide();
@@ -3222,15 +3234,28 @@ function renderTB() {
     else if (!hide.has(x)) out.push(TB_BY.get(x));
   }
   while (out.at(-1) === '|') out.pop();
-  $('#tb').innerHTML = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
-  $('#tb').insertAdjacentHTML('beforeend', `<button type="button" data-overflow title="More formatting" aria-label="More formatting" aria-haspopup="menu">${ic('more', 'currentColor', 18)}</button>`);
-  if (PHONE) $('#tb').insertAdjacentHTML('beforeend', `<button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('kbdown', 'currentColor', 20)}</button>`);
+  // iPhone: a set order. Attach File, text styles, lists, headings, text size, link to a note, then any other tools
+  // chosen in Settings > Toolbar, then More. Strikethrough stays behind More.
+  if (PHONE) {
+    const fixed = ['attach', '|', 'bold', 'italic', 'underline', '|', 'insertUnorderedList', 'insertOrderedList', 'checklist', '|', 'h1', 'h2', '|', 'size', '|', 'wikilink'];
+    const extra = out.filter(t => t !== '|' && !fixed.includes(t[0]) && t[0] !== 'strikeThrough');
+    out.length = 0;
+    for (const id of fixed) out.push(id === '|' || id === 'size' ? id : TB_BY.get(id));
+    if (extra.length) out.push('|', ...extra);
+  }
+  // iPhone: the toolbar's tools (Settings > Toolbar) in one row that scrolls sideways, none cut, with More at its end.
+  const buttons = out.map(t => t === '|' ? '<span class="sep"></span>' : t === 'size' ? sizeStepper()
+    : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
+  const more = `<button type="button" data-overflow title="More formatting" aria-label="More formatting" aria-haspopup="menu">${ic('more', 'currentColor', 18)}</button>`;
+  $('#tb').innerHTML = PHONE
+    ? `<div class="tbpill">${buttons}${more}</div><button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('x', 'currentColor', 20)}</button>`
+    : buttons + more;
   fitToolbar();
 }
 const toolbar = $('#tb');
 if (!PHONE) $('#edfoot').before(toolbar);
 function fitToolbar() {
-  if (!toolbar.clientWidth) return;
+  if (PHONE || !toolbar.clientWidth) return; // the iPhone row scrolls instead
   const css = getComputedStyle(toolbar);
   const width = toolbar.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
   const more = toolbar.querySelector('[data-overflow]');
@@ -3244,7 +3269,9 @@ function fitToolbar() {
     const style = getComputedStyle(el);
     return el.getBoundingClientRect().width + parseFloat(style.marginLeft) + parseFloat(style.marginRight);
   });
-  const available = width - (toolbar.querySelector('[data-kb]')?.offsetWidth || 0);
+  const kb = toolbar.querySelector('[data-kb]');
+  // On iPhone the tools sit in a rounded pill with Hide Keyboard as a round button beside it, so leave room for both.
+  const available = width - (kb ? kb.offsetWidth + parseFloat(getComputedStyle(kb).marginLeft) + (PHONE ? 12 : 0) : 0);
   const moreWidth = more.offsetWidth;
   const visible = new Set(buttons);
   // Keep one separator between groups, even when a whole group moves into More.
@@ -3292,8 +3319,30 @@ renderTB();
 new ResizeObserver(fitToolbar).observe(toolbar);
 document.execCommand('defaultParagraphSeparator', false, 'p');
 toolbar.addEventListener('mousedown', e => e.preventDefault());
+// Text size from the iPhone formatting row: − and + step through Settings > Appearance > Text Size.
+// Plain functions, since renderTB runs once before this part of the file does.
+// The note text's size on this device, in px. The setting is a scale, so the Mac (14px base) and iPhone (15px) follow it.
+function notePx() { return Math.round((PHONE ? 15 : 14) * noteScale()); }
+function sizeStepper() {
+  const px = notePx(), SIZE_MIN = 11, SIZE_MAX = 28;
+  return `<span class="tbsize"><button type="button" data-size="-1" aria-label="Smaller text"${px <= SIZE_MIN ? ' class="off"' : ''}>${ic('minus', 'currentColor', 16)}</button>`
+    + `<span class="tbsizeval" aria-live="polite">${px}px</span>`
+    + `<button type="button" data-size="1" aria-label="Larger text"${px >= SIZE_MAX ? ' class="off"' : ''}>${ic('plus', 'currentColor', 16)}</button></span>`;
+}
+function stepSize(d) {
+  const st = settings(); if (!st) return;
+  const SIZE_MIN = 11, SIZE_MAX = 28;
+  const px = Math.max(SIZE_MIN, Math.min(SIZE_MAX, notePx() + d)), base = PHONE ? 15 : 14;
+  if (px === notePx()) return;
+  const preset = Object.entries(NOTE_SIZES).find(([, [, f]]) => Math.round(base * f) === px);
+  if (preset) { st.noteSize = preset[0] === 'default' ? undefined : preset[0]; delete st.noteScale; }
+  else { st.noteScale = px / base; delete st.noteSize; }
+  save(st); applyType(st);
+  const box = toolbar.querySelector('.tbsize'); if (box) box.outerHTML = sizeStepper();
+}
 toolbar.addEventListener('click', e => {
   if (e.target.closest('[data-kb]')) return document.activeElement?.blur();
+  const step = e.target.closest('[data-size]'); if (step) return stepSize(+step.dataset.size);
   const more = e.target.closest('[data-overflow]');
   if (more) return moreFormatting(more);
   const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd);
@@ -3694,6 +3743,7 @@ if (PHONE) {
   quickTap(body, 'a.wikilink[data-note]', link => link.click());
   quickTap(toolbar, 'button[data-overflow]', moreFormatting);
   quickTap(toolbar, 'button[data-cmd]', b => run(b.dataset.cmd));
+  quickTap(toolbar, 'button[data-size]', b => stepSize(+b.dataset.size));
 }
 body.addEventListener('paste', e => {
   e.preventDefault();
@@ -3906,7 +3956,7 @@ $('#crumb').addEventListener('click', crumbClick);
 function renderFoot() {
   const n = items.get(sel); if (!n) return;
   const words = n.locked ? (openLocked ? (htmlText(openLocked.html).match(/\S+/g) || []).length : null) : ((n.text || '').match(/\S+/g) || []).length;
-  $('#edfoot').innerHTML = `${words != null ? `<span>${words} word${words === 1 ? '' : 's'}</span>` : ''}<span>Edited ${esc(rel(n.updatedAt))}</span><span class="ok" title="${n.locked ? 'Locked with your password and your vault password' : 'Locked with your password'}">${ic(n.locked ? 'lock' : 'shield', 'var(--green)', 12)}${n.locked ? 'Vault encrypted' : 'Encrypted'}</span><span id="savestate"${saveFails && dirty.size ? ' class="unsaved"' : ''}>${saveFails && dirty.size ? 'Not saved' : dirty.size || bodyTimer ? 'Saving…' : savedText()}</span>`;
+  $('#edfoot').innerHTML = `${words != null ? `<span>${words} word${words === 1 ? '' : 's'}</span>` : ''}<span>Edited ${esc(rel(n.updatedAt))}</span><span class="ok" title="${n.locked ? 'Locked with your password and your vault password' : 'Locked with your password'}">${ic(n.locked ? 'lock' : 'shield', 'var(--green)', 12)}${n.locked ? 'Vault encrypted' : 'Encrypted'}</span><span id="savestate"${PHONE ? ' role="button" tabindex="0" aria-label="Sync details"' : ''}${saveFails && dirty.size ? ' class="unsaved"' : ''}>${saveFails && dirty.size ? 'Not saved' : dirty.size || bodyTimer ? 'Saving…' : savedText()}</span>`;
 }
 function renderEditorIcons() {
   const n = items.get(sel); if (!n) return;
@@ -4826,7 +4876,7 @@ function cloudNotice(message, detail = message, quiet = false) {
   banner.textContent = message; banner.title = detail; banner.setAttribute('aria-label', detail);
   banner.hidden = !message;
   setSaving(dirty.size > 0 || !!flushing || !!bodyTimer);
-  banner.onclick = () => openSettings('data');
+  banner.onclick = () => void showSyncDetails();
 }
 // Notes from another device are still arriving. Sync carries on by itself, so this isn't a problem to report unless it
 // lasts. The list of notes can also arrive just before a note does, which settles in moments.
@@ -5471,7 +5521,7 @@ async function openSettings(pane) {
   <div class="themes" role="radiogroup" aria-label="Theme">${THEMES.map(([id, name]) => `<button type="button" class="thm${id === look ? ' on' : ''}" data-tp="${id}" role="radio" aria-checked="${id === look}"><span class="tprev"><i class="ts"></i><i class="tl"><b></b><b></b><b></b></i><i class="te"><b></b><b></b></i></span><span class="tn">${name}</span></button>`).join('')}</div></div>
   <div class="phead"><span>Notes</span></div>
   ${line('Font', 'The typeface for your notes', opt('s_nfont', s.noteFont || 'system', Object.entries(NOTE_FONTS).map(([v, [l]]) => [v, l])))}
-  ${line('Text Size', 'Headings grow and shrink with it', opt('s_nsize', s.noteSize || 'default', Object.entries(NOTE_SIZES).map(([v, [l]]) => [v, l])))}
+  ${line('Text Size', 'Headings grow and shrink with it', opt('s_nsize', s.noteScale ? 'custom' : s.noteSize || 'default', [...Object.entries(NOTE_SIZES).map(([v, [l, f]]) => [v, `${l} · ${Math.round((PHONE ? 15 : 14) * f)}px`]), ...(s.noteScale ? [['custom', `Custom · ${notePx()}px`]] : [])]))}
   ${line('Line Spacing', 'Room between lines of text', opt('s_nlead', s.noteLeading || 'default', Object.entries(NOTE_LEADING).map(([v, [l]]) => [v, l])))}
   ${PHONE ? '' : line('Line Width', 'How wide a note can get on a big window', opt('s_nwidth', s.noteWidth || 'default', Object.entries(NOTE_WIDTHS).map(([v, [l]]) => [v, l])))}`],
     ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose tools for the toolbar. The rest are in More (•••).</p>
@@ -5580,7 +5630,11 @@ async function openSettings(pane) {
     $f('#s_startonce').onchange = e => { s.startOnce = e.target.checked; save(s); };
     $f('#s_counts').onchange = e => { s.sideCounts = e.target.checked; save(s); renderSide(); };
     for (const [id, key] of [['#s_nfont', 'noteFont'], ['#s_nsize', 'noteSize'], ['#s_nlead', 'noteLeading'], ['#s_nwidth', 'noteWidth']]) {
-      const el = $f(id); if (el) el.onchange = e => { s[key] = e.target.value === 'default' || e.target.value === 'system' ? undefined : e.target.value; save(s); applyType(s); };
+      const el = $f(id); if (el) el.onchange = e => {
+        if (e.target.value === 'custom') return;
+        if (key === 'noteSize') delete s.noteScale;
+        s[key] = e.target.value === 'default' || e.target.value === 'system' ? undefined : e.target.value; save(s); applyType(s); renderTB();
+      };
     }
     $f('#s_deftab').onchange = e => { s.defaultTab = e.target.value; save(s); };
     $f('#s_titlefmt').oninput = e => { s.titleFormat = e.target.value; save(s); $f('#s_titleprev').textContent = autoTitle({ createdAt: Date.now() }, 'First line of the note') || 'Untitled'; const n = sel && items.get(sel); if (n && !n.title) $('#title').placeholder = autoTitle(n, '') || 'Title'; };
@@ -7076,6 +7130,7 @@ async function openDateNote() {
 }
 function shortcutsHelp() {
   const rows = [['Command Palette', isMac ? '⌘K or ⌘P (⌥P)' : 'Ctrl+K or Ctrl+P (Alt+P)'], ['Quick Switcher', isMac ? '⌘O (⌥O)' : 'Ctrl+O (Alt+O)'], ['New Note', '⌥N'], ['New Note in New Tab', '⌥T'], ["Today's Daily Note", '⌥D'], ['Close Tab', '⌥W'], ['Toggle Calendar', '⌥C'], ['Search Notes', isMac ? '⌥F or ⌘F' : 'Alt+F or Ctrl+F'], ['Link to a Note', 'Type [['], ['Lock Alcove', '⌥L'], ['Settings', KEYS.settings]];
+  if (!PHONE) rows.push(['Toggle Focus', '⌘⇧F']);
   dialog({ title: 'Keyboard Shortcuts', html: `<div class="keys">${rows.map(([a, b]) => `<div><span>${esc(a)}</span><kbd>${esc(b)}</kbd></div>`).join('')}</div>`, ok: null, cancel: 'Close' });
 }
 function commandList() {
@@ -7133,8 +7188,12 @@ function commandList() {
   add('go-nb', 'Go to Notebook…', 'Go To', null, { icon: 'folder', sub: () => ({ ph: 'Pick a notebook', items: all('notebook').map(nb => ({ name: nbPathOf(nb), icon: 'folder', run: () => go({ kind: 'notebook', id: nb.id }) })).sort((a, b) => a.name.localeCompare(b.name)) }) });
   add('go-tag', 'Go to Tag…', 'Go To', null, { icon: 'hash', sub: () => ({ ph: 'Pick a tag', items: all('tag').sort(byTitle).map(t => ({ name: '#' + t.title, icon: 'hash', run: () => go({ kind: 'tag', id: t.id }) })) }) });
   add('switcher', 'Open Quick Switcher', 'Go To', () => setTimeout(() => openPalette('notes'), 0), { icon: 'search' });
-  add('search', 'Search Notes', 'Go To', () => { $('#q').focus(); $('#q').select(); }, { icon: 'search' });
+  add('search', 'Search Notes', 'Go To', searchNotes, { icon: 'search' });
   // View
+  if (!PHONE) {
+    add('focus-mode', layout === 'focus' ? 'Exit Focus' : 'Enter Focus', 'View', toggleFocus, {keys:'⌘⇧F'});
+    for (const [id,label] of Object.entries(layouts)) add('layout-' + id, label + ' Layout', 'View', () => setLayout(id));
+  }
   add('cal', $('#app').classList.contains('calopen') ? 'Hide Calendar' : 'Show Calendar', 'View', () => { setRtab('cal'); setCal(!$('#app').classList.contains('calopen')); }, { icon: 'sidebarR' });
   add('flashback', 'Show Flashback', 'View', () => { setRtab('flash'); setCal(true); }, { icon: 'flash' });
   add('flashset', 'Flashback Settings', 'Settings', () => openSettings('flashback'), { icon: 'flash' });
@@ -7293,6 +7352,53 @@ function closePalette(keepFocus) {
   if (!keepFocus && range && body.contains(range.startContainer)) { body.focus(); const s = getSelection(); s.removeAllRanges(); s.addRange(range); }
 }
 
+// Mac layout is a device preference. Keep the preceding browsing view across launches.
+const layouts = { standard:'Standard', compact:'Compact', focus:'Focus' };
+let layout = 'standard', browseLayout = 'standard', slideTimer;
+function setLayout(next, animate = true) {
+  if (PHONE || !Object.hasOwn(layouts, next)) return;
+  const app = $('#app'), button = $('#layoutToggle');
+  if (next !== 'focus') browseLayout = next;
+  if (animate && layout !== next) {
+    app.classList.add('sliding');
+    clearTimeout(slideTimer);
+    slideTimer = setTimeout(() => app.classList.remove('sliding'), 240);
+  }
+  layout = next;
+  app.classList.remove('sideopen');
+  app.dataset.layout = next;
+  const focus = next === 'focus';
+  $('#side').inert = next !== 'standard';
+  $('#list').inert = focus;
+  const lines = {standard:'M8 4v16M14 4v16', compact:'M9 4v16', focus:'M7 9h10M7 12h10M7 15h7'};
+  button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="' + lines[next] + '"/></svg>';
+  button.setAttribute('aria-pressed', String(focus));
+  button.title = layouts[next] + ' · ' + (focus ? 'Exit Focus' : 'Enter Focus') + ' (⌘⇧F) · Right-click for layouts';
+  if (animate) {
+    try { localStorage.setItem('alcove.layout', JSON.stringify({layout, browseLayout})); } catch { /* session only */ }
+  }
+}
+function toggleFocus() { setLayout(layout === 'focus' ? browseLayout : 'focus'); }
+function showList() { if (layout === 'focus') setLayout(browseLayout); }
+function searchNotes() { showList(); $('#q').focus(); $('#q').select(); }
+if (!PHONE) {
+  try {
+    const saved = JSON.parse(localStorage.getItem('alcove.layout') || '{}');
+    if (saved?.browseLayout === 'compact') browseLayout = 'compact';
+    if (Object.hasOwn(layouts, saved?.layout)) layout = saved.layout;
+  } catch { /* default layout */ }
+  setLayout(layout, false);
+  const button = $('#layoutToggle');
+  button.onmousedown = e => e.preventDefault();
+  button.onclick = toggleFocus;
+  button.oncontextmenu = e => {
+    e.preventDefault();
+    menu(button, Object.entries(layouts).map(([id,label]) => ({
+      label, check:layout === id, act:() => { setLayout(id); button.focus(); }
+    })));
+  };
+}
+
 // ---------- render + shell ----------
 function renderAll() { renderSide(); renderList(); renderEditor(); renderTB(); }
 $('#setbtn').innerHTML = ic('gear', 'currentColor', 16);
@@ -7337,16 +7443,19 @@ async function refreshSyncBadge() {
 }
 window.folioSyncStatusChanged = refreshSyncBadge;
 for (const event of ['online', 'offline', 'focus', 'visibilitychange']) addEventListener(event, refreshSyncBadge);
-badge.onclick = async () => {
+// Sync details: what the cloud badge says, when the folder last synced, and a way to Data settings. The iPhone shows
+// them from the sync line under a note or at the bottom of the sidebar, since it has no badge in its top bar.
+const showSyncDetails = badge.onclick = async () => {
   await refreshSyncBadge();
   if (!cipher) return;
   const st = latestSync;
   const detail = st?.on ? syncLine(st) : st?.cloudEnabled ? syncLine(st) : '';
   const when = st?.last ? 'Last folder sync: ' + new Date(st.last).toLocaleString() + '.' : '';
   const delivery = st?.cloudEnabled ? 'iCloud Drive handles delivery to your other devices. Alcove can’t confirm when they receive changes.' : '';
-  if (await dialog({ title: badge.title, text: [st?.error || st?.skipped || !st?.on ? detail : '', when, delivery].filter(Boolean).join(' '), ok: 'Data Settings', cancel: 'Close' })) openSettings('data');
+  if (await dialog({ title: badge.title || 'Sync', text: [st?.error || st?.skipped || !st?.on ? detail : '', when, delivery].filter(Boolean).join(' '), ok: 'Data Settings', cancel: 'Close' })) openSettings('data');
 };
 
+if (PHONE) $('#edfoot').addEventListener('click', e => { if (e.target.closest('#savestate')) void showSyncDetails(); });
 const focusButton = $('#writingFocus');
 function writingMode(on) {
   if (PHONE) return;
@@ -7361,12 +7470,18 @@ focusButton.onmousedown = e => e.preventDefault();
 focusButton.onclick = () => writingMode(!$('#app').classList.contains('writing'));
 writingMode(false);
 
-$('#calbtn').innerHTML = ic('cal', 'currentColor', 16); $('#calclose').innerHTML = ic('sidebarR', 'currentColor', 15);
+$('#calbtn').innerHTML = ic('cal', 'currentColor', PHONE ? 20 : 16); $('#calclose').innerHTML = ic('sidebarR', 'currentColor', 15);
 $('#calbtn').onclick = () => setCal(!$('#app').classList.contains('calopen')); $('#calclose').onclick = () => setCal(false);
 $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
 $('#menu').innerHTML = ic('menu', 'currentColor', 18); $('#back').innerHTML = ic('back', 'currentColor', 18); $('#searchico').innerHTML = ic('search', 'currentColor', 15);
 $('#setbtn').onclick = () => { $('#app').classList.remove('sideopen'); openSettings(); };
-$('#menu').onclick = () => $('#app').classList.toggle('sideopen');
+$('#menu').onclick = () => {
+  if (layout === 'compact') {
+    setLayout('standard');
+    if (innerWidth > 1000) return;
+  }
+  $('#app').classList.toggle('sideopen');
+};
 $('#back').onclick = async () => { if ($('#app').classList.contains('writing')) return writingMode(false); if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); void sendEdits(); };
 // What Option and a letter type on a US Mac keyboard. When Option and a letter type something else (an @ on a German
 // keyboard, ł on a Polish one), the person is typing, so in a text field the Option shortcuts stand aside.
@@ -7385,8 +7500,12 @@ addEventListener('keydown', e => {
   if ((mod && !e.shiftKey && k === 'o') || (e.altKey && code === 'KeyO')) { e.preventDefault(); return openPalette('notes'); }
   if (pal) return;
   if (mod && e.key === ',') { e.preventDefault(); return openSettings(); }
+  if (!PHONE && mod && e.shiftKey && k === 'f') {
+    e.preventDefault(); if (!e.repeat) toggleFocus(); return;
+  }
   if (e.key === 'Escape') {
     if (!popEl && !linkPick && $('#app').classList.contains('writing')) writingMode(false);
+    else if (layout === 'focus' && !e.defaultPrevented && !popEl && !linkPick && !picking && !e.isComposing) showList();
     else if (!PHONE && !popEl && !linkPick && !e.isComposing && document.activeElement === body) body.blur();
     closePop(); closeLinkPick(null); stopPicking();
   }
@@ -7396,7 +7515,7 @@ addEventListener('keydown', e => {
   else if (e.altKey && code === 'KeyT') { e.preventDefault(); newNote(true); }
   else if (e.altKey && code === 'KeyW') { e.preventDefault(); if (act >= 0) closeTab(act); }
   else if (e.altKey && code === 'KeyC') { e.preventDefault(); setCal(!$('#app').classList.contains('calopen')); }
-  else if ((e.altKey && code === 'KeyF') || (mod && k === 'f')) { e.preventDefault(); $('#q').focus(); $('#q').select(); }
+  else if ((e.altKey && code === 'KeyF') || (mod && k === 'f')) { e.preventDefault(); searchNotes(); }
 });
 // The Mac app's menu bar runs commands through this.
 if (window.webkit?.messageHandlers?.folioStore) document.documentElement.classList.add('native');
@@ -7617,6 +7736,11 @@ if (PHONE) {
     + `<button class="ib" id="phredo" aria-label="Redo">${ic('redo', 'currentColor', 19)}</button>`
     + `<button class="ib" id="phtabs" aria-label="Open notes"><b>1</b></button>`
     + `<button class="ib" id="phmore" aria-label="Note options">${ic('vmore', 'currentColor', 19)}</button></span>`);
+  // A left-panel button beside Back opens the sidebar, as the calendar's right-panel button opens the calendar.
+  $('#back').insertAdjacentHTML('afterend', `<button class="ib" id="phside" aria-label="Show sidebar">${ic('sidebarL', 'currentColor', 20)}</button>`);
+  $('#phside').onclick = () => { setCal(false); $('#app').classList.toggle('sideopen'); };
+  // The calendar button goes last, at the right edge, as a right-panel toggle like the panel it opens.
+  $('#phed').append($('#calbtn')); $('#calbtn').innerHTML = ic('sidebarR', 'currentColor', 20);
   // Undo and Redo keep the keyboard up: the tap doesn't take focus from the note.
   for (const c of ['undo', 'redo']) {
     const b = $('#ph' + c);

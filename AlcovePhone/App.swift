@@ -149,6 +149,10 @@ final class PhoneViewController: UIViewController, UIScrollViewDelegate {
             let frame = view.convert(end, from: screen)
             overlap = max(0, view.bounds.maxY - frame.minY)
         }
+        // Tells the page whether the keyboard is up: the view already stops above it (and above iOS 26's floating
+        // arrows bar), so the formatting bar needs no extra room then. With the keyboard down the floating bar can
+        // still sit over the bottom of the page, and the page leaves room for it.
+        web.webView.evaluateJavaScript("document.documentElement.classList.toggle('kbup', \(overlap > 0))", completionHandler: nil)
         guard bottom.constant != -overlap else { return }
         bottom.constant = -overlap
         let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25

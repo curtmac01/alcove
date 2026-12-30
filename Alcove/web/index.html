@@ -701,7 +701,7 @@ html.phone .set select{height:36px;font-size:inherit;max-width:60%}
 html.phone .set .line:has(> :is(#s_df,#s_appdf,#s_loc,[id^="s_ps_"])){flex-direction:column;align-items:stretch;gap:6px}
 html.phone .set :is(#s_df,#s_appdf,#s_loc,[id^="s_ps_"]){width:100%;max-width:100%;height:44px}
 html.phone .set .field.sm{height:36px;font-size:17px;width:150px}
-html.phone #tagin{font-size:17px;height:28px;width:120px}
+html.phone #tagin{font-size:15px;height:28px;width:110px}
 html.phone .linkpick .field{height:40px;font-size:17px}
 /* Tap targets on iPhone: reminder checkboxes and the small text buttons */
 html.phone .rem{padding:12px 10px;gap:12px}
@@ -721,8 +721,9 @@ html.phone .phtop:has(.search.hidden){justify-content:space-between;background:n
 html.phone .phtop:has(.search.hidden)+.phhead{flex-direction:row;align-items:center;gap:9px;padding-top:6px}
 html.phone .phtop:has(.search.hidden)+.phhead #phico{color:var(--blue)}
 html.phone .rem .when{font-size:13px;margin-top:3px}
-html.phone .phhead{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:18px 4px 2px}
-html.phone #phico{color:var(--ink3);display:grid}
+/* The icon sits left of the title, centred on its first line, so the header takes one line less. */
+html.phone .phhead{display:flex;flex-direction:row;align-items:flex-start;gap:10px;padding:18px 4px 2px}
+html.phone #phico{color:var(--ink3);display:grid;place-items:center;flex:none;height:32px}
 html.phone #phico:empty{display:none}
 html.phone .phhead #listtitle{min-width:0;max-width:100%;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:28px;line-height:1.15;white-space:normal}
 html.phone .psub{display:flex;align-items:center;gap:6px;padding:4px 0 8px 4px;border-bottom:1px solid var(--line)}
@@ -743,7 +744,10 @@ html.phone .fab svg{width:24px;height:24px}
 html.phone .fab:active{transform:scale(.94)}
 html.phone .fab[hidden]{display:none}
 html.phone #app.sideopen #fabs,html.phone #app.calopen #fabs{display:none}
-html.phone #edbar .crumb,html.phone #edicons,html.phone #edbar .vsep,html.phone #calbtn{display:none!important}
+html.phone #edbar .crumb,html.phone #edicons,html.phone #edbar .vsep,html.phone #syncBadge{display:none!important}
+/* iPhone: the calendar button is the last one at the right of the top bar. Sync details open from the sync line instead. */
+html.phone #calbtn{width:42px;height:42px;color:var(--ink2)}
+html.phone #savestate{cursor:pointer}
 html.phone #edbar{border-bottom:1px solid var(--line)}
 html.phone #back{width:44px;height:44px}
 html.phone #phed{display:flex;align-items:center;gap:6px;margin-left:auto}
@@ -934,7 +938,19 @@ html.phone #edmain:focus-within #edfoot:not(:has(.unsaved)),
 html.phone #edmain:not(:focus-within) #tb {display:none}
 /* iOS 26 can cover the last ~30px of the resized editor. Count the safe area
    toward that clearance. The floating accessory can cover more of the sidebar. */
-html.phone.kbfloat #edmain:focus-within #tb{padding-bottom:calc(4px + max(env(safe-area-inset-bottom),34px))}
+html.phone.kbfloat:not(.kbup) #edmain:focus-within #tb{padding-bottom:calc(4px + max(env(safe-area-inset-bottom),34px))}
+/* Keyboard up: the page already ends above the keyboard and its arrows bar, so the formatting bar sits right on it. */
+html.phone.kbup #edmain:focus-within #tb{padding-bottom:6px}
+/* iPhone: the tools float in a rounded pill over the note, with Hide Keyboard as a separate round button. */
+html.phone #tb{display:flex;align-items:center;gap:8px;background:transparent;border-top:0;padding-top:6px;padding-left:calc(env(safe-area-inset-left) + 8px)}
+html.phone #tb .tbpill{flex:1;min-width:0;display:flex;align-items:center;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:0 8px;height:46px;border-radius:23px;background:var(--side);border:1px solid var(--line)}
+html.phone #tb .tbpill::-webkit-scrollbar{display:none}
+html.phone #tb .tbpill .sep{flex:none;align-self:stretch;margin:10px 4px}
+html.phone #tb .tbsize{display:flex;align-items:center;flex:none}
+html.phone #tb .tbsize button{min-width:28px;width:28px}
+html.phone #tb .tbsize .off{opacity:.3}
+html.phone #tb .tbsizeval{min-width:34px;text-align:center;font-size:14px;color:var(--ink);font-variant-numeric:tabular-nums}
+html.phone #tb .kbdone{flex:none;width:46px;height:46px;border-radius:50%;background:var(--side);border:1px solid var(--line);color:var(--ink)}
 html.phone.kbfloat:has(:is(input,textarea,[contenteditable=true]):focus) #app.sideopen #sidefoot{padding-bottom:calc(10px + max(0px,60px - env(safe-area-inset-bottom)))}
 html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
 #journalDetails:not(:empty){display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
@@ -966,6 +982,40 @@ html.phone #syncBadge{width:40px;height:44px}
 #slashMenu small{margin-left:auto;opacity:.72}
 #slashMenu button[aria-selected=true]{background:var(--blue);color:var(--onacc)}
 html.phone #slashMenu button{min-height:44px}
+
+/* Keep the calendar in its own track. Narrow Mac windows use the existing overlay. */
+html.phone #layoutToggle{display:none}
+#layoutToggle{color:var(--blue);flex:none;margin-right:5px}
+@media(min-width:681px){
+  #app[data-layout=compact]{grid-template-columns:0px 300px minmax(0,1fr) var(--layout-calendar,0px)}
+  #app[data-layout=focus]{grid-template-columns:0px 0px minmax(0,1fr) var(--layout-calendar,0px)}
+  #app[data-layout=compact] #menu{display:grid}
+  #app[data-layout=focus] #list,#app:is([data-layout=compact],[data-layout=focus]) #side{pointer-events:none;opacity:0}
+}
+@media(min-width:1280px){#app.calopen{--layout-calendar:272px}}
+/* Mac: the calendar never covers the note. At every window width it takes its own column and the note narrows. */
+@media(min-width:681px) and (max-width:1279px){
+  html:not(.phone) #app.calopen{--layout-calendar:260px}
+  html:not(.phone) #rside{position:static;transform:none;box-shadow:none;width:auto;transition:none}
+  html:not(.phone) #app.calopen #rside{visibility:visible}
+}
+@media(min-width:1001px) and (max-width:1279px){html:not(.phone) #app.calopen{grid-template-columns:200px 240px minmax(0,1fr) 260px}}
+@media(min-width:681px) and (max-width:1000px){html:not(.phone) #app.calopen{grid-template-columns:0 240px minmax(0,1fr) 260px}}
+/* iPhone: opening the calendar slides the page left to make room, as a drawer that pushes rather than covers. */
+/* Only in the one-column layout, where the list or note fills the screen. Wider (an iPhone on its side) the panels
+   keep sliding over, since pushing a column there would leave a gap or cut the sidebar off. */
+@media(max-width:680px){
+html.phone #app.calopen :is(#list,#ed){transform:translateX(calc(-1 * min(88vw,320px)))}
+html.phone #app.calopen #rside{box-shadow:none}
+html.phone #app.sideopen :is(#list,#ed){transform:translateX(min(84vw,320px))}
+html.phone #app.sideopen #side{box-shadow:none}
+}
+#phside{display:none}html.phone #phside{display:grid;width:42px;height:42px;color:var(--ink2)}
+@media(prefers-reduced-motion:no-preference){html.phone :is(#list,#ed){transition:transform .2s}}
+@media(prefers-reduced-motion:no-preference){
+  #app.sliding{transition:grid-template-columns .2s ease-out}
+  #app.sliding :is(#side,#list){transition:opacity .14s ease-out}
+}
 </style>
 </head>
 <body>
@@ -1009,6 +1059,7 @@ html.phone #slashMenu button{min-height:44px}
   <section id="ed">
     <div id="tabbar" class="hidden" role="tablist" aria-label="Open notes"></div>
     <div id="edbar">
+        <button class="ib" id="layoutToggle" aria-label="Toggle Focus" aria-keyshortcuts="Meta+Shift+F" aria-haspopup="menu"></button>
         <button class="ib" id="back" aria-label="Back to list"></button>
         <div class="crumb" id="crumb"></div>
         <button class="ib" id="syncBadge" hidden></button>
