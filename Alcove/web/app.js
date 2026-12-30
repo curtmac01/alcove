@@ -1992,13 +1992,16 @@ async function persistPeriods(rows) {
 }
 async function editPeriod(key, previous) {
   const session = cipher, today = dayKey(new Date());
+  // An ongoing log's end is the latest marked day, not a confirmed end date.
+  const ongoing = previous?.closed === false;
+  const loggedThrough = v => v.end || (ongoing && previous.end >= v.start ? previous.end : null);
   const fields = [
     { id:'start', type:'date', label:'First day', value:previous?.start || key },
-    { id:'end', type:'date', label:'Last day (optional)', value:previous?.end || '' }
+    { id:'end', type:'date', label:'Last day (optional)', value:ongoing ? '' : previous?.end || '' }
   ];
-  fields.validate = v => periodError(localPeriods, previous?.id, v.start, v.end, dayKey(new Date()));
+  fields.validate = v => periodError(localPeriods, previous?.id, v.start, loggedThrough(v), dayKey(new Date()));
   const value = await dialog({title:previous ? 'Edit period' : 'Log period', fields, ok:'Save',
-    text:'The first day of bleeding starts a new cycle. Leave the last day blank if you’re unsure.',
+    text:'The first day of bleeding starts a new cycle. Leave the last day blank if your period is ongoing.',
     onOpen: f => {
       f.elements.start.max = f.elements.end.max = today;
       if (!previous) return;
@@ -2014,9 +2017,10 @@ async function editPeriod(key, previous) {
   });
   if (!value || !session || session !== cipher) return;
   if (previous && !localPeriods.includes(previous)) return toast('Entry changed. Reopen to edit.');
+  const end = loggedThrough(value);
   await persistPeriods([...localPeriods.filter(row => row !== previous),
-    {id:previous?.id || C.uid(), start:value.start, end:value.end || null, closed:!!value.end,
-     skipped:(previous?.skipped || []).filter(k => k > value.start && k < value.end)}]);
+    {id:previous?.id || C.uid(), start:value.start, end, closed:!!value.end,
+     skipped:(previous?.skipped || []).filter(k => k > value.start && k < end)}]);
 }
 function showCycle(key) {
   const today = dayKey(new Date()), log = localPeriods.slice().sort((a,b) => b.start.localeCompare(a.start));
