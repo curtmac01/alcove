@@ -26,6 +26,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     let updater: Updater
     let sync: SyncEngine
     private let shared = SharedNotes()
+    private let oura = Oura()
     private let pictures = PictureFetcher()
     private var updateTimer: Timer?
 
@@ -49,8 +50,11 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         config.userContentController.addUserScript(WKUserScript(source: platform, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
+        #if DEBUG || ALCOVE_PERSONAL_GARMIN
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioGarmin")
+        #endif
 
-        for handler in ["folioStore", "folioSave", "folioBio", "folioDevice", "folioUpdate", "folioSync", "folioShare", "folioSend", "folioFetch"] {
+        for handler in ["folioStore", "folioSave", "folioBio", "folioDevice", "folioUpdate", "folioSync", "folioShare", "folioSend", "folioFetch", "folioOura"] {
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: handler)
         }
         webView.navigationDelegate = self
@@ -59,6 +63,9 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView.allowsLinkPreview = false
         webView.isOpaque = false
         webView.backgroundColor = .systemBackground
+        sync.onStatusChange = { [weak self] in
+            self?.webView.evaluateJavaScript("void window.folioSyncStatusChanged?.()", completionHandler: nil)
+        }
         sync.onRemoteChange = { [weak self] ids, keyringChanged, conflicts in
             guard let self = self else { return }
             // Passed as arguments, never pasted into the script, so record text can't change what runs.
@@ -186,6 +193,10 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
 
     // MARK: Messages from the page
 
+    #if DEBUG || ALCOVE_PERSONAL_GARMIN
+    @MainActor private lazy var garmin = Garmin()
+    #endif
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
         // Only Alcove's own page may use the database or the Files app.
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.protocol == WebController.scheme else {
@@ -200,11 +211,15 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         case "folioStore": store(body, replyHandler)
         case "folioSave": save(body, replyHandler)
         case "folioBio": biometric(body, replyHandler)
+        #if DEBUG || ALCOVE_PERSONAL_GARMIN
+        case "folioGarmin": garmin.handle(body, window: webView.window, reply: replyHandler)
+        #endif
         case "folioDevice": deviceCall(body, replyHandler)
         case "folioUpdate": update(body, replyHandler)
         case "folioSync": syncCall(body, replyHandler)
         case "folioShare": shareCall(body, replyHandler)
         case "folioSend": send(body, replyHandler)
+        case "folioOura": oura.handle(body, window: webView.window, reply: replyHandler)
         case "folioFetch": fetchPicture(body, replyHandler)
         default: replyHandler(nil, "Unknown message")
         }
@@ -229,10 +244,13 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         do {
             switch op {
             case "getMeta":
-                let value = try database.getMeta(try string("k"))
+                let name = try string("k")
+                let value = try name.hasPrefix("cycles-") ? LocalCycleStore.read(name) : database.getMeta(name)
                 reply(value.map { $0 as Any } ?? NSNull(), nil)
             case "setMeta":
-                try database.setMeta(try string("k"), try string("v"))
+                let name = try string("k"), value = try string("v")
+                if name.hasPrefix("cycles-") { try LocalCycleStore.write(name, value) }
+                else { try database.setMeta(name, value) }
                 reply(NSNull(), nil)
             case "all":
                 reply(try database.allRecords(), nil)
@@ -269,6 +287,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
                     guard let self = self else { return }
                     do {
                         try self.database.wipe()
+                        try LocalCycleStore.wipe()
                         reply(NSNull(), nil)
                     } catch {
                         reply(nil, error.localizedDescription)

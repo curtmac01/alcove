@@ -53,6 +53,10 @@ for target in ios macos; do
     scheme=Alcove; destination='generic/platform=macOS'; contents='/Contents'
   fi
   args=(-project "$scheme.xcodeproj" -scheme "$scheme" -configuration Release -destination "$destination" -derivedDataPath "$tmp/$target" CURRENT_PROJECT_VERSION="$build")
+  # Explicit opt-in for the owner's personal build. Never supply credentials at build time.
+  if [[ "${ALCOVE_PERSONAL_GARMIN:-0}" == 1 ]]; then
+    args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) ALCOVE_PERSONAL_GARMIN')
+  fi
   archive="$tmp/$target.xcarchive"
   if [[ "$mode" == check ]]; then
     xcodebuild "${args[@]}" -archivePath "$archive" CODE_SIGNING_ALLOWED=NO archive
@@ -63,6 +67,12 @@ for target in ios macos; do
   fi
   app="$archive/Products/Applications/Alcove.app"
   info="$app$contents/Info.plist"
+  executable=$(plutil -extract CFBundleExecutable raw "$info")
+  if [[ "$target" == macos ]]; then executable="MacOS/$executable"; fi
+  has_garmin=0
+  if LC_ALL=C grep -aFq 'personal.connectapi.garmin.com' "$app$contents/$executable"; then has_garmin=1; fi
+  [[ "$has_garmin" == "${ALCOVE_PERSONAL_GARMIN:-0}" ]] || { echo "Unexpected Garmin configuration for $target"; exit 1; }
+  echo "Verified $target personal Garmin connector = $has_garmin"
   [[ $(plutil -extract CFBundleIdentifier raw "$info") == com.curtmac.alcove.phone ]]
   [[ $(plutil -extract CFBundleShortVersionString raw "$info") == 1.0 ]]
   [[ $(plutil -extract CFBundleVersion raw "$info") == "$build" ]]

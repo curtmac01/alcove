@@ -10,9 +10,16 @@ const BIO = window.folioBioName || 'Touch ID';
 const OTHER = 'other device';
 if (PHONE) document.documentElement.classList.add('phone');
 if (PHONE && window.folioFloatingKeyboardBar) document.documentElement.classList.add('kbfloat');
+if (PHONE) document.querySelector('meta[name=viewport]').content += ',maximum-scale=1';
 
 // ---------- icons ----------
+const cloudOutline = 'M6 19a5 5 0 0 1-1-10 7 7 0 0 1 13.6 1A4.5 4.5 0 0 1 18 19Z';
 const P = {
+  cloudidle: cloudOutline, clouddone: cloudOutline + 'M9 12l2 2 4-4',
+  cloudwarning: cloudOutline + 'M12 8v4m0 3h.01', cloudoffline: cloudOutline + 'M2 2l20 20',
+  cloudbusy: cloudOutline + 'M8 13l3-3v6m5-5-3 3V8',
+  expand: 'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',
+  contract: 'M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5',
   tray: 'M3 13h5l1.5 2.5h5L16 13h5M5.5 5h13l2.5 8v6H3v-6z',
   star: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z',
   cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
@@ -304,7 +311,14 @@ function clean(html) {
 // ---------- small UI helpers ----------
 function toast(msg, action, keep) { // keep: it stays until the caller removes it
   const t = document.createElement('div'); t.className = 'toast'; t.innerHTML = `<span>${esc(msg)}</span>`;
-  if (action) { const b = document.createElement('button'); b.textContent = action.label; b.onclick = () => { action.run(); t.remove(); }; t.append(b); }
+  if (action) {
+    const b = document.createElement('button');
+    b.textContent = action.label;
+    // Blurring the editor moves the toast down before the tap can finish.
+    if (PHONE) b.onmousedown = e => e.preventDefault();
+    b.onclick = () => { action.run(); t.remove(); };
+    t.append(b);
+  }
   $('#toasts').append(t); if (!keep) setTimeout(() => t.remove(), action ? 9000 : 3500);
   return t;
 }
@@ -334,7 +348,11 @@ function menu(anchor, entries) {
   const r = anchor.getBoundingClientRect(); const mw = m.offsetWidth, mh = m.offsetHeight;
   m.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.left)) + 'px';
   m.style.top = (r.bottom + mh + 8 > innerHeight ? Math.max(8, r.top - mh - 4) : r.bottom + 4) + 'px';
-  m.querySelector('button')?.focus();
+  if (anchor.matches?.('[data-overflow]')) m.classList.add('formatMenu');
+  if (PHONE && m.classList.contains('formatMenu')) {
+    // Keep the keyboard and caret in place while choosing a formatting action.
+    m.addEventListener('mousedown', e => e.preventDefault());
+  } else m.querySelector('button')?.focus();
 }
 document.addEventListener('pointerdown', e => { if (popEl && !popEl.contains(e.target)) closePop(); }, true);
 
@@ -526,13 +544,16 @@ async function startSetup() {
   settingUp = true;
   const fields = $('#lockfields'), msg = $('#lockmsg');
   fields.inert = true;
+  msg.textContent = '';
   try {
     const status = await syncStatus();
     if (syncH() && !status) throw Error('Could not check for existing notes. Please try again.');
     const automatic = !!(status?.cloudSetup && status.cloudAvailable && !status.on);
     if (automatic) {
-      msg.textContent = 'Checking for your iCloud notes…';
-      const state = await cloudCall('cloudProbe');
+      busy(true, 'Checking iCloud…');
+      let state;
+      try { state = await cloudCall('cloudProbe'); }
+      finally { busy(false); }
       if (state === 'conflict') throw Error('More than one iCloud library was found. Keep your original devices and back up each library.');
       if (state === 'restore') {
         if (!dev.canPresence) throw Error('Enable device authentication to recover your iCloud notes.');
@@ -862,6 +883,7 @@ function enterApp(welcome = null) {
   $('#lock').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#pw1') && ($('#pw1').value = ''); $('#pw2') && ($('#pw2').value = '');
   if (!settings()) save({ id: C.uid(), type: 'settings', autolock: 15, vaultTimeout: 10, trashDays: 7, sort: 'edited' });
+  void loadLocalPeriods(cipher);
   const keep = settings().trashDays * 864e5;
   if (keep > 0) for (const n of notes()) if (n.deletedAt && Date.now() - n.deletedAt > keep) purge(n.id);
   const dt = settings().defaultTab; if (dt && dt !== 'last') uiState().sideTab = dt;
@@ -909,7 +931,10 @@ async function lock(auto) {
   if (!cipher) return;
   await keepStart(); await keepSettingsPlace(); setPlace = null; stopPicking(false);
   lockVault(true);
+  closeSlash(); writingMode(false); latestSync = null; statusVersion++;
   await saveIndex(); if (!cipher) return;
+  localPeriods = []; periodSession = null; cycleEnabled = false; $('#cycleLog')?.remove();
+  $('#journalDetails').replaceChildren(); ouraEpoch++; ouraDays.clear();
   cipher.wipe(); cipher = null; items.clear(); opened.clear(); openedSize = 0; sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
   $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; $('#periodBar').replaceChildren(); historyOrigin = null; calMonth = null;
   $('#banner')?.remove(); closePop(); document.querySelectorAll('#scrim').forEach(s => s.remove());
@@ -917,6 +942,7 @@ async function lock(auto) {
 }
 
 function tick() {
+  void refreshSyncBadge();
   const s = settings();
   if (!cipher || !s) return;
   if (s.autolock && !noLock() && Date.now() - lastActive > s.autolock * 60000) return lock(true);
@@ -930,6 +956,7 @@ function tick() {
     if (r.repeat !== 'none') { const d = new Date(r.at); do { if (r.repeat === 'daily') d.setDate(d.getDate() + 1); else if (r.repeat === 'weekly') d.setDate(d.getDate() + 7); else { if (!r.dom) r.dom = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + 1); d.setDate(Math.min(r.dom, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); } } while (d.getTime() <= now); r.at = d.getTime(); }
     save(r); if (view.kind === 'reminders') renderList();
   }
+  refreshReminderTimes(now);
 }
 ['pointerdown', 'keydown', 'wheel', 'pointermove'].forEach(ev => addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true }));
 
@@ -992,6 +1019,37 @@ function tourHTML(ids) {
 <p>What’s one small thing you want to remember?</p><p><br></p>
 <hr><p>Find ${exLink(ids.priv, 'A Private Place to Think')}, ${exLink(ids.read, 'Reading List')} and the other examples in <b>Getting Started</b>. This page is yours to edit.</p>`;
 }
+// Match only untouched welcome notes from the two local previews.
+function secondPreviewHTML(automatic = false, firstDay = null) {
+  const unlock = dev.stored
+    ? dev.presence ? ` Unlock with ${esc(presenceWord())}. There’s no extra password to remember.` : ''
+    : ' Keep your Alcove password safe. It can’t be reset.';
+  const sync = automatic ? ' Your notes stay encrypted as they sync through your own iCloud Drive.' : '';
+  const link = firstDay ? `<p>Open your first daily note → ${exLink(esc(firstDay.id), esc(firstDay.title))}</p>` : '';
+  return `<p><b>al·cove</b> &nbsp; <i>noun</i><br>A small, sheltered space set apart from the rest of a room.</p>
+<hr>
+<p>There’s a freedom in knowing you’re the only reader.</p>
+<p>Here, you can write the parts you’d usually leave out.</p>
+<blockquote>Alcove encrypts every note as you write.${sync}${unlock}</blockquote>
+${link}`;
+}
+
+function firstPreviewHTML(automatic, firstDay) {
+  const unlock = dev.stored
+    ? dev.presence ? ` Unlock with ${esc(presenceWord())}. No extra password to remember.` : ''
+    : ' Keep your password safe. It can’t be reset.';
+  const sync = automatic ? ' Your notes sync through your own iCloud Drive.' : '';
+  const link = firstDay ? `<p>Open your first daily note → ${exLink(esc(firstDay.id), esc(firstDay.title))}</p>` : '';
+  return `<p><b>al·cove</b> &nbsp; <i>noun</i><br>A quiet recess in a room, often just wide enough for a chair.</p>
+<hr>
+<p>There’s a kind of thinking that happens only when you write. A sentence leads somewhere you didn’t expect. A small detail brings back a whole day.</p>
+<p>Start with one detail.</p>
+<blockquote>A year from now, what would you like to remember about today?</blockquote>
+${link}
+<hr>
+<p><i>Alcove encrypts every note as you write.${sync}${unlock}</i></p>`;
+}
+
 function privacyHTML(automatic = false) {
   const open = dev.stored && dev.presence ? `Unlock your notes with ${esc(presenceWord())}. There’s no new password to remember.`
     : dev.stored ? 'You can change how you unlock Alcove in Settings → Security.'
@@ -1315,7 +1373,7 @@ $('#side').addEventListener('drop', async e => {
   if (t.kind === 'trash') { if (sel !== n.id) await select(n.id); trashNote(n); }
 });
 
-async function go(v) { await commitBody(); historyOrigin = null; dropBlankDaily(); view = v; q = ''; if (v.kind !== 'reminders' && !filtered().some(x => x.id === sel)) { sel = null; openLocked = null; } $('#q').value = ''; $('#app').classList.remove('sideopen'); renderAll(); }
+async function go(v, query = '') { await commitBody(); historyOrigin = null; dropBlankDaily(); view = v; q = query; if (v.kind !== 'reminders' && !filtered().some(x => x.id === sel)) { sel = null; openLocked = null; } $('#q').value = q; $('#app').classList.remove('sideopen'); renderAll(); }
 function noteView(note) {
   const id = note.notebooks.find(nbExists);
   return id ? { kind: 'notebook', id, shortcut: note.id } : { kind: 'notes', shortcut: note.id };
@@ -1341,7 +1399,7 @@ const p2 = x => String(x).padStart(2, '0');
 const dayKey = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const startOfWeek = (d, ws = weekStart()) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() - ws + 7) % 7));
 const keyDate = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
-const DAILY_DEFAULTS = { dailyFormat: 'MM-DD-YYYY', dailyTemplate: '', wordsPerDot: 250, weekStart: 'locale', confirmCreate: true, showWeek: true, locale: 'system' };
+const DAILY_DEFAULTS = { dailyFormat: 'MM-DD-YYYY', dailyTemplate: '', wordsPerDot: 250, weekStart: 'locale', confirmCreate: true, showWeek: false, locale: 'system' };
 const ds = k => { const s = settings(); return s?.[k] ?? DAILY_DEFAULTS[k]; };
 const DATE_PRESETS = ['MM-DD-YYYY', 'YYYY-MM-DD', 'DD-MM-YYYY', 'MMM D, YYYY', 'dddd, MMMM D, YYYY'];
 const LOCALES = [['en-US', 'English (US)'], ['en-GB', 'English (UK)'], ['en-AU', 'English (Australia)'], ['en-CA', 'English (Canada)'], ['de-DE', 'Deutsch'], ['es-ES', 'Español'], ['es-MX', 'Español (México)'], ['fr-FR', 'Français'], ['it-IT', 'Italiano'], ['nl-NL', 'Nederlands'], ['pt-BR', 'Português (Brasil)'], ['ja-JP', '日本語'], ['zh-CN', '中文 (简体)']];
@@ -1812,6 +1870,367 @@ function templateList() {
 function htmlText(html) {
   return new DOMParser().parseFromString(html.replace(/<\/(p|li|h[1-6]|blockquote|pre|div|tr)>|<br\s*\/?>/gi, '$&\n').replace(/<\/t[dh]>/gi, '$&\t'), 'text/html').body.textContent.replace(/\n{3,}/g, '\n\n').trim();
 }
+// Journal details stay outside note HTML and search text.
+const journalDate = key => typeof key === 'string' && /^\d{4}-\d\d-\d\d$/.test(key) && dayKey(keyDate(key)) === key;
+const dayDistance = (from, to) => (Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000;
+function cycleInfo(log, key) {
+  const past = log.filter(p => journalDate(p.start) && p.start <= key).sort((a,b) => a.start.localeCompare(b.start));
+  const last = past.at(-1);
+  if (!last) return {};
+  const day = dayDistance(last.start, key) + 1;
+  const lengths = past.slice(-7).map((p,i,list) => i ? dayDistance(list[i-1].start,p.start) : 0).slice(1);
+  const result = { day, last, bleeding: key === last.start || (last.end && key <= last.end && !last.skipped?.includes(key)) };
+  const durations = past.slice(0,-1).filter(p => p.end && p.closed !== false)
+    .slice(-6).map(p => dayDistance(p.start,p.end)+1).sort((a,b) => a-b);
+  // One short entry (including an old auto-filled end) should not set the next forecast.
+  const duration = durations.length >= 3 ? durations[Math.floor(durations.length/2)] : 5;
+  const projecting = (!last.end || last.closed === false) && key > (last.end || last.start) && day <= duration;
+  // Start with a calendar estimate, then use observed intervals when consistent.
+  if (!lengths.length) lengths.push(28);
+  if (Math.min(...lengths) >= 21 && Math.max(...lengths) <= 35 && Math.max(...lengths) - Math.min(...lengths) <= 7) {
+    const shift = days => { const date = keyDate(last.start); date.setDate(date.getDate() + days); return dayKey(date); };
+    const low = Math.min(...lengths), high = Math.max(...lengths);
+    result.range = [shift(low), shift(high)];
+    // Calendar estimates only. Avoid assigning ovulation or extrapolating past a missed start.
+    const elapsed = day - 1;
+    if (low >= 21 && high <= 35 && elapsed < low) {
+      result.phase = elapsed < low - 16 ? 'Follicular' : elapsed > high - 10 ? 'Luteal' : 'Around ovulation';
+    }
+  }
+  if (result.bleeding || projecting) result.phase = "Menstrual";
+  return result;
+}
+function togglePeriodDay(rows, key, id) {
+  const end = p => p.end || p.start;
+  const inside = rows.find(p => p.start <= key && key <= end(p));
+  const adjacent = (k,n) => { const d = keyDate(k); d.setDate(d.getDate()+n); return dayKey(d); };
+  if (inside) {
+    const rest = rows.filter(p => p !== inside);
+    const skipped = new Set(inside.skipped || []);
+    if (skipped.has(key)) skipped.delete(key); else skipped.add(key);
+    let first = inside.start, last = end(inside);
+    while (skipped.delete(first)) first = adjacent(first,1);
+    while (skipped.delete(last)) last = adjacent(last,-1);
+    if (first > last) return rest;
+    return [...rest,{id:inside.id,start:first,end:last,closed:inside.closed ?? !!inside.end,skipped:[...skipped]}];
+  }
+  const before = rows.find(p => end(p) === adjacent(key,-1));
+  const after = rows.find(p => p.start === adjacent(key,1));
+  return [...rows.filter(p => p !== before && p !== after),{
+    id:before?.id || after?.id || id, start:before?.start || key,
+    end:after ? end(after) : before ? key : null, closed:after ? (after.closed ?? !!after.end) : false,
+    skipped:[...(before?.skipped || []), ...(after?.skipped || [])]
+  }];
+}
+function periodError(log, id, start, end, today) {
+  if (!journalDate(start) || start > today) return 'Choose a start date on or before today.';
+  if (end && (!journalDate(end) || end < start || end > today)) return 'End must be between the start and today.';
+  if (log.some(p => p.id !== id && p.start <= (end || start) && (p.end || p.start) >= start))
+    return 'These dates overlap a saved period. Edit that entry instead.';
+}
+let localPeriods = [], periodSession = null, periodSaving = false, cycleEnabled = false;
+const cyclePreference = () => 'cycles-pref-' + settings().id;
+async function setCycleEnabled(on) {
+  const session = cipher;
+  if (!session || periodSession !== session) return false;
+  const name = cyclePreference();
+  try {
+    const box = await C.sealJSON(session, on, new TextEncoder().encode(name));
+    if (session !== cipher || name !== cyclePreference()) return false;
+    await store.setMeta(name, box);
+    if (session !== cipher || name !== cyclePreference()) return false;
+    cycleEnabled = on;
+    renderJournal();
+    return true;
+  } catch { return false; }
+}
+const cycleKey = () => 'cycles-' + settings().id;
+async function loadLocalPeriods(session) {
+  localPeriods = []; periodSession = null; cycleEnabled = false;
+  const name = cycleKey(), ad = new TextEncoder().encode(name);
+  try {
+    const box = await store.getMeta(name);
+    const rows = box ? await C.openJSON(session, box, ad) : [];
+    if (!Array.isArray(rows)) throw Error();
+    if (cipher !== session || name !== cycleKey()) return;
+    // Migrate early preview entries only after verifying the local copy.
+    const legacy = all('periodLog');
+    if (legacy.length) {
+      for (const {id,start,end} of legacy) {
+        if (!rows.some(r => r.id === id && r.start === start && r.end === end))
+          rows.push({id:rows.some(r => r.id === id) ? C.uid() : id,start,end});
+      }
+      const sealed = await C.sealJSON(session, rows, ad);
+      if (cipher !== session) return;
+      await store.setMeta(name, sealed);
+      const verified = await C.openJSON(session, await store.getMeta(name), ad);
+      if (JSON.stringify(verified) !== JSON.stringify(rows)) throw Error();
+      if (cipher !== session || name !== cycleKey()) return;
+      for (const old of legacy) if (items.get(old.id) === old) removeItem(old.id);
+    }
+    const pref = cyclePreference(), saved = await store.getMeta(pref);
+    const enabled = saved ? await C.openJSON(session, saved, new TextEncoder().encode(pref)) : false;
+    if (cipher !== session || name !== cycleKey()) return;
+    localPeriods = rows; periodSession = session; cycleEnabled = enabled === true;
+    // Keep previously enabled previews active only where the device already has a log.
+    if (!saved && rows.length && settings().cycleEnabled) await setCycleEnabled(true);
+    if (cipher !== session) return;
+    if ('cycleEnabled' in settings()) { delete settings().cycleEnabled; save(settings()); }
+    if (cycleEnabled) renderJournal();
+  } catch { if (session === cipher) toast('Could not open period dates on this device.'); }
+}
+async function persistPeriods(rows) {
+  const session = cipher, name = cycleKey();
+  if (!session || periodSession !== session || periodSaving) return toast('Reopen the cycle log and try again.');
+  periodSaving = true;
+  try {
+    const sealed = await C.sealJSON(session, rows, new TextEncoder().encode(name));
+    if (cipher !== session || name !== cycleKey()) return;
+    await store.setMeta(name, sealed);
+    if (cipher === session && name === cycleKey()) { localPeriods = rows; renderJournal(); }
+  } catch { if (cipher === session) toast('Period dates could not be saved on this device.'); }
+  finally { periodSaving = false; }
+}
+async function editPeriod(key, previous) {
+  const session = cipher, today = dayKey(new Date());
+  // An ongoing log's end is the latest marked day, not a confirmed end date.
+  const ongoing = previous?.closed === false;
+  const loggedThrough = v => v.end || (ongoing && previous.end >= v.start ? previous.end : null);
+  const fields = [
+    { id:'start', type:'date', label:'First day', value:previous?.start || key },
+    { id:'end', type:'date', label:'Last day (optional)', value:ongoing ? '' : previous?.end || '' }
+  ];
+  fields.validate = v => periodError(localPeriods, previous?.id, v.start, loggedThrough(v), dayKey(new Date()));
+  const value = await dialog({title:previous ? 'Edit period' : 'Log period', fields, ok:'Save',
+    text:'The first day of bleeding starts a new cycle. Leave the last day blank if your period is ongoing.',
+    onOpen: f => {
+      f.elements.start.max = f.elements.end.max = today;
+      if (!previous) return;
+      const del = document.createElement('button');
+      del.type = 'button'; del.textContent = 'Remove'; del.className = 'journalRemove';
+      del.onclick = async () => {
+        if (!await dialog({title:'Remove this period?',text:'Cycle days will be recalculated. Your notes stay intact.',ok:'Remove',danger:true})) return;
+        if (session !== cipher || !f.isConnected) return;
+        f.close(); await persistPeriods(localPeriods.filter(row => row !== previous));
+      };
+      f.querySelector('.acts').prepend(del);
+    }
+  });
+  if (!value || !session || session !== cipher) return;
+  if (previous && !localPeriods.includes(previous)) return toast('Entry changed. Reopen to edit.');
+  const end = loggedThrough(value);
+  await persistPeriods([...localPeriods.filter(row => row !== previous),
+    {id:previous?.id || C.uid(), start:value.start, end, closed:!!value.end,
+     skipped:(previous?.skipped || []).filter(k => k > value.start && k < end)}]);
+}
+async function showCycle(key) {
+  const today = dayKey(new Date()), log = localPeriods.slice().sort((a,b) => b.start.localeCompare(a.start));
+  const { day, last, phase, bleeding } = cycleInfo(log,key);
+  const format = k => fmtDate(keyDate(k),'MMM D, YYYY');
+  const existing = log.find(p => p.start <= key && key <= (p.end || p.start));
+  const title = day ? 'Cycle day ' + day + (phase ? ' · ' + phase : '') : format(key);
+  const hint = day ? format(key) + (bleeding ? ' · Logged' : phase ? ' · Estimated' : '') : 'Mark the first day of your period.';
+  const session = cipher;
+  const reopen = last?.end && last.closed !== false && key > last.end && day <= 5 && last === log[0];
+  const undoEnd = async () => {
+    if (session !== cipher || !localPeriods.includes(last)) return;
+    await persistPeriods(localPeriods.map(p => p === last ? {...p,closed:false} : p));
+  };
+  const detail = reopen ? hint + '. Period marked ended on ' + format(last.end) + '.' : hint;
+  if (key > today) {
+    const answer = await dialog({title, ok:reopen ? 'Undo end date' : null, cancel:'Done',
+      text:detail + (reopen ? '' : '. You can log this day when it arrives.')});
+    if (answer && reopen) await undoEnd();
+    return;
+  }
+  const extend = last && !existing && (phase === 'Menstrual' || dayDistance(last.end || last.start,key) === 1 ||
+    (day <= 10 && (!last.end || last.closed === false)));
+  const canEnd = last && (!last.end || last.closed === false) && key >= (last.end || last.start) && (extend || bleeding);
+  const actions = '<button type="button" class="btn" data-period-day></button> ' +
+    (reopen ? '<button type="button" class="btn" data-reopen>Undo end date</button> ' : '') +
+    (canEnd ? '<button type="button" class="btn" data-end>End period</button> ' : '') +
+    '<button type="button" class="btn" data-log></button>';
+  dialog({title,text:detail,ok:null,cancel:'Done',
+    html:actions,
+    onOpen:f => {
+      const open = p => { f.close(); editPeriod(key,p); };
+      const toggle = f.querySelector('[data-period-day]');
+      const through = closed => {
+        f.close();
+        if (session !== cipher || !localPeriods.includes(last)) return;
+        void persistPeriods(localPeriods.map(p => p === last ? {...p,end:key,closed} : p));
+      };
+      const undo = f.querySelector('[data-reopen]');
+      if (undo) undo.onclick = () => { f.close(); void undoEnd(); };
+      const finish = f.querySelector('[data-end]');
+      if (finish) finish.onclick = () => through(true);
+      toggle.textContent = bleeding ? 'Unmark day' : extend ? 'Extend to this day' : existing ? 'Mark day' : 'Start period';
+      toggle.onclick = () => {
+        if (extend) return through(false);
+        f.close();
+        if (session === cipher) void persistPeriods(togglePeriodDay(localPeriods,key,C.uid()));
+      };
+      const add = f.querySelector('[data-log]');
+      add.textContent = existing || extend || reopen ? 'Edit dates' : 'Log a range';
+      add.onclick = () => open(existing || (extend || reopen ? last : null));
+    }
+  });
+}
+
+const ouraBridge = () => window.webkit?.messageHandlers?.folioOura;
+const ouraCall = (op, date) => ouraBridge().postMessage({op, date:date || '', library:settings().id});
+const ouraMetrics = [
+  ['sleep','Sleep', v => Math.floor(v / 60) + 'h ' + v % 60 + 'm'],
+  ['sleepScore','Sleep score'], ['readiness','Readiness'], ['restingHR','Lowest heart rate', v => v + ' bpm'],
+  ['hrv','Average HRV',v => v + ' ms'], ['activity','Activity score'], ['steps','Steps',v => v.toLocaleString()]
+];
+function ouraValues(raw) {
+  const result = {};
+  for (const [key] of ouraMetrics) {
+    const v = raw?.[key];
+    if (Number.isFinite(v) && v >= 0) result[key] = Math.round(v);
+  }
+  return result;
+}
+const ouraDays = new Map();
+const ouraRecord = key => ouraDays.get(key);
+const ouraPending = new Set();
+let ouraEpoch = 0;
+async function refreshOura(key, manual = false) {
+  const session = cipher, epoch = ouraEpoch;
+  if (!session || !ouraBridge() || ouraPending.has(key) || key > dayKey(new Date())) return;
+  ouraPending.add(key);
+  try {
+    const status = await ouraCall('status');
+    if (session !== cipher || epoch !== ouraEpoch) return;
+    if (status !== 'connected') {
+      if (manual) toast('Connect Oura in Settings → Data on this device.');
+      return;
+    }
+    const raw = await ouraCall('day', key);
+    if (session !== cipher || epoch !== ouraEpoch || !settings()?.ouraEnabled) return;
+    const values = ouraValues(raw);
+    if (!Object.keys(values).length) {
+      if (manual) toast('No Oura data for this date yet. Sync your ring and try again.');
+      return;
+    }
+    ouraDays.set(key,{values,updatedAt:Date.now()});
+    if (manual) toast('Oura updated');
+  } catch {
+    if (manual && session === cipher && epoch === ouraEpoch) toast('Couldn’t refresh. Check your connection or reconnect Oura in Settings → Data.');
+  } finally {
+    ouraPending.delete(key);
+    if (session === cipher && items.get(sel)?.daily === key) renderJournal();
+  }
+}
+function showOura(key) {
+  const session = cipher, record = ouraRecord(key);
+  const rows = ouraMetrics.flatMap(([field,name,format]) => {
+    const value = record?.values[field];
+    return value == null ? [] : ['<div><span>' + name + '</span><b>' + esc(format ? format(value) : value) + '</b></div>'];
+  });
+  const [year, month, day] = key.split('-');
+  dialog({title:'Oura · ' + [month,day,year].join('-'),text:record ? 'Updated ' + new Date(record.updatedAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}) : 'Sync your ring in Oura, then refresh here.',
+    html:'<div class="ouraRows">' + rows.join('') + '</div>',ok:ouraBridge() ? 'Refresh' : null,cancel:'Close'
+  }).then(v => { if (v && cipher === session) refreshOura(key,true); });
+}
+function renderCycleLog() {
+  $('#cycleLog')?.remove();
+  const tag = $('#tagin'), note = items.get(sel), key = note?.daily;
+  if (!cipher || !tag || !cycleEnabled || periodSession !== cipher ||
+      !journalDate(key) || note.locked || note.deletedAt) return;
+  const future = key > dayKey(new Date());
+  const info = cycleInfo(localPeriods,key);
+  if (future && !info.day) return;
+  const button = document.createElement('button');
+  button.type = 'button'; button.id = 'cycleLog';
+  button.textContent = info.day ? 'Cycle day ' + info.day +
+    (info.phase ? ' · ' + info.phase : '') : 'Log';
+  button.title = future ? 'View projected cycle day' : info.day ? 'Log or edit a period' : 'Log period';
+  button.setAttribute('aria-label', info.day ? button.textContent + '. ' + button.title : 'Log period');
+  button.onclick = () => showCycle(key);
+  tag.after(button);
+}
+function renderJournal(auto = false) {
+  renderCycleLog();
+  const box = $('#journalDetails'), note = items.get(sel);
+  box.replaceChildren();
+  if (!cipher || !note?.daily || note.locked || note.deletedAt || !journalDate(note.daily)) return;
+  const key = note.daily, today = dayKey(new Date());
+  if (key > today) return;
+  function chip(label, action) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+    b.onclick = action; box.append(b);
+  }
+
+  if (settings()?.ouraEnabled && (ouraRecord(key) || ouraBridge())) {
+    const record = ouraRecord(key);
+    const summary = ouraMetrics.slice(0,3).flatMap(([field,name,format]) => {
+      const v = record?.values[field];
+      return v == null ? [] : [name + ' ' + (format ? format(v) : v)];
+    });
+    chip(['Oura', ...summary].join(' · '), () => showOura(key));
+    if (auto && key === today && ouraBridge() && (!record || Date.now() - record.updatedAt > 3600000))
+      void refreshOura(key);
+  }
+}
+
+// Journal dates use the actual occasion, not a substitute weekday off.
+// Federal dates: https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/
+const fixedOccasions = {
+  '01-01': 'New Year’s Day', '02-02': 'Groundhog Day', '02-14': 'Valentine’s Day',
+  '03-17': 'St. Patrick’s Day', '04-01': 'April Fools’ Day', '04-22': 'Earth Day',
+  '05-05': 'Cinco de Mayo', '06-19': 'Juneteenth', '07-04': 'Independence Day',
+  '09-11': 'Patriot Day', '10-31': 'Halloween', '11-11': 'Veterans Day',
+  '12-24': 'Christmas Eve', '12-25': 'Christmas Day', '12-31': 'New Year’s Eve'
+};
+// March, June, September, December UTC instants, converted to local dates.
+// https://www.timeanddate.com/calendar/seasons.html?n=1440
+const seasonTimes = {
+  2025: ['20T09:01','21T02:42','22T18:19','21T15:03'],
+  2026: ['20T14:46','21T08:24','23T00:05','21T20:50'],
+  2027: ['20T20:24','21T14:10','23T06:01','22T02:42'],
+  2028: ['20T02:17','20T20:02','22T11:45','21T08:19'],
+  2029: ['20T08:02','21T01:48','22T17:38','21T14:14'],
+  2030: ['20T13:51','21T07:31','22T23:26','21T20:09'],
+  2031: ['20T19:41','21T13:17','23T05:15','22T01:55'],
+  2032: ['20T01:21','20T19:08','22T11:10','21T07:55'],
+  2033: ['20T07:22','21T01:01','22T16:51','21T13:45'],
+  2034: ['20T13:17','21T06:44','22T22:39','21T19:33'],
+  2035: ['20T19:02','21T12:33','23T04:39','22T01:30']
+};
+function noteworthy(date) {
+  const year = date.getFullYear(), month = date.getMonth() + 1, day = date.getDate();
+  const key = dayKey(date), events = [fixedOccasions[key.slice(5)]];
+  const nth = (m, weekday, n) => month === m && date.getDay() === weekday && Math.ceil(day / 7) === n;
+  if (nth(1, 1, 3)) events.push('Martin Luther King Jr. Day');
+  if (nth(2, 1, 3)) events.push('Presidents’ Day');
+  if (nth(5, 0, 2)) events.push('Mother’s Day');
+  if (month === 5 && date.getDay() === 1 && day >= 25) events.push('Memorial Day');
+  if (nth(6, 0, 3)) events.push('Father’s Day');
+  if (nth(9, 1, 1)) events.push('Labor Day');
+  if (nth(10, 1, 2)) events.push('Columbus Day / Indigenous Peoples’ Day');
+  if (nth(11, 4, 4)) events.push('Thanksgiving');
+  // Gregorian Easter (Meeus/Jones/Butcher), including dates relative to Easter.
+  if (month === 3 || month === 4) {
+    const floor = Math.floor, a = year % 19, b = floor(year / 100), c = year % 100;
+    const f = floor((b + 8) / 25), g = floor((b - f + 1) / 3);
+    const h = (19 * a + b - floor(b / 4) - g + 15) % 30;
+    const l = (32 + 2 * (b % 4) + 2 * floor(c / 4) - h - c % 4) % 7;
+    const epact = h + l - 7 * floor((a + 11 * h + 22 * l) / 451) + 114;
+    const easter = new Date(year, floor(epact / 31) - 1, epact % 31 + 1);
+    for (const [offset, label] of [[7, 'Palm Sunday'], [2, 'Good Friday'], [0, 'Easter Sunday']]) {
+      if (dayKey(new Date(year, easter.getMonth(), easter.getDate() - offset)) === key) events.push(label);
+    }
+  }
+  if (month % 3 === 0 && seasonTimes[year]) {
+    const index = month / 3 - 1;
+    const instant = new Date(year + '-' + p2(month) + '-' + seasonTimes[year][index] + 'Z');
+    if (dayKey(instant) === key) events.push(['Spring Equinox', 'Summer Solstice', 'Fall Equinox', 'Winter Solstice'][index]);
+  }
+  return events.filter(Boolean).join(' · ');
+}
+
 // Template variables: {{title}}, {{date}}, {{date:FORMAT}}, {{time}}, {{time:FORMAT}}, {{weekstart:FORMAT}}, {{weekend:FORMAT}} and day names like {{monday:FORMAT}}.
 function fillTemplate(src, ctx = {}) {
   const now = new Date(), base = ctx.date || now, ws = weekStart(), wkS = startOfWeek(base, ws);
@@ -1819,6 +2238,7 @@ function fillTemplate(src, ctx = {}) {
   const at = i => new Date(wkS.getFullYear(), wkS.getMonth(), wkS.getDate() + i);
   return src.replace(/\{\{\s*([a-zA-Z]+)\s*(?::([^}]*))?\}\}/g, (m, name, f) => {
     const nm = name.toLowerCase(), fm = (f || '').trim();
+    if (nm === 'noteworthy') return esc(noteworthy(base));
     if (nm === 'title') return esc(ctx.title || '');
     if (nm === 'date') return esc(fmtDate(base, fm || ds('dailyFormat')));
     if (nm === 'time') return esc(fmtDate(now, fm || 'h:mm A'));
@@ -1904,6 +2324,21 @@ function ensureTemplates() {
     if (d && d.title === 'Daily Note' && (!t || d.notebooks.includes(t)) && d.html === starter) s.dailyTemplate = '';
     s.v21 = true; save(s);
   }
+  if (!s.restoredWelcome) {
+    for (const n of notes()) {
+      if (!n.example || n.locked || n.deletedAt || n.title !== 'A Private Place to Think') continue;
+      const firstDay = items.get(n.html?.match(/data-note="([^"]+)"/)?.[1]);
+      if (!firstDay?.example || !firstDay.daily || firstDay.deletedAt || firstDay.locked) continue;
+      for (const automatic of [false, true]) {
+        if (n.html !== secondPreviewHTML(automatic, firstDay) && n.html !== firstPreviewHTML(automatic, firstDay)) continue;
+        n.html = privacyHTML(automatic) + `<h2>Start with today</h2><p>Open ${exLink(esc(firstDay.id), esc(firstDay.title))} and finish this thought.</p><blockquote>One thing on my mind today is…</blockquote>`;
+        n.text = htmlText(n.html);
+        save(n);
+        break;
+      }
+    }
+    s.restoredWelcome = true; save(s);
+  }
   if (!s.v31) {
     // One-time update (December 15): the starter privacy note gets its plainer wording, and today's tour page on iPhone says
     // where the ⌘ button is now. Only copies nobody has edited change; ticked boxes don't count as edits.
@@ -1963,11 +2398,11 @@ async function insertTemplate(id) {
   if (!body.innerText.replace(/​/g, '').trim()) body.innerHTML = html;
   else {
     body.focus(); let ok = false;
-    if (lastRange && body.contains(lastRange.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(lastRange); ok = document.execCommand('insertHTML', false, html) && body.innerHTML.includes(html.slice(0, 20)); }
+    if (lastRange && body.contains(lastRange.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(lastRange); ok = document.execCommand('insertHTML', false, html); }
     if (!ok) body.insertAdjacentHTML('beforeend', html);
   }
   if (!n.title && !n.daily && !n.period) { const t = items.get(id); if (t && !['Daily Note', 'Weekly Note', 'Monthly Note', 'Quarterly Note', 'Yearly Note', 'Weekly Review', 'Monthly Review', 'Quarterly Goals', 'Yearly Review'].includes(t.title)) { n.title = `${t.title} ${dailyTitle(dayKey(new Date()))}`; $('#title').value = n.title; } }
-  await commitBody(); touch(n); renderList(); renderCrumb(); toast('Template added');
+  await commitBody(); touch(n); fitTitle(); renderTabs(); renderList(); renderCrumb(); toast('Template added');
 }
 
 // ---------- themes ----------
@@ -2331,14 +2766,16 @@ function rowHTML(n) {
 function renderList() {
   listEdits.clear();
   $('#listtitle').textContent = viewTitle();
-  $('#q').placeholder = view.kind === 'notes' ? 'Search all notes' : 'Search in ' + viewTitle();
+  const searchLabel = view.kind === 'notes' ? 'Search all notes' : 'Search in ' + viewTitle();
+  $('#q').setAttribute('aria-label', searchLabel);
+  $('#q').placeholder = view.kind === 'notebook' ? 'Search notebook' : searchLabel.length > 22 ? 'Search' : searchLabel;
   if (PHONE) queueMicrotask(phoneList);
   const tools = $('#tools');
   if (picking) queueMicrotask(markPicks);
   if (view.kind === 'reminders') return renderReminders();
   $('#q').closest('.search').classList.remove('hidden');
   const l = filtered();
-  $('#listsub').textContent = q ? `${l.length} result${l.length === 1 ? '' : 's'} for “${q}”` : `${l.length} note${l.length === 1 ? '' : 's'}`;
+  $('#listsub').textContent = q ? `${l.length} result${l.length === 1 ? '' : 's'}` : `${l.length} note${l.length === 1 ? '' : 's'}`;
   const sortName = { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[settings()?.sort || 'edited'] + (settings()?.sortRev ? ((settings()?.sort === 'title') ? ', Z to A' : ', Oldest First') : '');
   tools.innerHTML = view.kind === 'trash'
     ? `<button class="ib" id="modeb" title="${listMode() === 'list' ? 'Show as Cards' : 'Show as List'}" aria-label="Switch card or list view">${ic(listMode() === 'list' ? 'cards' : 'listv', 'currentColor', 15)}</button>` + (l.length ? `<button class="pill red" id="empty">Empty</button>` : '')
@@ -2370,12 +2807,26 @@ function renderList() {
   });
   $('#empty')?.addEventListener('click', emptyTrash);
   if (!l.length) {
-    if (!PHONE && !q && ['notes','notebook','favorites','color','tag'].includes(view.kind)) {
-      $('#listbody').innerHTML = `<div class="empty firstNote">${ic('notes','currentColor',36)}<strong>No notes yet</strong><button id="createFirst">Create your first note <kbd>${isMac ? '⌘N' : 'Alt+N'}</kbd></button></div>`;
-      $('#createFirst').onclick = () => newNote();
+    if (q || ['notes','notebook','favorites','color','tag'].includes(view.kind)) {
+      const scoped = q && view.kind !== 'notes';
+      const heading = !q ? 'Start something here' : scoped ? 'No matches in ' + viewTitle() : 'No matching notes';
+      const hint = !q ? 'Write a note or start with a template.' : scoped
+        ? 'Look for “' + q + '” in all notes.' : 'Try a different word or check the spelling.';
+      $('#listbody').innerHTML = `<div class="listPrompt">
+        <span class="promptIcon">${ic(q ? 'search' : 'book', 'currentColor', 25)}</span>
+        <strong>${esc(heading)}</strong><p>${esc(hint)}</p>
+        ${!q ? `<button class="btn primary" id="createFirst">${ic('plus')}New Note</button>
+          <button class="promptLink" id="chooseFirst">Choose a Template</button>` :
+          `${scoped ? '<button class="btn primary" id="searchAll">Search all notes</button>' : ''}
+          <button class="${scoped ? 'promptLink' : 'btn primary'}" id="clearResults">Clear search</button>`}
+      </div>`;
+      $('#createFirst')?.addEventListener('click', () => newNote());
+      $('#chooseFirst')?.addEventListener('click', e => templateMenu(e.currentTarget, newFromTemplate));
+      $('#searchAll')?.addEventListener('click', () => go({ kind: 'notes' }, q));
+      $('#clearResults')?.addEventListener('click', () => { q = ''; $('#q').value = ''; renderList(); $('#q').focus(); });
       return;
     }
-    $('#listbody').innerHTML = `<div class="empty">${ic(view.kind === 'trash' ? 'trash' : q ? 'search' : view.kind === 'daily' ? 'cal' : 'notes', 'currentColor', 36)}<div>${q ? 'No notes match your search.' : view.kind === 'trash' ? 'Trash is empty.' : view.kind === 'daily' ? 'No daily notes yet. Pick a day in the calendar.' : 'No notes here yet.'}</div></div>`;
+    $('#listbody').innerHTML = `<div class="empty">${ic(view.kind === 'trash' ? 'trash' : view.kind === 'daily' ? 'cal' : 'notes', 'currentColor', 36)}<div>${view.kind === 'trash' ? 'Trash is empty.' : view.kind === 'daily' ? 'No daily notes yet. Pick a day in the calendar.' : 'No notes here yet.'}</div></div>`;
     return;
   }
   const groups = [];
@@ -2455,32 +2906,94 @@ $('#listbody').addEventListener('click', e => {
   if (r) return (e.metaKey || e.ctrlKey) ? openInNewTab(r.dataset.id) : select(r.dataset.id);
   const rm = e.target.closest('.rem'); if (!rm) return;
   const r2 = items.get(rm.dataset.id);
-  if (e.target.closest('.cb')) { r2.done = !r2.done; save(r2); renderList(); renderSide(); return; }
+  if (!r2) return;
+  if (e.target.closest('.cb')) {
+    r2.done = !r2.done; save(r2); renderList(); renderSide();
+    if (sel && sel === r2.noteId) renderMeta();
+    return;
+  }
+  const note = linkedNote(r2);
+  if (note && !e.target.closest('[data-reminder]')) return select(note.id);
   editReminder(r2);
 });
 $('#listbody').addEventListener('auxclick', e => { const r = e.target.closest('.row'); if (r && e.button === 1) { e.preventDefault(); openInNewTab(r.dataset.id); } });
 $('#listbody').addEventListener('contextmenu', e => { const r = e.target.closest('.row'); if (!r) return; e.preventDefault(); if (picking) return; const prev = sel; select(r.dataset.id).then(() => { if (PHONE) $('#app').classList.remove('editing'); noteMenu(r, prev); }); });
 $('#q').addEventListener('input', e => { q = e.target.value.trim(); renderList(); });
 
+function linkedNote(r) {
+  const n = items.get(r.noteId);
+  return n?.type === 'note' && !n.deletedAt ? n : null;
+}
+function reminderTime(r, chip = false) {
+  const due = !r.done && r.at < Date.now();
+  const label = whenLabel(r.at);
+  return `<button class="remTime${chip ? ' chip' : ''}${due ? ' due' : ''}" data-reminder="${esc(r.id)}"
+    title="Edit reminder" aria-label="Edit reminder: ${esc(r.title || 'Untitled')}, ${esc(label)}">
+    ${chip ? ic('bell', 'currentColor', 12) : ''}<span>${esc(label)}</span></button>`;
+}
+// Keep open notes current without replacing the tag input or moving the caret.
+function refreshReminderTimes(now) {
+  for (const button of document.querySelectorAll('#meta [data-reminder], #listbody [data-reminder]')) {
+    const r = items.get(button.dataset.reminder);
+    if (!r) continue;
+    button.classList.toggle('due', !r.done && r.at < now);
+    const label = whenLabel(r.at);
+    if (button.lastElementChild.textContent !== label) button.outerHTML = reminderTime(r, button.classList.contains('chip'));
+  }
+}
 function renderReminders() {
   $('#q').closest('.search').classList.add('hidden');
   const rs = all('reminder').sort((a, b) => a.at - b.at);
   const open = rs.filter(r => !r.done), done = rs.filter(r => r.done);
-  $('#listsub').textContent = `${open.length} upcoming`;
+  $('#listsub').textContent = `${open.length} open`;
   $('#tools').innerHTML = `<button class="ib" id="newrem" title="New Reminder" aria-label="New reminder">${ic('plus', 'currentColor', 16)}</button>`;
   $('#newrem').onclick = () => editReminder(null);
-  const row = r => `<button class="rem" data-id="${esc(r.id)}"><span class="cb${r.done ? ' done' : ''}" role="checkbox" aria-checked="${r.done}" aria-label="Done">${r.done ? ic('check', '#fff', 12) : ''}</span><span style="flex:1"><div style="font-weight:500;${r.done ? 'color:var(--ink3);text-decoration:line-through' : ''}">${esc(r.title || 'Untitled')}</div><div class="when${!r.done && r.at < Date.now() ? ' due' : ''}">${esc(whenLabel(r.at))}${r.repeat !== 'none' ? ' · repeats ' + esc(r.repeat) : ''}${r.noteId && items.get(r.noteId) ? ' · ' + esc(items.get(r.noteId).title || 'Untitled') : ''}</div></span></button>`;
+  const row = r => {
+    const note = linkedNote(r);
+    return `<div class="rem" data-id="${esc(r.id)}">
+      <button class="cb${r.done ? ' done' : ''}" role="checkbox" aria-checked="${!!r.done}" aria-label="Done">${r.done ? ic('check', '#fff', 12) : ''}</button>
+      <span class="remInfo">
+        <button class="remTitle" title="${note ? 'Open note' : 'Edit reminder'}">${esc(r.title || 'Untitled')}${note ? `<span>${ic('notes', 'currentColor', 12)} ${esc(note.title || 'Untitled note')}</span>` : ''}</button>
+        <span class="when">${reminderTime(r)}${r.repeat !== 'none' ? ' · repeats ' + esc(r.repeat) : ''}</span>
+      </span></div>`;
+  };
   $('#listbody').innerHTML = (open.length ? open.map(row).join('') : `<div class="empty">${ic('bell', 'currentColor', 36)}<div>No upcoming reminders.</div></div>`) + (done.length ? `<div class="grp">Done</div>` + done.map(row).join('') : '');
+}
+function removeReminder(r) {
+  const session = cipher;
+  if (!session || !items.has(r.id)) return;
+  removeItem(r.id);
+  renderAll();
+  toast('Reminder removed', { label: 'Undo', run: () => {
+    if (cipher !== session || items.has(r.id)) return;
+    save(r);
+    renderAll();
+  } });
 }
 async function editReminder(r, noteId) {
   const isNew = !r;
   const at = r?.at || (Date.now() + 3600e3 - (Date.now() % 900e3));
   const fields = [{ id: 'title', label: 'Remind Me To', value: r?.title || (noteId ? items.get(noteId)?.title : '') || '' }, { id: 'at', label: 'When', type: 'datetime-local', value: toLocalInput(at) }, { id: 'repeat', label: 'Repeat', type: 'select', value: r?.repeat || 'none', options: [{ value: 'none', label: 'Never' }, { value: 'daily', label: 'Every Day' }, { value: 'weekly', label: 'Every Week' }, { value: 'monthly', label: 'Every Month' }] }];
   fields.validate = v => !v.at ? 'Pick a date and time.' : null;
-  const v = await dialog({ title: isNew ? 'New Reminder' : 'Edit Reminder', text: 'Reminders show here while Alcove is open and unlocked.', fields, ok: 'Save', cancel: 'Cancel' });
+  const v = await dialog({
+    title: isNew ? 'New Reminder' : 'Edit Reminder',
+    text: 'Reminders show here while Alcove is open and unlocked.', fields, ok: 'Save', cancel: 'Cancel',
+    onOpen(form) {
+      if (isNew) return;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'removeReminder';
+      remove.innerHTML = ic('trash') + 'Remove Reminder';
+      remove.onclick = () => { form.close(); removeReminder(r); };
+      form.querySelector('.acts').prepend(remove);
+    }
+  });
   if (!v) return;
   r = r || { id: C.uid(), type: 'reminder', done: false, noteId: noteId || null, createdAt: Date.now() };
-  Object.assign(r, { title: v.title.trim(), at: new Date(v.at).getTime(), repeat: v.repeat }); r.dom = new Date(r.at).getDate(); // Monthly repeats keep this day, so the 31st isn't the 28th forever after February. if (r.at > Date.now()) r.done = false;
+  const newTime = new Date(v.at).getTime();
+  if (!isNew && v.at !== toLocalInput(r.at) && newTime > Date.now()) r.done = false;
+  Object.assign(r, { title: v.title.trim(), at: newTime, repeat: v.repeat });
+  r.dom = new Date(r.at).getDate(); // Preserve the requested day across shorter months.
   save(r); renderAll(); toast(isNew ? 'Reminder set for ' + whenLabel(r.at) : 'Reminder updated');
 }
 
@@ -2689,9 +3202,10 @@ const TB = [
   ['outdent', ic('indentL'), 'Outdent'], ['indent', ic('indentR'), 'Indent'], '|',
   ['blockquote', ic('quote'), 'Quote'], ['pre', ic('code'), 'Code Block'], ['link', ic('globe'), 'Web Link'], ['wikilink', ic('link'), 'Link to Note ([[)'], ['attach', ic('clip'), 'Attach File'], ['insertHorizontalRule', ic('rule'), 'Divider'], ['removeFormat', ic('clearfmt'), 'Clear Formatting']
 ];
-// Buttons can be hidden in Settings > Toolbar. Move blocks and clear formatting start hidden; Command-K still has them.
-const TB_HIDDEN = ['blocks', 'removeFormat'];
-const tbHidden = () => new Set(settings()?.toolbarHidden ?? TB_HIDDEN);
+// Display order follows the toolbar. Priority only determines which tools survive a resize.
+const essentials = ['bold', 'italic', 'checklist', 'insertUnorderedList', 'underline', 'wikilink',
+  'attach', 'h1', 'h2', 'insertOrderedList', 'strikeThrough'];
+const tbHidden = () => new Set(settings()?.toolbarHidden ?? [...TB_BY.keys()].filter(id => !essentials.includes(id)));
 const TB_BY = new Map(TB.filter(t => t !== '|').map(t => [t[0], t]));
 // The buttons in the order chosen in Settings > Toolbar, with '|' for a divider. A button added in a later version goes at the end.
 function tbOrder() {
@@ -2709,13 +3223,81 @@ function renderTB() {
   }
   while (out.at(-1) === '|') out.pop();
   $('#tb').innerHTML = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
-  // iPhone: this bar ends with Hide Keyboard, so the keyboard can be lowered without reaching for the system's bar.
+  $('#tb').insertAdjacentHTML('beforeend', `<button type="button" data-overflow title="More formatting" aria-label="More formatting" aria-haspopup="menu">${ic('more', 'currentColor', 18)}</button>`);
   if (PHONE) $('#tb').insertAdjacentHTML('beforeend', `<button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('kbdown', 'currentColor', 20)}</button>`);
+  fitToolbar();
+}
+const toolbar = $('#tb');
+if (!PHONE) $('#edfoot').before(toolbar);
+function fitToolbar() {
+  if (!toolbar.clientWidth) return;
+  const css = getComputedStyle(toolbar);
+  const width = toolbar.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+  const more = toolbar.querySelector('[data-overflow]');
+  const tools = [...toolbar.querySelectorAll('[data-cmd],.sep')];
+  for (const el of tools) el.hidden = false;
+  more.hidden = false;
+  const buttons = tools.filter(el => el.dataset.cmd);
+  const order = settings()?.toolbarOrder || settings()?.toolbarHidden ? [...buttons] :
+    [...buttons].sort((a,b) => essentials.indexOf(a.dataset.cmd) - essentials.indexOf(b.dataset.cmd));
+  const sizes = tools.map(el => {
+    const style = getComputedStyle(el);
+    return el.getBoundingClientRect().width + parseFloat(style.marginLeft) + parseFloat(style.marginRight);
+  });
+  const available = width - (toolbar.querySelector('[data-kb]')?.offsetWidth || 0);
+  const moreWidth = more.offsetWidth;
+  const visible = new Set(buttons);
+  // Keep one separator between groups, even when a whole group moves into More.
+  while (true) {
+    let used = 0, divider = null;
+    const shown = new Set();
+    tools.forEach((el,i) => {
+      if (!el.dataset.cmd) { if (shown.size) divider = i; return; }
+      if (!visible.has(el)) return;
+      if (divider !== null) { shown.add(tools[divider]); used += sizes[divider]; divider = null; }
+      shown.add(el); used += sizes[i];
+    });
+    const overflow = visible.size < TB_BY.size;
+    if (used + (overflow ? moreWidth : 0) <= available || !visible.size) {
+      for (const el of tools) el.hidden = !shown.has(el);
+      more.hidden = !overflow;
+      break;
+    }
+    visible.delete(order.pop());
+  }
+}
+function moreFormatting(anchor) {
+  const visible = new Set([...toolbar.querySelectorAll('[data-cmd]:not([hidden])')].map(b => b.dataset.cmd));
+  const selection = getSelection();
+  const range = selection.rangeCount && body.contains(selection.anchorNode) ? selection.getRangeAt(0).cloneRange() : null;
+  const note = sel;
+  const hidden = tbHidden();
+  const remaining = tbOrder().filter(id => id !== '|' && !visible.has(id));
+  // Show displaced toolbar actions first, then other formatting, then block management.
+  const rank = id => !hidden.has(id) ? 0 : id === 'blocks' ? 2 : 1;
+  remaining.sort((a, b) => rank(a) - rank(b));
+  menu(anchor, remaining.map(id => {
+    const [, icon, label] = TB_BY.get(id);
+    return { label, icon: `<span class="formatIcon">${icon}</span>`, act: () => {
+      if (sel !== note || !body.isContentEditable) return;
+      body.focus();
+      if (range && body.contains(range.startContainer)) {
+        const s = getSelection(); s.removeAllRanges(); s.addRange(range);
+      }
+      run(id);
+    }};
+  }));
 }
 renderTB();
+new ResizeObserver(fitToolbar).observe(toolbar);
 document.execCommand('defaultParagraphSeparator', false, 'p');
-$('#tb').addEventListener('mousedown', e => e.preventDefault());
-$('#tb').addEventListener('click', e => { if (e.target.closest('[data-kb]')) return $('#body').blur(); const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd); });
+toolbar.addEventListener('mousedown', e => e.preventDefault());
+toolbar.addEventListener('click', e => {
+  if (e.target.closest('[data-kb]')) return document.activeElement?.blur();
+  const more = e.target.closest('[data-overflow]');
+  if (more) return moreFormatting(more);
+  const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd);
+});
 
 function curBlock() {
   const s = getSelection(); if (!s.rangeCount) return null;
@@ -2960,6 +3542,144 @@ function changeIndent(cmd) {
 }
 
 const body = $('#body');
+if (!PHONE) {
+  const scroll = $('#edscroll'), footer = $('#edfoot');
+  // If the insertion line is under the bar, move the bar instead of the note.
+  function clearCaret() {
+    const s = getSelection();
+    let lift = 0;
+    if (document.activeElement === body && s.isCollapsed && s.rangeCount && toolbar.offsetHeight) {
+      const caret = caretBox(), bottom = scroll.getBoundingClientRect().bottom - 18;
+      if (caret.height < 80 && caret.bottom > bottom - toolbar.offsetHeight - 5 && caret.top < bottom + 5)
+        lift = Math.ceil(toolbar.offsetHeight + caret.height + 12);
+    }
+    toolbar.style.setProperty('--caret-clearance', -lift + 'px');
+  }
+  const layout = new ResizeObserver(() => {
+    toolbar.style.setProperty('--footer-height', footer.offsetHeight + 'px');
+    clearCaret();
+  });
+  layout.observe(footer);
+  layout.observe(scroll);
+  layout.observe(toolbar);
+  document.addEventListener('selectionchange', clearCaret);
+  scroll.addEventListener('scroll', clearCaret);
+  body.addEventListener('focus', clearCaret);
+}
+// Keep the caret in the editor while the command list is open.
+const slashCommands = ['Checklist', 'Heading', 'Template', 'Divider', 'Time'];
+let slash = null;
+function closeSlash() {
+  slash?.menu.remove();
+  slash = null;
+  body.removeAttribute('aria-activedescendant');
+  body.removeAttribute('aria-controls');
+}
+function positionSlash() {
+  if (!slash) return;
+  const { menu } = slash, box = caretBox();
+  const top = $('#edscroll').getBoundingClientRect().top + 6;
+  const bottom = Math.min($('#edscroll').getBoundingClientRect().bottom, visualViewport?.height || innerHeight) - 6;
+  const above = box.top - top - 5, below = bottom - box.bottom - 5;
+  const up = below < menu.scrollHeight && above > below;
+  menu.style.maxHeight = Math.max(48, up ? above : below) + 'px';
+  menu.style.left = Math.max(6, Math.min(box.left, innerWidth - menu.offsetWidth - 6)) + 'px';
+  menu.style.top = Math.max(top, up ? box.top - menu.offsetHeight - 5 : box.bottom + 5) + 'px';
+}
+function highlightSlash(index) {
+  const { menu, choices } = slash;
+  slash.index = (index + choices.length) % choices.length;
+  [...menu.children].forEach((el, i) => el.setAttribute('aria-selected', String(i === slash.index)));
+  const row = menu.children[slash.index];
+  body.setAttribute('aria-activedescendant', row.id);
+  if (row.offsetTop < menu.scrollTop) menu.scrollTop = row.offsetTop;
+  if (row.offsetTop + row.offsetHeight > menu.scrollTop + menu.clientHeight)
+    menu.scrollTop = row.offsetTop + row.offsetHeight - menu.clientHeight;
+}
+function showSlash(range, choices, templates = false) {
+  closeSlash();
+  if (!choices.length) return;
+  const menu = document.createElement('div');
+  menu.id = 'slashMenu';
+  menu.setAttribute('role', 'listbox');
+  menu.setAttribute('aria-label', templates ? 'Templates' : 'Writing commands');
+  menu.innerHTML = choices.map((item,i) => '<button role="option" tabindex="-1" id="slashRow' + i + '" data-index="' + i + '">' +
+    (templates ? esc(item.title || 'Untitled') : item + '<small>/' + item.toLowerCase() + '</small>') + '</button>').join('');
+  slash = { range, choices, menu, index: 0, templates, token: range.toString() };
+  document.body.append(menu);
+  body.setAttribute('aria-controls', menu.id);
+  menu.onmousedown = e => e.preventDefault();
+  menu.onclick = e => { const row = e.target.closest('button'); if (row) applySlash(+row.dataset.index); };
+  quickTap(menu, 'button', row => applySlash(+row.dataset.index));
+  positionSlash(); highlightSlash(0);
+}
+function slashTime(now) {
+  const hour = now.getHours();
+  return (hour % 12 || 12) + ':' + p2(now.getMinutes()) + (hour < 12 ? ' AM' : ' PM');
+}
+function applySlash(index) {
+  if (!slash) return;
+  const { range, token, choices, templates } = slash, choice = choices[index];
+  closeSlash();
+  if (!body.isContentEditable || !body.contains(range.startContainer) || range.toString() !== token) return;
+  if (choice === 'Template') {
+    const options = templateList().filter(t => t.id !== sel);
+    if (!options.length) return toast('No templates available');
+    return showSlash(range, options, true);
+  }
+  body.focus();
+  const s = getSelection();
+  s.removeAllRanges(); s.addRange(range);
+  if (choice === 'Time') {
+    document.execCommand('insertText', false, slashTime(new Date()));
+  } else {
+    document.execCommand('delete');
+    if (templates) {
+      lastRange = s.getRangeAt(0).cloneRange();
+      return insertTemplate(choice.id);
+    }
+    if (choice === 'Heading') document.execCommand('formatBlock', false, 'h2');
+    if (choice === 'Divider') document.execCommand('insertHorizontalRule');
+    if (choice === 'Checklist' && !curBlock()?.closest('ul.checklist')) run('checklist');
+  }
+  bodyChanged();
+}
+body.addEventListener('input', e => {
+  closeSlash();
+  const s = getSelection(), node = s.anchorNode;
+  if (e.isComposing || !s.isCollapsed || node?.nodeType !== 3 || !body.contains(node) ||
+      !['insertText','deleteContentBackward'].includes(e.inputType) || node.parentElement.closest('a,pre,code')) return;
+  const match = node.data.slice(0, s.anchorOffset).match(/(?:^|\s)\/([a-z]*)$/i);
+  if (!match) return;
+  const query = match[1].toLowerCase(), r = s.getRangeAt(0).cloneRange();
+  r.setStart(node, s.anchorOffset - query.length - 1);
+  showSlash(r, slashCommands.filter(name => name.toLowerCase().startsWith(query)));
+});
+body.addEventListener('keydown', e => {
+  if (!slash || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  if (!['ArrowDown','ArrowUp','Enter','Escape','Tab'].includes(e.key)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (e.key === 'Escape') return closeSlash();
+  if (e.key.startsWith('Arrow')) return highlightSlash(slash.index + (e.key === 'ArrowDown' ? 1 : -1));
+  applySlash(slash.index);
+});
+body.addEventListener('beforeinput', e => {
+  if (!slash || e.isComposing || !e.cancelable) return;
+  if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak' ||
+      (e.inputType === 'insertText' && e.data === ' ' && slash.token.toLowerCase() === '/time' && !slash.templates)) {
+    e.preventDefault(); e.stopImmediatePropagation(); applySlash(slash.index);
+  }
+});
+document.addEventListener('selectionchange', () => {
+  if (!slash) return;
+  const s = getSelection(), r = slash.range;
+  if (!s.isCollapsed || s.anchorNode !== r.endContainer || s.anchorOffset !== r.endOffset) closeSlash();
+});
+document.addEventListener('pointerdown', e => { if (slash && !slash.menu.contains(e.target)) closeSlash(); }, true);
+body.addEventListener('blur', closeSlash);
+$('#edscroll').addEventListener('scroll', positionSlash);
+window.addEventListener('resize', positionSlash);
+window.visualViewport?.addEventListener('resize', positionSlash);
 body.addEventListener('input', bodyChanged);
 // iOS virtual keyboards may send only beforeinput, without a usable keydown.
 body.addEventListener('beforeinput', e => {
@@ -2967,10 +3687,13 @@ body.addEventListener('beforeinput', e => {
   if (e.inputType === 'insertText' && e.data === ' ') toggleBlockShortcut(e);
 });
 // Tapping an arrow folds without moving the caret there.
-body.addEventListener('mousedown', e => { if (foldHit(e)) e.preventDefault(); });
+body.addEventListener('mousedown', e => { if (foldHit(e) || (PHONE && e.target.closest('a.wikilink[data-note]'))) e.preventDefault(); });
 if (PHONE) {
   quickTap(body, (target, t) => foldHit({ target, clientX: t.clientX, clientY: t.clientY }), flip);
-  quickTap($('#tb'), 'button[data-cmd]', b => run(b.dataset.cmd));
+  // Consume a link tap before WebKit synthesizes a click that focuses the editable body.
+  quickTap(body, 'a.wikilink[data-note]', link => link.click());
+  quickTap(toolbar, 'button[data-overflow]', moreFormatting);
+  quickTap(toolbar, 'button[data-cmd]', b => run(b.dataset.cmd));
 }
 body.addEventListener('paste', e => {
   e.preventDefault();
@@ -2998,6 +3721,7 @@ body.addEventListener('click', e => {
     e.preventDefault(); const t = items.get(wl.dataset.note);
     if (t?.type !== 'note') return toast('That note was deleted.');
     if (t.deletedAt) return toast('That note is in the Trash. Restore it to open the link.');
+    if (PHONE) body.blur();
     if (e.metaKey || e.ctrlKey) return openInNewTab(t.id);
     if (view.kind === 'notebook' && !t.notebooks.includes(view.id) && !t.deletedAt) return openNoteInNotebook(t.id);
     return select(t.id);
@@ -3077,7 +3801,7 @@ function mdInline(e) {
   return false;
 }
 body.addEventListener('input', e => { if (mdInline(e)) bodyChanged(); });
-function bodyChanged() { setSaving(true); clearTimeout(bodyTimer); bodyTimer = setTimeout(commitBody, 400); }
+function bodyChanged() { clearTimeout(bodyTimer); bodyTimer = setTimeout(commitBody, 400); setSaving(true); }
 // A note you leave untitled gets a title from Settings > Advanced > Title Format once you type in it.
 // $date$ and $time$ come from when the note was made, so they don't change; $headline$ follows the
 // first line until you type a title yourself. Locked notes never use their first line, since titles
@@ -3099,7 +3823,7 @@ function applyAutoTitle(n, text) {
   if (n.daily || n.period || n.deletedAt || (n.title && !n.autoTitle) || !text.replace(/\u200b/g, '').trim()) return;
   const t = autoTitle(n, text); if (!t || t === n.title) return;
   n.title = t; n.autoTitle = true;
-  if (sel === n.id) $('#title').value = t;
+  if (sel === n.id) { $('#title').value = t; fitTitle(); }
   renderCrumb(); relinkTitles(n); renderTabs();
 }
 // A background flush and a note switch can arrive during an encrypted save.
@@ -3126,11 +3850,30 @@ async function commitBody() {
   applyAutoTitle(n, text);
   touch(n); renderFoot();
 }
-$('#title').addEventListener('input', e => { const n = items.get(sel); if (!n || n.deletedAt) return; if (!n.locked && Date.now() - (n.updatedAt || 0) > VERSION_GAP) snapshot(n); n.title = e.target.value; delete n.autoTitle; touch(n); renderCrumb(); relinkTitles(n); clearTimeout(blT); blT = setTimeout(renderBacklinks, 700); });
+function fitTitle() {
+  const field = $('#title');
+  if (!field.clientWidth) return;
+  field.style.height = 'auto';
+  field.style.height = field.scrollHeight + 'px';
+}
+let titleWidth;
+new ResizeObserver(([entry]) => {
+  if (entry.contentRect.width !== titleWidth) {
+    titleWidth = entry.contentRect.width;
+    fitTitle();
+  }
+}).observe($('#title'));
+$('#title').addEventListener('input', e => {
+  if (/[\r\n]/.test(e.target.value)) e.target.value = e.target.value.replace(/[\r\n]+/g, ' ');
+  fitTitle();
+  const n = items.get(sel); if (!n || n.deletedAt) return; if (!n.locked && Date.now() - (n.updatedAt || 0) > VERSION_GAP) snapshot(n); n.title = e.target.value; delete n.autoTitle; touch(n); renderCrumb(); renderTabs(); relinkTitles(n); clearTimeout(blT); blT = setTimeout(renderBacklinks, 700); });
 let blT = null;
-$('#title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); body.focus(); } });
+$('#title').addEventListener('beforeinput', e => {
+  if (!e.isComposing && ['insertLineBreak', 'insertParagraph'].includes(e.inputType)) { e.preventDefault(); body.focus(); }
+});
+$('#title').addEventListener('keydown', e => { if (!e.isComposing && e.key === 'Enter') { e.preventDefault(); body.focus(); } });
 
-function setSaving(on) { const el = $('#savestate'); if (!el) return; if (saveFails && on !== 'failed' && dirty.size) on = 'failed'; el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : savedText(); el.classList.toggle('unsaved', on === 'failed'); }
+function setSaving(on) { if (on) paintSync(latestSync); else void refreshSyncBadge(); const el = $('#savestate'); if (!el) return; if (saveFails && on !== 'failed' && dirty.size) on = 'failed'; el.textContent = on === 'failed' ? 'Not saved' : on ? 'Saving…' : savedText(); el.classList.toggle('unsaved', on === 'failed'); }
 // Under a note: Saved. On an iPhone, where the sidebar is out of sight, also whether it has gone on to iCloud.
 const savedText = () => !PHONE ? 'Saved' : cloudCalm ? $('#cloudNotice').textContent : /^(Offline|Sync paused)$/.test($('#cloudNotice').textContent) ? 'Saved · ' + $('#cloudNotice').textContent : 'Saved';
 function renderCrumb() {
@@ -3172,15 +3915,77 @@ function renderEditorIcons() {
     ? `<button class="pill" data-act="restore">${ic('restore', 'currentColor', 13)}Restore</button><button class="pill" data-act="purge" style="color:var(--red)">Delete Forever</button>`
     : ib('notebook', ic('folder'), 'Notebooks') + ib('color', n.color ? `<span class="dot" style="background:${colorHex(n.color)};width:13px;height:13px"></span>` : ic('palette'), 'Color') + ib('remind', ic('bell'), 'Remind Me') + ib('fav', ic('star', n.favorite ? 'var(--yellow)' : 'currentColor', 16, n.favorite), n.favorite ? 'Remove from Shortcuts' : 'Add to Shortcuts', n.favorite) + ib('lock', ic(n.locked ? (vaultC ? 'unlock' : 'lock') : 'lock', n.locked ? 'var(--blue)' : 'currentColor'), n.locked ? 'Locked Note Options' : 'Lock in Vault', n.locked) + ib('tpl', ic('tpl'), 'Insert Template') + ib('share', ic('share'), 'Send a Copy') + ib('more', ic('more'), 'More');
 }
+// Personal builds only. Display on demand, never save metrics with journal records.
+const garminBridge = () => window.webkit?.messageHandlers?.folioGarmin;
+const garminCall = (op, date = '') => garminBridge().postMessage({op, date, library:settings().id});
+async function setupGarmin(button, status) {
+  if (!button) return;
+  let connected;
+  const update = message => {
+    status.textContent = message || (connected ? 'Connected on this device. Open a daily note and tap Garmin.' : 'Personal API · This device only');
+    button.disabled = false;
+    button.textContent = connected ? 'Disconnect' : 'Connect';
+  };
+  try { connected = await garminCall('status'); update(); }
+  catch { button.textContent = 'Unavailable'; return; }
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      const result = await garminCall(connected ? 'disconnect' : 'connect');
+      if (result?.error) return update({
+        format:'Paste only the personal API key, without a prefix or spaces.',
+        auth:'Garmin rejected the key. Check that it is current and complete.',
+        limit:'Garmin request limit reached. Try again later.',
+        response:'Garmin returned an unexpected sign-in response.',
+        network:'Could not reach Garmin. Check your connection and retry.',
+        storage:'Garmin accepted the key, but Keychain could not save it. Unlock Keychain and retry.'
+      }[result.error] || 'Garmin could not complete sign-in. Try again later.');
+      connected = result === true;
+      if (cipher && items.get(sel)) renderMeta();
+      update();
+    } catch {
+      update(connected ? 'Could not remove the Garmin key.' : 'Could not open the Garmin connection. Try again.');
+    }
+  };
+}
+async function showGarmin(button, date) {
+  const session = cipher;
+  button.disabled = true;
+  button.textContent = 'Loading Garmin…';
+  try {
+    const data = await garminCall('day',date);
+    if (!button.isConnected || !cipher || session !== cipher) return;
+    if (data.error) return toast(data.error === 'limit' ? 'Garmin request limit reached. Try again later.' : 'Reconnect Garmin in Settings → Data.');
+    const lines = [];
+    for (const label of ['Sleep','Sleep score','Body Battery at wake','Resting heart rate','Overnight HRV','Average stress','Steps','Workouts']) {
+      const value = data.metrics[label];
+      if (!Number.isSafeInteger(value) || value < 0) continue;
+      const units = {'Resting heart rate':' bpm','Overnight HRV':' ms'};
+      const formatted = label === 'Sleep' ? Math.floor(value/3600)+'h '+Math.floor(value/60%60)+'m' : value.toLocaleString()+(units[label] || '');
+      lines.push('<div><dt>'+esc(label)+'</dt><dd>'+esc(formatted)+'</dd></div>');
+    }
+    const [year, month, day] = date.split('-');
+    dialog({title:'Garmin · '+[month,day,year].join('-'),html:lines.length ? '<dl class="garminStats">'+lines.join('')+'</dl>' : '',text:data.partial ? 'Some metrics could not be loaded.' : lines.length ? '' : 'No Garmin data for this day.',ok:'Done',cancel:null});
+  } catch {
+    if (button.isConnected && cipher === session) toast('Could not load Garmin data. Try again later.');
+  } finally { button.disabled = false; button.textContent = 'Garmin'; }
+}
 function renderMeta() {
   const n = items.get(sel); if (!n) return;
   const ro = !!n.deletedAt;
   // The notebook shows in the bar above the note, so only tags and reminders go under the title.
   let h = '';
   h += n.tags.map(id => items.get(id)).filter(Boolean).map(t => `<span class="chip"><span class="cn">#${esc(t.title)}</span>${ro ? '' : `<button data-rmtag="${esc(t.id)}" aria-label="Remove tag ${esc(t.title)}">${ic('x', 'currentColor', 12)}</button>`}</span>`).join('');
-  all('reminder').filter(r => r.noteId === n.id && !r.done).forEach(r => { h += `<span class="chip" style="color:var(--red)">${ic('bell', 'currentColor', 12)}${esc(whenLabel(r.at))}</span>`; });
+  for (const r of all('reminder')) if (r.noteId === n.id && !r.done) h += reminderTime(r, true);
   if (!ro) h += `<input id="tagin" list="taglist" placeholder="+ Add tag" aria-label="Add tag">`;
-  $('#meta').innerHTML = h; renderSyncBar();
+  $('#meta').innerHTML = h; renderCycleLog(); renderSyncBar();
+  if (garminBridge() && cipher && !ro && !n.locked && /^\d{4}-\d{2}-\d{2}$/.test(n.daily) && n.daily <= dayKey(new Date())) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = 'Garmin'; b.style.display = "none";
+    b.onclick = () => showGarmin(b,n.daily);
+    $('#meta').prepend(b);
+    garminCall('status').then(connected => { if (connected) b.style.display = ""; }).catch(() => b.remove());
+  }
   $('#taglist').innerHTML = all('tag').map(t => `<option value="${esc(t.title)}">`).join('');
   const ti = $('#tagin');
   if (ti) ti.addEventListener('keydown', e => {
@@ -3189,6 +3994,12 @@ function renderMeta() {
   });
 }
 $('#meta').addEventListener('click', e => {
+  const chip = e.target.closest('[data-reminder]');
+  if (chip) {
+    const reminder = items.get(chip.dataset.reminder);
+    if (reminder?.noteId === sel) editReminder(reminder);
+    return;
+  }
   const n = items.get(sel); const b = e.target.closest('[data-rmtag]');
   if (b) { n.tags = n.tags.filter(x => x !== b.dataset.rmtag); touch(n); renderMeta(); renderSide(); }
 });
@@ -3197,13 +4008,18 @@ function renderEditor() {
   if (shownNote !== sel) { shownNote = sel; void sendEdits(); }
   renderTabs();
   const n = sel && items.get(sel);
+  closeSlash();
+  focusButton.hidden = PHONE || !n || !!n.deletedAt || !!(n.locked && !(openLocked?.id === n.id && vaultC));
+  if (focusButton.hidden && $('#app').classList.contains('writing')) writingMode(false);
   renderPeriodBar(n);
+  renderJournal(true);
   $('#edempty').classList.toggle('hidden', !!n); $('#edmain').classList.toggle('hidden', !n);
   $('#edbar .vsep').classList.toggle('hidden', !n);
   if (!n) { loadedId = null; $('#crumb').innerHTML = ''; $('#edicons').innerHTML = ''; $('#app').classList.remove('editing'); return; }
   const ro = !!n.deletedAt || !!(n.locked && openLocked?.id === n.id && openLocked.readOnly);
   $('#title').value = n.title; $('#title').readOnly = ro;
   $('#title').placeholder = (!n.daily && !n.period && autoTitle(n, '')) || 'Title';
+  fitTitle();
   renderCrumb(); renderEditorIcons(); renderMeta();
   const ln = $('#lockednote'), content = $('#edcontent');
   if (n.locked && !(openLocked?.id === n.id && vaultC)) {
@@ -4190,7 +5006,8 @@ async function recoverLibrary() {
   cloudWorking = true;
   const fields = $('#lockfields');
   fields.inert = true;
-  $('#lockmsg').textContent = 'Checking iCloud…';
+  $('#lockmsg').textContent = '';
+  busy(true, 'Checking iCloud…');
   let c, handed = false;
   try {
     const response = await cloudCall('cloudRestore');
@@ -4233,7 +5050,7 @@ async function recoverLibrary() {
     if (keyring) showLock('device');
     const why = String(e.message || e);
     $('#lockmsg').textContent = /^(iCloud is still updating|Library is changing)/.test(why) ? 'Your notes changed on another device while they were loading. Choose Get Started again. It will be quicker this time.' : why;
-  } finally { fields.inert = false; if (!handed) cloudWorking = false; }
+  } finally { busy(false); fields.inert = false; if (!handed) cloudWorking = false; }
 }
 
 async function cloudBackup() {
@@ -4309,6 +5126,8 @@ function syncLine(st) {
   if (!st?.on) return 'Keep your notes the same on your Mac and iPhone. Notes stay encrypted in iCloud.';
   if (st.error) return `Couldn't sync: ${st.error}`;
   const when = st.last ? (Date.now() - st.last < 60000 ? 'just now' : rel(st.last).toLowerCase()) : '';
+  if (st.cloudEnabled) return (st.busy ? 'Syncing…' : when ? `Last synced ${when}` : 'Waiting for first sync') +
+    (st.skipped ? '. ' + skippedLine(st.skipped) : '');
   return `On, in ${st.folder}${when ? `. Last synced ${when}` : ''}${st.skipped ? `. ${skippedLine(st.skipped)}` : ''}`;
 }
 const skippedLine = k => `${k === 1 ? '1 note' : `${k} notes`} in the sync folder couldn’t be read, so ${k === 1 ? 'it isn’t' : 'they aren’t'} syncing. Update Alcove on your other devices, or turn sync off and on again.`;
@@ -4633,13 +5452,15 @@ async function openSettings(pane) {
     ${line('Template', 'The note each new one starts from. Choose None for a blank page.', opt('s_pt_' + p, c.template || '', tplOpts))}
     </div>`;
   };
+  const ouraState = ouraBridge() ? await ouraCall('status').catch(() => 'unavailable') : 'unavailable';
+  if (!cipher || settings() !== s) return;
   const look = s.theme || 'folio', mode = s.mode || 'system';
   const panes = [
     ['general', 'General', 'gear', `
   ${line('Homepage', 'Where Alcove opens after you unlock it', opt('s_home', settings().homepage || 'notes', [['notes', 'Notes'], ['daily', 'Daily Notes'], ['favorites', 'Favorites'], ...nbList.map(([v, l]) => [v, l])]))}
   ${line('Open on Start', 'The note Alcove opens for you, ready to type', opt('s_start', s.startOpen || 'daily', START_OPTS))}
   ${line('Note to Open', 'Search for the note Alcove opens', `<button type="button" class="btn npbtn" id="s_startfile">${esc(items.get(s.startFile)?.title || (s.startFile && items.get(s.startFile) ? 'Untitled' : 'No note chosen'))}</button>`, (s.startOpen || 'daily') === 'file' ? ' id="s_startfrow"' : ' id="s_startfrow" hidden')}
-  ${line('Only the First Time Each Day', 'On: the first time you open Alcove each day. Later that day Alcove goes back to the note you had open. Off: every time you open or unlock Alcove, or come back to it after 10 minutes away.', sw('s_startonce', s.startOnce === true, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
+  ${line('Only the First Time Each Day', 'After the first launch each day, return to your last note. Turn this off to use your start setting on every unlock or after 10 minutes away.', sw('s_startonce', s.startOnce === true, 'Only the first time each day'), (s.startOpen || 'daily') === 'home' ? ' id="s_startorow" hidden' : ' id="s_startorow"')}
   ${line('Default Notebook', 'New notes made outside a notebook go here', opt('s_defnb', defaultNb() || '', [['', 'None'], ...nbList]))}
   ${upd ? `${line('Updates', `<span id="s_updnote">${upd.ready ? `Version ${upd.ready} is ready.` : `You have version ${upd.version}.`}</span>`, upd.ready ? '<button type="button" class="btn" id="s_upd" data-ready>Reload Now</button>' : '<button type="button" class="btn" id="s_upd">Check Now</button>')}
   ${line('Check Automatically', 'Looks for a new version every few hours. GitHub only sees that a copy of Alcove checked, never your notes.', sw('s_updauto', !!upd.auto, 'Check for updates automatically'))}` : ''}`],
@@ -4653,15 +5474,16 @@ async function openSettings(pane) {
   ${line('Text Size', 'Headings grow and shrink with it', opt('s_nsize', s.noteSize || 'default', Object.entries(NOTE_SIZES).map(([v, [l]]) => [v, l])))}
   ${line('Line Spacing', 'Room between lines of text', opt('s_nlead', s.noteLeading || 'default', Object.entries(NOTE_LEADING).map(([v, [l]]) => [v, l])))}
   ${PHONE ? '' : line('Line Width', 'How wide a note can get on a big window', opt('s_nwidth', s.noteWidth || 'default', Object.entries(NOTE_WIDTHS).map(([v, [l]]) => [v, l])))}`],
-    ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose which buttons show above your notes.</p>
+    ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose tools for the toolbar. The rest are in More (•••).</p>
   <div class="phead"><span>Buttons</span><button type="button" class="btn" id="s_tbreset">Reset</button></div><div class="pbody" id="s_tblist"></div>
-  <p class="pintro">Drag a button to move it, or use its arrows.</p>`],
+  <p class="pintro">${PHONE ? 'Use the arrows to reorder tools.' : 'Drag a button to move it, or use its arrows.'}</p>`],
     ['daily', 'Daily Notes', 'cal', `<p class="pintro">Open these from the calendar: a day, the week number, the month name, the year or the quarter label. They live together in the Daily Notes notebook at the top of your notebooks.</p>
   <div class="phead"><span>Daily</span></div><div class="pbody">
   ${line('Date Format', 'Choose how daily notes are named', opt('s_df', isPreset ? fmt : 'custom', [...DATE_PRESETS.map(p => [p, esc(`${p}  ·  ${dailyTitle(tk, p)}`)]), ['custom', 'Custom']]))}
   ${line('Custom Format', `${esc(TOK)}<br>Your current format looks like this: <b class="prev" id="s_cfprev">${esc(dailyTitle(tk, fmt))}</b>`, `<input class="field sm" id="s_cf" value="${esc(fmt)}" spellcheck="false" aria-label="Custom date format">`, ` id="s_cfline"${isPreset ? ' hidden' : ''}`)}
   ${line('New Note Location', 'New daily notes are placed in this notebook', opt('s_dnb', s.dailyNb || '', nbOpts))}
-  ${line('Template', 'The note each new one starts from. Choose None for a blank page.', opt('s_tpl', ds('dailyTemplate'), tplOpts))}</div>
+  ${line('Template', 'The note each new one starts from. Choose None for a blank page.', opt('s_tpl', ds('dailyTemplate'), tplOpts))}
+  </div>
   ${Object.keys(PERIODS).map(perSec).join('')}`],
     ['calendar', 'Calendar', 'cal', `
   ${line('Start Week On', 'Choose the first day of the week. Locale Default follows your language for dates.', opt('s_ws', ds('weekStart'), [['locale', `Locale Default (${esc(wsName(localeWeekStart(calLocale())))})`], ...[0, 1, 2, 3, 4, 5, 6].map(i => [String(i), esc(wsName(i))])]))}
@@ -4677,7 +5499,7 @@ async function openSettings(pane) {
     ['templates', 'Templates', 'tpl', `
   ${line('Template Notebook', 'Notes in this notebook are offered as templates', opt('s_tnb', templatesNb() || '', [['', 'Any Note'], ...all('notebook').sort(byTitle).map(n => [n.id, esc(n.title)])]))}
   ${line('Starter Templates', 'Add back any of the starter templates you deleted', '<button type="button" class="btn" id="s_tadd">Add</button>')}
-  <div class="vars"><b>Variables you can use in a template</b><code>{{title}}</code> the note's title<br><code>{{date}}</code> the note's date, or today, in your daily note format<br><code>{{date:YYYY-MM-DD}}</code> the date in any format<br><code>{{time}}</code> the time now, or <code>{{time:HH:mm}}</code><br><code>{{weekstart:MMM D}}</code> and <code>{{weekend:MMM D}}</code> the first and last day of the week<br><code>{{monday:MMM D}}</code> any day of the note's week</div>`],
+  <div class="vars"><b>Variables you can use in a template</b><code>{{title}}</code> the note's title<br><code>{{date}}</code> the note's date, or today, in your daily note format<br><code>{{date:YYYY-MM-DD}}</code> the date in any format<br><code>{{noteworthy}}</code> U.S. holidays and observances, plus seasonal events (2025–2035)<br><code>{{time}}</code> the time now, or <code>{{time:HH:mm}}</code><br><code>{{weekstart:MMM D}}</code> and <code>{{weekend:MMM D}}</code> the first and last day of the week<br><code>{{monday:MMM D}}</code> any day of the note's week</div>`],
     ['security', 'Security', 'shield', `
   ${dev.available ? line('Unlock Alcove With', 'What Alcove asks for before it shows your notes', opt('s_open', openMode, openOpts)) : ''}
   ${openMode === 'none' ? '' : line('Lock Alcove After', openMode === 'password' ? 'You type your password again after this' : `Then it asks for ${presenceWord()} again`, opt('s_al', s.autolock, [[1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [0, 'Never']]))}
@@ -4696,6 +5518,10 @@ async function openSettings(pane) {
   ${line('Markdown ZIP', 'Unencrypted notes and files, excluding vault notes', '<button type="button" class="btn" id="s_md">Export</button>')}
   ${line('Import Notes', 'From Day One, Journey, Diarium, Daylio, Evernote, Google Keep, Bear, Obsidian, Notesnook and more', '<button type="button" class="btn" id="s_nn">Import</button>')}
   ${line('Storage', store.native ? `Encrypted records in one database file on this ${DEV}` : store.persistent ? 'Encrypted records in this browser (IndexedDB)' : 'Memory only. Notes vanish on reload.', store.native && !PHONE ? '<button type="button" class="btn" id="s_reveal">Show in Finder</button>' : '')}
+  <h3>Integrations</h3>
+  ${garminBridge() ? line('Garmin', '<span id="garminStatus" role="status">Personal API · This device only</span>', '<button type="button" class="btn" id="s_garmin" disabled>Checking…</button>') : ''}
+  ${line('Oura', '<span id="ouraStatus">Sleep, readiness and activity</span>', '<button type="button" class="btn" id="s_oura"></button>')}
+  ${line('Cycle Tracking', 'This device only', sw('s_cycle', cycleEnabled, 'Cycle Tracking'))}
   <h3>Danger Zone</h3>
   ${line('Erase Everything', store.native ? `Deletes all Alcove data on this ${DEV}` : 'Deletes all Alcove data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`],
     ['advanced', 'Advanced', 'more', `<p class="pintro">Extra controls for dates, new note titles and the sidebar. Alcove works fine if you leave these as they are.</p>
@@ -4712,11 +5538,16 @@ async function openSettings(pane) {
   <div class="phead"><span>Sidebar</span></div>
   ${line('Default Sidebar View', 'The sidebar view Alcove opens on', opt('s_deftab', s.defaultTab || 'last', [['last', 'Last Used'], ['home', 'Home'], ['notebooks', 'Notebooks'], ['tags', 'Tags and Colors']]))}`],
   ];
-  const html = `<div class="setwrap"><nav class="setnav" role="tablist" aria-label="Settings sections">${panes.map(([id, label, icon]) => `<button type="button" role="tab" data-pane="${id}" aria-selected="${id === pane}" class="${id === pane ? 'on' : ''}">${ic(icon, 'currentColor', 14)}<span>${label}</span></button>`).join('')}</nav>
-  <div class="set"><button type="button" class="setback" aria-label="Back to Settings">${ic('back', 'currentColor', 16)}<span>Settings</span></button>${panes.map(([id, label, , h]) => `<section data-pane="${id}"${id === pane ? '' : ' hidden'}><h4>${label}</h4>${h}</section>`).join('')}</div></div>`;
+  const html = `<div class="paneTitle"><button type="button" class="setback" aria-label="Back to Settings">${ic('back','currentColor',21)}</button><strong></strong></div><div class="setwrap"><nav class="setnav" role="tablist" aria-label="Settings sections">${panes.map(([id, label, icon]) => `<button type="button" role="tab" data-pane="${id}" aria-selected="${id === pane}" class="${id === pane ? 'on' : ''}">${ic(icon, 'currentColor', 14)}<span>${label}</span></button>`).join('')}</nav>
+  <div class="set">${panes.map(([id, label, , h]) => `<section data-pane="${id}"${id === pane ? '' : ' hidden'}><h4>${label}</h4>${h}</section>`).join('')}</div></div>`;
   dialog({ title: 'Settings', html, ok: null, cancel: 'Done', wide: 'wide xwide setdlg', onOpen: f => {
-    const place = () => { setPlace = { pane: f.querySelector('.setnav .on')?.dataset.pane || 'general', inpane: f.classList.contains('inpane') }; };
+    const place = () => {
+      const selected = f.querySelector('.setnav .on');
+      f.querySelector('.paneTitle strong').textContent = selected?.textContent || 'Settings';
+      setPlace = { pane: selected?.dataset.pane || 'general', inpane: f.classList.contains('inpane') };
+    };
     const $f = x => f.querySelector(x);
+    void setupGarmin($f('#s_garmin'), $f('#garminStatus'));
     const openPane = b => {
       f.querySelectorAll('.setnav [data-pane]').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-selected', on); });
       f.querySelectorAll('section[data-pane]').forEach(x => { x.hidden = x.dataset.pane !== b.dataset.pane; });
@@ -4733,7 +5564,7 @@ async function openSettings(pane) {
     place();
     const back = () => { f.classList.remove('inpane'); $f('.setnav').scrollTop = 0; place(); };
     $f('.setback').onclick = back;
-    if (PHONE) quickTap(f.querySelector('.set'), '.setback', back);
+    if (PHONE) quickTap(f.querySelector('.paneTitle'), '.setback', back);
     // general
     $f('#s_home').onchange = e => { s.homepage = e.target.value === 'notes' ? '' : e.target.value; save(s); renderSide(); };
     $f('#s_defnb').onchange = e => { s.defaultNb = e.target.value; save(s); renderSide(); };
@@ -4800,6 +5631,41 @@ async function openSettings(pane) {
     $f('#s_cf').oninput = e => { $f('#s_cfprev').textContent = e.target.value.trim() ? dailyTitle(tk, e.target.value) : '—'; };
     $f('#s_cf').onchange = e => setFmt(e.target.value);
     $f('#s_dnb').onchange = e => { s.dailyNb = e.target.value; save(s); renderSide(); };
+    const cycleToggle = $f('#s_cycle');
+    cycleToggle.onchange = async () => {
+      cycleToggle.disabled = true;
+      if (!await setCycleEnabled(cycleToggle.checked) && cipher) toast('Could not save Cycle Tracking settings.');
+      cycleToggle.checked = cycleEnabled;
+      cycleToggle.disabled = false;
+    };
+    const ouraButton = $f('#s_oura'), status = $f('#ouraStatus');
+    let connected = ouraState === 'connected';
+    function updateOura() {
+      ouraButton.textContent = connected ? 'Disconnect' : s.ouraEnabled ? 'Reconnect' : 'Connect';
+      if (ouraState === 'unavailable') {
+        ouraButton.disabled = true; ouraButton.textContent = 'Setup pending';
+        status.textContent = 'Requires a configured Mac or iPhone app.';
+      } else status.textContent = connected ? 'Connected on this device' : 'Sleep, readiness and activity';
+    }
+    updateOura();
+    ouraButton.onclick = async () => {
+      const session = cipher;
+      const confirm = await dialog(connected ?
+        {title:'Disconnect Oura?', text:'Remove access from this device and clear the displayed summaries.',ok:'Disconnect'} :
+        {title:'Connect Oura?',text:'Read daily sleep, readiness and activity on this device. Summaries stay in memory until you lock Alcove or disconnect in Settings → Data. Period logs stay separate and are never sent to Oura.',ok:'Continue'});
+      if (!confirm || session !== cipher) return;
+      ouraButton.disabled = true;
+      try {
+        ++ouraEpoch;
+        await ouraCall(connected ? 'disconnect' : 'connect');
+        if (session !== cipher) return;
+        connected = !connected;
+        ouraDays.clear();
+        s.ouraEnabled = connected; save(s);
+        updateOura(); renderJournal(connected);
+      } catch { status.textContent = 'Connection unchanged. Check Oura or try again.'; }
+      finally { ouraButton.disabled = false; }
+    };
     $f('#s_tpl').onchange = e => { s.dailyTemplate = e.target.value; save(s); };
     // periodic
     for (const p of Object.keys(PERIODS)) {
@@ -6442,13 +7308,66 @@ $('#sidesearch').onclick = async () => {
   app.classList.remove('sideopen'); if (PHONE) app.classList.remove('editing');
   $('#q').focus(); $('#q').select();
 };
+const badge = $('#syncBadge');
+let statusVersion = 0, latestSync;
+function paintSync(st) {
+  badge.hidden = !syncH();
+  if (badge.hidden) return;
+  let state = 'idle', label = 'Waiting for first sync';
+  if (saveFails) { state = 'warning'; label = 'Changes not saved'; }
+  else if (!st) { state = 'warning'; label = 'Sync status unavailable'; }
+  else if (st.cloudPending) label = 'Waiting for iCloud setup';
+  else if (!st.on && !st.cloudEnabled) label = 'On this device only';
+  else if (!navigator.onLine) { state = 'offline'; label = 'Offline'; }
+  else if (!st.on || st.error || st.skipped) { state = 'warning'; label = 'Sync needs attention'; }
+  else if (flushing || dirty.size || bodyTimer || pendingSeal || st.queued || st.busy) {
+    state = 'busy'; label = st.busy ? 'Syncing…' : 'Waiting to sync';
+  } else if (st.last) { state = 'done'; label = 'Synced to folder'; }
+  badge.title = label;
+  badge.setAttribute('aria-label', label);
+  if (badge.dataset.state === state) return;
+  badge.dataset.state = state;
+  badge.innerHTML = ic('cloud' + state, 'currentColor', PHONE ? 20 : 17);
+}
+async function refreshSyncBadge() {
+  if (!cipher || !syncH() || document.hidden) return;
+  const version = ++statusVersion;
+  const st = await syncStatus();
+  if (cipher && version === statusVersion) paintSync(latestSync = st);
+}
+window.folioSyncStatusChanged = refreshSyncBadge;
+for (const event of ['online', 'offline', 'focus', 'visibilitychange']) addEventListener(event, refreshSyncBadge);
+badge.onclick = async () => {
+  await refreshSyncBadge();
+  if (!cipher) return;
+  const st = latestSync;
+  const detail = st?.on ? syncLine(st) : st?.cloudEnabled ? syncLine(st) : '';
+  const when = st?.last ? 'Last folder sync: ' + new Date(st.last).toLocaleString() + '.' : '';
+  const delivery = st?.cloudEnabled ? 'iCloud Drive handles delivery to your other devices. Alcove can’t confirm when they receive changes.' : '';
+  if (await dialog({ title: badge.title, text: [st?.error || st?.skipped || !st?.on ? detail : '', when, delivery].filter(Boolean).join(' '), ok: 'Data Settings', cancel: 'Close' })) openSettings('data');
+};
+
+const focusButton = $('#writingFocus');
+function writingMode(on) {
+  if (PHONE) return;
+  $('#app').classList.toggle('writing', on);
+  focusButton.innerHTML = ic(on ? 'contract' : 'expand', 'currentColor', 16);
+  focusButton.title = on ? 'Exit writing focus' : 'Writing focus';
+  focusButton.setAttribute('aria-label', focusButton.title);
+  focusButton.setAttribute('aria-pressed', String(on));
+  requestAnimationFrame(fitTitle);
+}
+focusButton.onmousedown = e => e.preventDefault();
+focusButton.onclick = () => writingMode(!$('#app').classList.contains('writing'));
+writingMode(false);
+
 $('#calbtn').innerHTML = ic('cal', 'currentColor', 16); $('#calclose').innerHTML = ic('sidebarR', 'currentColor', 15);
 $('#calbtn').onclick = () => setCal(!$('#app').classList.contains('calopen')); $('#calclose').onclick = () => setCal(false);
 $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
 $('#menu').innerHTML = ic('menu', 'currentColor', 18); $('#back').innerHTML = ic('back', 'currentColor', 18); $('#searchico').innerHTML = ic('search', 'currentColor', 15);
 $('#setbtn').onclick = () => { $('#app').classList.remove('sideopen'); openSettings(); };
 $('#menu').onclick = () => $('#app').classList.toggle('sideopen');
-$('#back').onclick = async () => { if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); void sendEdits(); };
+$('#back').onclick = async () => { if ($('#app').classList.contains('writing')) return writingMode(false); if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); void sendEdits(); };
 // What Option and a letter type on a US Mac keyboard. When Option and a letter type something else (an @ on a German
 // keyboard, ł on a Polish one), the person is typing, so in a text field the Option shortcuts stand aside.
 const US_OPTION = { KeyP: 'π', KeyO: 'ø', KeyN: 'Dead', KeyL: '¬', KeyD: '∂', KeyT: '†', KeyW: '∑', KeyC: 'ç', KeyF: 'ƒ' };
@@ -6466,7 +7385,11 @@ addEventListener('keydown', e => {
   if ((mod && !e.shiftKey && k === 'o') || (e.altKey && code === 'KeyO')) { e.preventDefault(); return openPalette('notes'); }
   if (pal) return;
   if (mod && e.key === ',') { e.preventDefault(); return openSettings(); }
-  if (e.key === 'Escape') { closePop(); closeLinkPick(null); stopPicking(); }
+  if (e.key === 'Escape') {
+    if (!popEl && !linkPick && $('#app').classList.contains('writing')) writingMode(false);
+    else if (!PHONE && !popEl && !linkPick && !e.isComposing && document.activeElement === body) body.blur();
+    closePop(); closeLinkPick(null); stopPicking();
+  }
   if ((e.altKey && code === 'KeyN') || (mod && !e.shiftKey && k === 'n')) { e.preventDefault(); newNote(); }
   else if ((e.altKey && code === 'KeyL') || (mod && k === 'l')) { e.preventDefault(); lock(); }
   else if (e.altKey && code === 'KeyD') { e.preventDefault(); openDaily(dayKey(new Date())); }
@@ -6658,7 +7581,7 @@ function phoneBars() {
 function phoneList() {
   const k = view.kind, fab = $('#tools #newnote, #tools #newrem, #tools #openshared');
   $('#phoneCalendar').classList.toggle('hidden', k === 'notebook');
-  $('#fabnew').hidden = !fab;
+  $('#fabnew').hidden = !fab || !!$('#listbody .listPrompt');
   $('#fabnew').setAttribute('aria-label', k === 'daily' ? 'Today' : k === 'reminders' ? 'New reminder' : 'New note');
   const icon = VIEWS[k]?.icon || (k === 'notebook' ? 'folder' : k === 'tag' ? 'hash' : null);
   $('#phico').innerHTML = k === 'color' ? `<span class="dot" style="background:${colorHex(view.id)};width:16px;height:16px"></span>` : icon ? ic(icon, 'currentColor', 22) : '';

@@ -5,6 +5,8 @@
 	};
 	objectVersion = 56;
 	objects = {
+        A7110C0E1010101010101040 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Alcove/Garmin.swift; sourceTree = SOURCE_ROOT; };
+        A7110C0E1010101010101041 = { isa = PBXBuildFile; fileRef = A7110C0E1010101010101040; };
 		A7110C0E1010101010101010 = {
 			isa = PBXFileReference;
 			lastKnownFileType = text.xml;
@@ -76,6 +78,17 @@
 			isa = PBXBuildFile;
 			fileRef = D45C6A2AF1AEF1C9617AF88B;
 		};
+		A1C0F7E7C4E202AB00000001 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Oura.swift;
+			sourceTree = "<group>";
+		};
+		A1C0F7E7C4E202AB00000002 = {
+			isa = PBXBuildFile;
+			fileRef = A1C0F7E7C4E202AB00000001;
+		};
+
 		A1C0F7E7C4E202AA00000001 = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
@@ -142,6 +155,7 @@
 		3A963617F0F4CF42825D8829 = {
 			isa = PBXGroup;
 			children = (
+				A7110C0E1010101010101040,
 				36056DE0BA9F49FD3700B378,
 				2531EA4BA25731D150841B31,
 				28E6AF6BDC0461B8EB7622D8,
@@ -157,6 +171,7 @@
 		7A8EF533D47218515255DAF4 = {
 			isa = PBXGroup;
 			children = (
+				A1C0F7E7C4E202AB00000001,
 				A1C0F7E7C4E202AA00000001,
 				4FB4AAB4DC5CD04DAE91ED07,
 				DE719CE803CA7C96DD542AAA,
@@ -188,12 +203,14 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A7110C0E1010101010101041,
 				B4D86D44E657176A843FB48F,
 				EEBE603E94D6897B935B9815,
 				B80AF731CCDDFDBDE307D812,
 				61308C1FE19B3ECF6C0E8AB0,
 				63D583A4FDBCC77D942A7DEA,
 				94D2257B1EE5472FE7B8C77A,
+				A1C0F7E7C4E202AB00000002,
 				A1C0F7E7C4E202AA00000002,
 				2A66F23BD550CB18E3874E33,
 				19D4BAAA45E28DABC3AA6D7F,
@@ -336,6 +353,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 2.0;
+				OURA_CLIENT_ID = "3be26790-0204-430f-bb56-1446937b7b67";
 				PRODUCT_BUNDLE_IDENTIFIER = com.curtmac.alcove.phone;
 				PRODUCT_NAME = Alcove;
 				SDKROOT = iphoneos;
@@ -370,6 +388,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 2.0;
+				OURA_CLIENT_ID = "3be26790-0204-430f-bb56-1446937b7b67";
 				PRODUCT_BUNDLE_IDENTIFIER = com.curtmac.alcove.phone;
 				PRODUCT_NAME = Alcove;
 				SDKROOT = iphoneos;
