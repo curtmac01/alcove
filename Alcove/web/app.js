@@ -1879,7 +1879,7 @@ function cycleInfo(log, key) {
   if (!last) return {};
   const day = dayDistance(last.start, key) + 1;
   const lengths = past.slice(-7).map((p,i,list) => i ? dayDistance(list[i-1].start,p.start) : 0).slice(1);
-  const result = { day, last, bleeding: key === last.start || (last.end && key <= last.end) };
+  const result = { day, last, bleeding: key === last.start || (last.end && key <= last.end && !last.skipped?.includes(key)) };
   // A missed entry or very uneven spacing makes a short forecast misleading.
   if (lengths.length >= 3 && Math.min(...lengths) > 0 && Math.max(...lengths) - Math.min(...lengths) <= 7) {
     const shift = days => { const date = keyDate(last.start); date.setDate(date.getDate() + days); return dayKey(date); };
@@ -1893,6 +1893,28 @@ function cycleInfo(log, key) {
   }
   if (result.bleeding) result.phase = "Menstrual";
   return result;
+}
+function togglePeriodDay(rows, key, id) {
+  const end = p => p.end || p.start;
+  const inside = rows.find(p => p.start <= key && key <= end(p));
+  const adjacent = (k,n) => { const d = keyDate(k); d.setDate(d.getDate()+n); return dayKey(d); };
+  if (inside) {
+    const rest = rows.filter(p => p !== inside);
+    const skipped = new Set(inside.skipped || []);
+    if (skipped.has(key)) skipped.delete(key); else skipped.add(key);
+    let first = inside.start, last = end(inside);
+    while (skipped.delete(first)) first = adjacent(first,1);
+    while (skipped.delete(last)) last = adjacent(last,-1);
+    if (first > last) return rest;
+    return [...rest,{id:inside.id,start:first,end:first === last ? null : last,skipped:[...skipped]}];
+  }
+  const before = rows.find(p => end(p) === adjacent(key,-1));
+  const after = rows.find(p => p.start === adjacent(key,1));
+  return [...rows.filter(p => p !== before && p !== after),{
+    id:before?.id || after?.id || id, start:before?.start || key,
+    end:after ? end(after) : before ? key : null,
+    skipped:[...(before?.skipped || []), ...(after?.skipped || [])]
+  }];
 }
 function periodError(log, id, start, end, today) {
   if (!journalDate(start) || start > today) return 'Choose a start date on or before today.';
@@ -1966,7 +1988,8 @@ async function editPeriod(key, previous) {
   if (!value || !session || session !== cipher) return;
   if (previous && !localPeriods.includes(previous)) return toast('Entry changed. Reopen to edit.');
   await persistPeriods([...localPeriods.filter(row => row !== previous),
-    {id:previous?.id || C.uid(), start:value.start, end:value.end || null}]);
+    {id:previous?.id || C.uid(), start:value.start, end:value.end || null,
+     skipped:(previous?.skipped || []).filter(k => k > value.start && k < value.end)}]);
 }
 function showCycle(key) {
   const today = dayKey(new Date()), log = localPeriods.slice().sort((a,b) => b.start.localeCompare(a.start));
@@ -1977,17 +2000,24 @@ function showCycle(key) {
   else if (log.length >= 4) hint = 'Timing is uncertain. Only a logged start resets the count.';
   const existing = log.find(p => p.start <= key && key <= (p.end || p.start));
   if (phase) hint = (bleeding ? 'Menstrual phase logged. ' : 'Estimated phase · ' + phase + '. Dates alone cannot confirm ovulation. ') + hint;
-  dialog({title:'Cycle history',text:hint,ok:null,cancel:'Done',
-    html:'<button type="button" class="btn primary" data-log></button><div class="periodHistory"></div><small>Estimates are for journaling only. Do not use for contraception.</small>',
+  const session = cipher;
+  dialog({title:format(key),text:hint,ok:null,cancel:'Done',
+    html:'<button type="button" class="btn primary" data-period-day></button> <button type="button" class="btn" data-log></button><div class="periodHistory"></div><small>Estimates are for journaling only. Do not use for contraception.</small>',
     onOpen:f => {
       const open = p => { f.close(); editPeriod(key,p); };
+      const toggle = f.querySelector('[data-period-day]');
+      toggle.textContent = bleeding ? 'Unmark period day' : 'Mark period day';
+      toggle.onclick = () => {
+        f.close();
+        if (session === cipher) void persistPeriods(togglePeriodDay(localPeriods,key,C.uid()));
+      };
       const add = f.querySelector('[data-log]');
-      add.textContent = existing ? 'Edit this period' : 'Log period';
+      add.textContent = existing ? 'Edit dates' : 'Log a range';
       add.onclick = () => open(existing);
       if (day && last) f.querySelector('h2').textContent = 'Cycle day ' + day + ' · ' + format(key);
       for (const p of log) {
         const row = document.createElement('button'); row.type = 'button';
-        row.textContent = format(p.start) + (p.end ? ' – ' + format(p.end) : '') + '  ›';
+        row.textContent = format(p.start) + (p.end ? ' – ' + format(p.end) : '') + (p.skipped?.length ? ' · ' + (dayDistance(p.start,p.end)+1-p.skipped.length) + ' days logged' : '') + '  ›';
         row.onclick = () => open(p); f.querySelector('.periodHistory').append(row);
       }
     }
@@ -2063,7 +2093,7 @@ function renderCycleLog() {
     (info.phase ? ' · ' + info.phase + (info.bleeding ? '' : ' (est.)') : '') : 'Log';
   button.title = info.day ? 'Log or edit a period' : 'Log period';
   button.setAttribute('aria-label', info.day ? button.textContent + '. Log or edit a period' : 'Log period');
-  button.onclick = () => localPeriods.length ? showCycle(key) : editPeriod(key);
+  button.onclick = () => showCycle(key);
   tag.after(button);
 }
 function renderJournal(auto = false) {
