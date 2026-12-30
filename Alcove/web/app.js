@@ -326,8 +326,12 @@ function toast(msg, action, keep) { // keep: it stays until the caller removes i
 }
 let popEl = null;
 function closePop() { popEl?.remove(); popEl = null; }
+// A second tap on the button that opened a menu closes it, as menus do elsewhere: the tap that closes it isn't also
+// taken as a tap to open it again.
+let popFrom = null, popClosedBy = null, popClosedAt = 0;
 function menu(anchor, entries) {
-  closePop();
+  if (anchor && anchor === popClosedBy && Date.now() - popClosedAt < 800) { popClosedBy = null; return; }
+  closePop(); popFrom = anchor;
   const m = document.createElement('div'); m.className = 'pop'; m.setAttribute('role', 'menu');
   for (const e of entries) {
     if (e === '-') { m.append(document.createElement('hr')); continue; }
@@ -356,7 +360,11 @@ function menu(anchor, entries) {
     m.addEventListener('mousedown', e => e.preventDefault());
   } else m.querySelector('button')?.focus();
 }
-document.addEventListener('pointerdown', e => { if (popEl && !popEl.contains(e.target)) closePop(); }, true);
+document.addEventListener('pointerdown', e => {
+  if (!popEl || popEl.contains(e.target)) return;
+  if (popFrom?.contains?.(e.target)) { popClosedBy = popFrom; popClosedAt = Date.now(); }
+  closePop();
+}, true);
 
 function dialog({ title, text, fields = [], ok = 'OK', cancel = 'Cancel', danger, wide, html, onOpen, stay }) { // stay: only its buttons close it
   return new Promise(resolve => {
@@ -2421,11 +2429,12 @@ const NOTE_FONTS = { system: ['System', ''], serif: ['Serif', 'ui-serif,"New Yor
 const NOTE_SIZES = { small: ['Small', 0.9], default: ['Default', 1], large: ['Large', 1.12], xlarge: ['Extra Large', 1.25] };
 const NOTE_LEADING = { compact: ['Compact', 1.45], default: ['Default', 1.6], relaxed: ['Relaxed', 1.8] };
 const NOTE_WIDTHS = { narrow: ['Narrow', 600], default: ['Default', 720], wide: ['Wide', 900] };
+function noteScale(s = settings()) { return s?.noteScale || NOTE_SIZES[s?.noteSize || 'default']?.[1] || 1; }
 function applyType(s = settings()) {
   const r = document.documentElement.style;
   const set = (k, v) => v === undefined || v === '' ? r.removeProperty(k) : r.setProperty(k, String(v));
   set('--nfont', NOTE_FONTS[s?.noteFont]?.[1]);
-  set('--ns', NOTE_SIZES[s?.noteSize]?.[1]);
+  set('--ns', s?.noteScale || NOTE_SIZES[s?.noteSize]?.[1]);
   set('--nlh', NOTE_LEADING[s?.noteLeading]?.[1]);
   set('--nw', NOTE_WIDTHS[s?.noteWidth] ? NOTE_WIDTHS[s.noteWidth][1] + 'px' : undefined);
 }
@@ -3225,15 +3234,14 @@ function renderTB() {
     else if (!hide.has(x)) out.push(TB_BY.get(x));
   }
   while (out.at(-1) === '|') out.pop();
-  // iPhone: Attach File always comes first, at the far left, then a divider.
+  // iPhone: a set order. Attach File, text styles, lists, headings, text size, link to a note, then any other tools
+  // chosen in Settings > Toolbar, then More. Strikethrough stays behind More.
   if (PHONE) {
-    const i = out.findIndex(t => t !== '|' && t[0] === 'attach'); if (i >= 0) out.splice(i, 1);
-    while (out[0] === '|') out.shift();
-    for (let j = out.length - 1; j > 0; j--) if (out[j] === '|' && out[j - 1] === '|') out.splice(j, 1);
-    while (out.at(-1) === '|') out.pop();
-    out.unshift(TB_BY.get('attach'), '|', 'size', ...(out.length ? ['|'] : []));
-    // Strikethrough stays behind More on iPhone.
-    const k = out.findIndex(t => t !== '|' && t !== 'size' && t[0] === 'strikeThrough'); if (k >= 0) out.splice(k, 1);
+    const fixed = ['attach', '|', 'bold', 'italic', 'underline', '|', 'insertUnorderedList', 'insertOrderedList', 'checklist', '|', 'h1', 'h2', '|', 'size', '|', 'wikilink'];
+    const extra = out.filter(t => t !== '|' && !fixed.includes(t[0]) && t[0] !== 'strikeThrough');
+    out.length = 0;
+    for (const id of fixed) out.push(id === '|' || id === 'size' ? id : TB_BY.get(id));
+    if (extra.length) out.push('|', ...extra);
   }
   // iPhone: the toolbar's tools (Settings > Toolbar) in one row that scrolls sideways, none cut, with More at its end.
   const buttons = out.map(t => t === '|' ? '<span class="sep"></span>' : t === 'size' ? sizeStepper()
@@ -3313,19 +3321,23 @@ document.execCommand('defaultParagraphSeparator', false, 'p');
 toolbar.addEventListener('mousedown', e => e.preventDefault());
 // Text size from the iPhone formatting row: − and + step through Settings > Appearance > Text Size.
 // Plain functions, since renderTB runs once before this part of the file does.
-function sizeSteps() { return Object.keys(NOTE_SIZES); }
-function sizePx() { return Math.round((PHONE ? 15 : 14) * NOTE_SIZES[settings()?.noteSize || 'default'][1]) + 'px'; }
+// The note text's size on this device, in px. The setting is a scale, so the Mac (14px base) and iPhone (15px) follow it.
+function notePx() { return Math.round((PHONE ? 15 : 14) * noteScale()); }
 function sizeStepper() {
-  const SIZE_STEPS = sizeSteps(), i = SIZE_STEPS.indexOf(settings()?.noteSize || 'default');
-  return `<span class="tbsize"><button type="button" data-size="-1" aria-label="Smaller text"${i <= 0 ? ' class="off"' : ''}>${ic('minus', 'currentColor', 18)}</button>`
-    + `<span class="tbsizeval" aria-live="polite">${sizePx()}</span>`
-    + `<button type="button" data-size="1" aria-label="Larger text"${i >= SIZE_STEPS.length - 1 ? ' class="off"' : ''}>${ic('plus', 'currentColor', 18)}</button></span>`;
+  const px = notePx(), SIZE_MIN = 11, SIZE_MAX = 28;
+  return `<span class="tbsize"><button type="button" data-size="-1" aria-label="Smaller text"${px <= SIZE_MIN ? ' class="off"' : ''}>${ic('minus', 'currentColor', 16)}</button>`
+    + `<span class="tbsizeval" aria-live="polite">${px}px</span>`
+    + `<button type="button" data-size="1" aria-label="Larger text"${px >= SIZE_MAX ? ' class="off"' : ''}>${ic('plus', 'currentColor', 16)}</button></span>`;
 }
 function stepSize(d) {
   const st = settings(); if (!st) return;
-  const SIZE_STEPS = sizeSteps(), i = SIZE_STEPS.indexOf(st.noteSize || 'default'), j = Math.max(0, Math.min(SIZE_STEPS.length - 1, i + d));
-  if (j === i) return;
-  st.noteSize = SIZE_STEPS[j] === 'default' ? undefined : SIZE_STEPS[j]; save(st); applyType(st);
+  const SIZE_MIN = 11, SIZE_MAX = 28;
+  const px = Math.max(SIZE_MIN, Math.min(SIZE_MAX, notePx() + d)), base = PHONE ? 15 : 14;
+  if (px === notePx()) return;
+  const preset = Object.entries(NOTE_SIZES).find(([, [, f]]) => Math.round(base * f) === px);
+  if (preset) { st.noteSize = preset[0] === 'default' ? undefined : preset[0]; delete st.noteScale; }
+  else { st.noteScale = px / base; delete st.noteSize; }
+  save(st); applyType(st);
   const box = toolbar.querySelector('.tbsize'); if (box) box.outerHTML = sizeStepper();
 }
 toolbar.addEventListener('click', e => {
@@ -5509,7 +5521,7 @@ async function openSettings(pane) {
   <div class="themes" role="radiogroup" aria-label="Theme">${THEMES.map(([id, name]) => `<button type="button" class="thm${id === look ? ' on' : ''}" data-tp="${id}" role="radio" aria-checked="${id === look}"><span class="tprev"><i class="ts"></i><i class="tl"><b></b><b></b><b></b></i><i class="te"><b></b><b></b></i></span><span class="tn">${name}</span></button>`).join('')}</div></div>
   <div class="phead"><span>Notes</span></div>
   ${line('Font', 'The typeface for your notes', opt('s_nfont', s.noteFont || 'system', Object.entries(NOTE_FONTS).map(([v, [l]]) => [v, l])))}
-  ${line('Text Size', 'Headings grow and shrink with it', opt('s_nsize', s.noteSize || 'default', Object.entries(NOTE_SIZES).map(([v, [l, f]]) => [v, `${l} · ${Math.round((PHONE ? 15 : 14) * f)}px`])))}
+  ${line('Text Size', 'Headings grow and shrink with it', opt('s_nsize', s.noteScale ? 'custom' : s.noteSize || 'default', [...Object.entries(NOTE_SIZES).map(([v, [l, f]]) => [v, `${l} · ${Math.round((PHONE ? 15 : 14) * f)}px`]), ...(s.noteScale ? [['custom', `Custom · ${notePx()}px`]] : [])]))}
   ${line('Line Spacing', 'Room between lines of text', opt('s_nlead', s.noteLeading || 'default', Object.entries(NOTE_LEADING).map(([v, [l]]) => [v, l])))}
   ${PHONE ? '' : line('Line Width', 'How wide a note can get on a big window', opt('s_nwidth', s.noteWidth || 'default', Object.entries(NOTE_WIDTHS).map(([v, [l]]) => [v, l])))}`],
     ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose tools for the toolbar. The rest are in More (•••).</p>
@@ -5618,7 +5630,11 @@ async function openSettings(pane) {
     $f('#s_startonce').onchange = e => { s.startOnce = e.target.checked; save(s); };
     $f('#s_counts').onchange = e => { s.sideCounts = e.target.checked; save(s); renderSide(); };
     for (const [id, key] of [['#s_nfont', 'noteFont'], ['#s_nsize', 'noteSize'], ['#s_nlead', 'noteLeading'], ['#s_nwidth', 'noteWidth']]) {
-      const el = $f(id); if (el) el.onchange = e => { s[key] = e.target.value === 'default' || e.target.value === 'system' ? undefined : e.target.value; save(s); applyType(s); };
+      const el = $f(id); if (el) el.onchange = e => {
+        if (e.target.value === 'custom') return;
+        if (key === 'noteSize') delete s.noteScale;
+        s[key] = e.target.value === 'default' || e.target.value === 'system' ? undefined : e.target.value; save(s); applyType(s); renderTB();
+      };
     }
     $f('#s_deftab').onchange = e => { s.defaultTab = e.target.value; save(s); };
     $f('#s_titlefmt').oninput = e => { s.titleFormat = e.target.value; save(s); $f('#s_titleprev').textContent = autoTitle({ createdAt: Date.now() }, 'First line of the note') || 'Untitled'; const n = sel && items.get(sel); if (n && !n.title) $('#title').placeholder = autoTitle(n, '') || 'Title'; };
