@@ -56,4 +56,7 @@ assert(!cycleInfo(one,'2026-01-05').bleeding);
 assert.equal(cycleInfo(one,'2026-01-06').phase,'Follicular');
 const learned = [{start:'2026-01-01',end:'2026-01-03'}, {start:'2026-01-29'}];
 assert.equal(cycleInfo(learned,'2026-01-31').phase,'Menstrual');
-assert.equal(cycleInfo(learned,'2026-02-01').phase,'Follicular');
+assert.equal(cycleInfo(learned,'2026-02-01').phase,'Menstrual');
+assert.equal(cycleInfo([{start:'2026-01-01',end:'2026-01-02'}, {start:'2026-01-29'}],'2026-01-31').phase,'Menstrual');
+const repeated = ['01','02','03'].map(m=>({start:'2026-'+m+'-01',end:'2026-'+m+'-03',closed:true}));
+assert.equal(cycleInfo([...repeated,{start:'2026-04-01'}],'2026-04-04').phase,'Follicular');

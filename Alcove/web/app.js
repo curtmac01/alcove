@@ -1882,7 +1882,8 @@ function cycleInfo(log, key) {
   const result = { day, last, bleeding: key === last.start || (last.end && key <= last.end && !last.skipped?.includes(key)) };
   const durations = past.slice(0,-1).filter(p => p.end && p.closed !== false)
     .slice(-6).map(p => dayDistance(p.start,p.end)+1).sort((a,b) => a-b);
-  const duration = durations.length ? durations[Math.floor(durations.length/2)] : 5;
+  // One short entry (including an old auto-filled end) should not set the next forecast.
+  const duration = durations.length >= 3 ? durations[Math.floor(durations.length/2)] : 5;
   const projecting = (!last.end || last.closed === false) && key > (last.end || last.start) && day <= duration;
   // Start with a calendar estimate, then use observed intervals when consistent.
   if (!lengths.length) lengths.push(28);
@@ -2022,24 +2023,34 @@ async function editPeriod(key, previous) {
     {id:previous?.id || C.uid(), start:value.start, end, closed:!!value.end,
      skipped:(previous?.skipped || []).filter(k => k > value.start && k < end)}]);
 }
-function showCycle(key) {
+async function showCycle(key) {
   const today = dayKey(new Date()), log = localPeriods.slice().sort((a,b) => b.start.localeCompare(a.start));
   const { day, last, phase, bleeding } = cycleInfo(log,key);
   const format = k => fmtDate(keyDate(k),'MMM D, YYYY');
   const existing = log.find(p => p.start <= key && key <= (p.end || p.start));
   const title = day ? 'Cycle day ' + day + (phase ? ' · ' + phase : '') : format(key);
   const hint = day ? format(key) + (bleeding ? ' · Logged' : phase ? ' · Estimated' : '') : 'Mark the first day of your period.';
-  if (key > today) {
-    return dialog({title, ok:null, cancel:'Done', text:hint + '. You can log this day when it arrives.'});
-  }
   const session = cipher;
+  const reopen = last?.end && last.closed !== false && key > last.end && day <= 5 && last === log[0];
+  const undoEnd = async () => {
+    if (session !== cipher || !localPeriods.includes(last)) return;
+    await persistPeriods(localPeriods.map(p => p === last ? {...p,closed:false} : p));
+  };
+  const detail = reopen ? hint + '. Period marked ended on ' + format(last.end) + '.' : hint;
+  if (key > today) {
+    const answer = await dialog({title, ok:reopen ? 'Undo end date' : null, cancel:'Done',
+      text:detail + (reopen ? '' : '. You can log this day when it arrives.')});
+    if (answer && reopen) await undoEnd();
+    return;
+  }
   const extend = last && !existing && (phase === 'Menstrual' || dayDistance(last.end || last.start,key) === 1 ||
     (day <= 10 && (!last.end || last.closed === false)));
   const canEnd = last && (!last.end || last.closed === false) && key >= (last.end || last.start) && (extend || bleeding);
   const actions = '<button type="button" class="btn" data-period-day></button> ' +
+    (reopen ? '<button type="button" class="btn" data-reopen>Undo end date</button> ' : '') +
     (canEnd ? '<button type="button" class="btn" data-end>End period</button> ' : '') +
     '<button type="button" class="btn" data-log></button>';
-  dialog({title,text:hint,ok:null,cancel:'Done',
+  dialog({title,text:detail,ok:null,cancel:'Done',
     html:actions,
     onOpen:f => {
       const open = p => { f.close(); editPeriod(key,p); };
@@ -2049,6 +2060,8 @@ function showCycle(key) {
         if (session !== cipher || !localPeriods.includes(last)) return;
         void persistPeriods(localPeriods.map(p => p === last ? {...p,end:key,closed} : p));
       };
+      const undo = f.querySelector('[data-reopen]');
+      if (undo) undo.onclick = () => { f.close(); void undoEnd(); };
       const finish = f.querySelector('[data-end]');
       if (finish) finish.onclick = () => through(true);
       toggle.textContent = bleeding ? 'Unmark day' : extend ? 'Extend to this day' : existing ? 'Mark day' : 'Start period';
@@ -2058,8 +2071,8 @@ function showCycle(key) {
         if (session === cipher) void persistPeriods(togglePeriodDay(localPeriods,key,C.uid()));
       };
       const add = f.querySelector('[data-log]');
-      add.textContent = existing || extend ? 'Edit dates' : 'Log a range';
-      add.onclick = () => open(existing || (extend ? last : null));
+      add.textContent = existing || extend || reopen ? 'Edit dates' : 'Log a range';
+      add.onclick = () => open(existing || (extend || reopen ? last : null));
     }
   });
 }
