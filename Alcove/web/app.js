@@ -1880,8 +1880,13 @@ function cycleInfo(log, key) {
   const day = dayDistance(last.start, key) + 1;
   const lengths = past.slice(-7).map((p,i,list) => i ? dayDistance(list[i-1].start,p.start) : 0).slice(1);
   const result = { day, last, bleeding: key === last.start || (last.end && key <= last.end && !last.skipped?.includes(key)) };
-  // A missed entry or very uneven spacing makes a short forecast misleading.
-  if (lengths.length >= 3 && Math.min(...lengths) > 0 && Math.max(...lengths) - Math.min(...lengths) <= 7) {
+  const durations = past.slice(0,-1).filter(p => p.end && p.closed !== false)
+    .slice(-6).map(p => dayDistance(p.start,p.end)+1).sort((a,b) => a-b);
+  const duration = durations.length ? durations[Math.floor(durations.length/2)] : 5;
+  const projecting = (!last.end || last.closed === false) && key > (last.end || last.start) && day <= duration;
+  // Start with a calendar estimate, then use observed intervals when consistent.
+  if (!lengths.length) lengths.push(28);
+  if (Math.min(...lengths) >= 21 && Math.max(...lengths) <= 35 && Math.max(...lengths) - Math.min(...lengths) <= 7) {
     const shift = days => { const date = keyDate(last.start); date.setDate(date.getDate() + days); return dayKey(date); };
     const low = Math.min(...lengths), high = Math.max(...lengths);
     result.range = [shift(low), shift(high)];
@@ -1891,7 +1896,7 @@ function cycleInfo(log, key) {
       result.phase = elapsed < low - 16 ? 'Follicular' : elapsed > high - 10 ? 'Luteal' : 'Around ovulation';
     }
   }
-  if (result.bleeding) result.phase = "Menstrual";
+  if (result.bleeding || projecting) result.phase = "Menstrual";
   return result;
 }
 function togglePeriodDay(rows, key, id) {
@@ -1906,13 +1911,13 @@ function togglePeriodDay(rows, key, id) {
     while (skipped.delete(first)) first = adjacent(first,1);
     while (skipped.delete(last)) last = adjacent(last,-1);
     if (first > last) return rest;
-    return [...rest,{id:inside.id,start:first,end:first === last ? null : last,skipped:[...skipped]}];
+    return [...rest,{id:inside.id,start:first,end:last,closed:inside.closed ?? !!inside.end,skipped:[...skipped]}];
   }
   const before = rows.find(p => end(p) === adjacent(key,-1));
   const after = rows.find(p => p.start === adjacent(key,1));
   return [...rows.filter(p => p !== before && p !== after),{
     id:before?.id || after?.id || id, start:before?.start || key,
-    end:after ? end(after) : before ? key : null,
+    end:after ? end(after) : before ? key : null, closed:after ? (after.closed ?? !!after.end) : false,
     skipped:[...(before?.skipped || []), ...(after?.skipped || [])]
   }];
 }
@@ -2010,37 +2015,49 @@ async function editPeriod(key, previous) {
   if (!value || !session || session !== cipher) return;
   if (previous && !localPeriods.includes(previous)) return toast('Entry changed. Reopen to edit.');
   await persistPeriods([...localPeriods.filter(row => row !== previous),
-    {id:previous?.id || C.uid(), start:value.start, end:value.end || null,
+    {id:previous?.id || C.uid(), start:value.start, end:value.end || null, closed:!!value.end,
      skipped:(previous?.skipped || []).filter(k => k > value.start && k < value.end)}]);
 }
 function showCycle(key) {
   const today = dayKey(new Date()), log = localPeriods.slice().sort((a,b) => b.start.localeCompare(a.start));
   const { day, range, last, phase, bleeding } = cycleInfo(log,key);
   const format = k => fmtDate(keyDate(k),'MMM D, YYYY');
-  let hint = 'Log four starts for an estimated range based on recent cycle lengths.';
-  if (range && key <= range[1]) hint = 'Estimated next start · ' + [...new Set(range)].map(format).join(' – ');
-  else if (log.length >= 4) hint = 'Timing is uncertain. Only a logged start resets the count.';
   const existing = log.find(p => p.start <= key && key <= (p.end || p.start));
-  if (phase) hint = (bleeding ? 'Menstrual phase logged. ' : 'Estimated phase · ' + phase + '. Dates alone cannot confirm ovulation. ') + hint;
+  const title = day ? 'Cycle day ' + day + (phase ? ' · ' + phase : '') : format(key);
+  const hint = day ? format(key) + (bleeding ? ' · Logged' : phase ? ' · Estimated' : '') : 'Mark the first day of your period.';
   if (key > today) {
-    return dialog({title:'Cycle day ' + day + ' · ' + format(key), ok:null, cancel:'Done',
-      text:'Projected from your last logged period. You can mark this day when it arrives. ' + hint});
+    return dialog({title, ok:null, cancel:'Done', text:hint + '. You can log this day when it arrives.'});
   }
   const session = cipher;
-  dialog({title:format(key),text:hint,ok:null,cancel:'Done',
-    html:'<button type="button" class="btn primary" data-period-day></button> <button type="button" class="btn" data-log></button><div class="periodHistory"></div><small>Estimates are for journaling only. Do not use for contraception.</small>',
+  const extend = last && !existing && (phase === 'Menstrual' || dayDistance(last.end || last.start,key) === 1 ||
+    (day <= 10 && (!last.end || last.closed === false)));
+  const canEnd = last && (!last.end || last.closed === false) && key >= (last.end || last.start) && (extend || bleeding);
+  const actions = '<button type="button" class="btn" data-period-day></button> ' +
+    (canEnd ? '<button type="button" class="btn" data-end>End period</button> ' : '') +
+    '<button type="button" class="btn" data-log></button>';
+  dialog({title,text:hint,ok:null,cancel:'Done',
+    html:actions + '<details class="cycleMore"><summary>History &amp; estimates</summary><div class="periodHistory"></div><small>' +
+      (range && key <= range[1] ? 'Estimated next start · ' + [...new Set(range)].map(format).join(' – ') + '. ' : '') +
+      'Estimates start with a 28-day cycle and five period days, then adjust to your history. Dates cannot confirm ovulation. Do not use for contraception.</small></details>',
     onOpen:f => {
       const open = p => { f.close(); editPeriod(key,p); };
       const toggle = f.querySelector('[data-period-day]');
-      toggle.textContent = bleeding ? 'Unmark period day' : 'Mark period day';
+      const through = closed => {
+        f.close();
+        if (session !== cipher || !localPeriods.includes(last)) return;
+        void persistPeriods(localPeriods.map(p => p === last ? {...p,end:key,closed} : p));
+      };
+      const finish = f.querySelector('[data-end]');
+      if (finish) finish.onclick = () => through(true);
+      toggle.textContent = bleeding ? 'Unmark day' : extend ? 'Extend to this day' : existing ? 'Mark day' : 'Start period';
       toggle.onclick = () => {
+        if (extend) return through(false);
         f.close();
         if (session === cipher) void persistPeriods(togglePeriodDay(localPeriods,key,C.uid()));
       };
       const add = f.querySelector('[data-log]');
-      add.textContent = existing ? 'Edit dates' : 'Log a range';
-      add.onclick = () => open(existing);
-      if (day && last) f.querySelector('h2').textContent = 'Cycle day ' + day + ' · ' + format(key);
+      add.textContent = existing || extend ? 'Edit dates' : 'Log a range';
+      add.onclick = () => open(existing || (extend ? last : null));
       for (const p of log) {
         const row = document.createElement('button'); row.type = 'button';
         row.textContent = format(p.start) + (p.end ? ' – ' + format(p.end) : '') + (p.skipped?.length ? ' · ' + (dayDistance(p.start,p.end)+1-p.skipped.length) + ' days logged' : '') + '  ›';
