@@ -701,7 +701,7 @@ html.phone .set select{height:36px;font-size:inherit;max-width:60%}
 html.phone .set .line:has(> :is(#s_df,#s_appdf,#s_loc,[id^="s_ps_"])){flex-direction:column;align-items:stretch;gap:6px}
 html.phone .set :is(#s_df,#s_appdf,#s_loc,[id^="s_ps_"]){width:100%;max-width:100%;height:44px}
 html.phone .set .field.sm{height:36px;font-size:17px;width:150px}
-html.phone #tagin{font-size:17px;height:28px;width:120px}
+html.phone #tagin{font-size:15px;height:28px;width:110px}
 html.phone .linkpick .field{height:40px;font-size:17px}
 /* Tap targets on iPhone: reminder checkboxes and the small text buttons */
 html.phone .rem{padding:12px 10px;gap:12px}
@@ -721,8 +721,9 @@ html.phone .phtop:has(.search.hidden){justify-content:space-between;background:n
 html.phone .phtop:has(.search.hidden)+.phhead{flex-direction:row;align-items:center;gap:9px;padding-top:6px}
 html.phone .phtop:has(.search.hidden)+.phhead #phico{color:var(--blue)}
 html.phone .rem .when{font-size:13px;margin-top:3px}
-html.phone .phhead{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:18px 4px 2px}
-html.phone #phico{color:var(--ink3);display:grid}
+/* The icon sits left of the title, centred on its first line, so the header takes one line less. */
+html.phone .phhead{display:flex;flex-direction:row;align-items:flex-start;gap:10px;padding:18px 4px 2px}
+html.phone #phico{color:var(--ink3);display:grid;place-items:center;flex:none;height:32px}
 html.phone #phico:empty{display:none}
 html.phone .phhead #listtitle{min-width:0;max-width:100%;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:28px;line-height:1.15;white-space:normal}
 html.phone .psub{display:flex;align-items:center;gap:6px;padding:4px 0 8px 4px;border-bottom:1px solid var(--line)}
@@ -934,7 +935,9 @@ html.phone #edmain:focus-within #edfoot:not(:has(.unsaved)),
 html.phone #edmain:not(:focus-within) #tb {display:none}
 /* iOS 26 can cover the last ~30px of the resized editor. Count the safe area
    toward that clearance. The floating accessory can cover more of the sidebar. */
-html.phone.kbfloat #edmain:focus-within #tb{padding-bottom:calc(4px + max(env(safe-area-inset-bottom),34px))}
+html.phone.kbfloat:not(.kbup) #edmain:focus-within #tb{padding-bottom:calc(4px + max(env(safe-area-inset-bottom),34px))}
+/* Keyboard up: the page already ends above the keyboard and its arrows bar, so the formatting bar sits right on it. */
+html.phone.kbup #edmain:focus-within #tb{padding-bottom:4px}
 html.phone.kbfloat:has(:is(input,textarea,[contenteditable=true]):focus) #app.sideopen #sidefoot{padding-bottom:calc(10px + max(0px,60px - env(safe-area-inset-bottom)))}
 html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
 #journalDetails:not(:empty){display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
