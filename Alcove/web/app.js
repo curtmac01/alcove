@@ -68,6 +68,7 @@ const P = {
   home: 'M4 10.5L12 4l8 6.5V20h-5.5v-6h-5v6H4z',
   share: 'M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7',
   sidebarR: 'M4 5h16v14H4zM15 5v14',
+  sidebarL: 'M4 5h16v14H4zM9 5v14',
   cards: 'M4 4h16v7H4zM4 14h16v6H4z',
   listv: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
   tpl: 'M4 4h16v5H4zM4 12h7v8H4zM14 12h6v8h-6z',
@@ -7683,6 +7684,9 @@ if (PHONE) {
     + `<button class="ib" id="phredo" aria-label="Redo">${ic('redo', 'currentColor', 19)}</button>`
     + `<button class="ib" id="phtabs" aria-label="Open notes"><b>1</b></button>`
     + `<button class="ib" id="phmore" aria-label="Note options">${ic('vmore', 'currentColor', 19)}</button></span>`);
+  // A left-panel button beside Back opens the sidebar, as the calendar's right-panel button opens the calendar.
+  $('#back').insertAdjacentHTML('afterend', `<button class="ib" id="phside" aria-label="Show sidebar">${ic('sidebarL', 'currentColor', 20)}</button>`);
+  $('#phside').onclick = () => { setCal(false); $('#app').classList.toggle('sideopen'); };
   // The calendar button goes last, at the right edge, as a right-panel toggle like the panel it opens.
   $('#phed').append($('#calbtn')); $('#calbtn').innerHTML = ic('sidebarR', 'currentColor', 20);
   // Undo and Redo keep the keyboard up: the tap doesn't take focus from the note.

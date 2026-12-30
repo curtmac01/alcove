@@ -994,6 +994,9 @@ html.phone #layoutToggle{display:none}
 /* iPhone: opening the calendar slides the page left to make room, as a drawer that pushes rather than covers. */
 html.phone #app.calopen :is(#list,#ed){transform:translateX(calc(-1 * min(88vw,320px)))}
 html.phone #app.calopen #rside{box-shadow:none}
+html.phone #app.sideopen :is(#list,#ed){transform:translateX(min(84vw,320px))}
+html.phone #app.sideopen #side{box-shadow:none}
+#phside{display:none}html.phone #phside{display:grid;width:42px;height:42px;color:var(--ink2)}
 @media(prefers-reduced-motion:no-preference){html.phone :is(#list,#ed){transition:transform .2s}}
 @media(prefers-reduced-motion:no-preference){
   #app.sliding{transition:grid-template-columns .2s ease-out}
