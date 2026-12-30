@@ -3434,7 +3434,7 @@ function renderEditorIcons() {
     ? `<button class="pill" data-act="restore">${ic('restore', 'currentColor', 13)}Restore</button><button class="pill" data-act="purge" style="color:var(--red)">Delete Forever</button>`
     : ib('notebook', ic('folder'), 'Notebooks') + ib('color', n.color ? `<span class="dot" style="background:${colorHex(n.color)};width:13px;height:13px"></span>` : ic('palette'), 'Color') + ib('remind', ic('bell'), 'Remind Me') + ib('fav', ic('star', n.favorite ? 'var(--yellow)' : 'currentColor', 16, n.favorite), n.favorite ? 'Remove from Shortcuts' : 'Add to Shortcuts', n.favorite) + ib('lock', ic(n.locked ? (vaultC ? 'unlock' : 'lock') : 'lock', n.locked ? 'var(--blue)' : 'currentColor'), n.locked ? 'Locked Note Options' : 'Lock in Vault', n.locked) + ib('tpl', ic('tpl'), 'Insert Template') + ib('share', ic('share'), 'Send a Copy') + ib('more', ic('more'), 'More');
 }
-// Debug builds only. Display on demand, never save metrics with journal records.
+// Personal builds only. Display on demand, never save metrics with journal records.
 const garminBridge = () => window.webkit?.messageHandlers?.folioGarmin;
 const garminCall = (op, date = '') => garminBridge().postMessage({op, date, library:settings().id});
 async function setupGarmin(button, status) {

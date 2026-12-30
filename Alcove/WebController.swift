@@ -44,7 +44,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         config.userContentController = WKUserContentController()
         webView = WKWebView(frame: .zero, configuration: config)
         super.init()
-        #if DEBUG
+        #if DEBUG || ALCOVE_PERSONAL_GARMIN
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioGarmin")
         #endif
 
@@ -239,7 +239,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
 
     // MARK: Messages from the page
 
-    #if DEBUG
+    #if DEBUG || ALCOVE_PERSONAL_GARMIN
     @MainActor private lazy var garmin = Garmin()
     #endif
 
@@ -257,7 +257,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         case "folioStore": store(body, replyHandler)
         case "folioSave": save(body, replyHandler)
         case "folioBio": touch(body, replyHandler)
-        #if DEBUG
+        #if DEBUG || ALCOVE_PERSONAL_GARMIN
         case "folioGarmin": garmin.handle(body, window: webView.window, reply: replyHandler)
         #endif
         case "folioDevice": deviceCall(body, replyHandler)

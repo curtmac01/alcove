@@ -1,4 +1,4 @@
-"""Exercise the Debug bridge with synthetic metrics only."""
+"""Exercise the personal bridge with synthetic metrics only."""
 from pathlib import Path
 exec(Path('tools/check-navigation.py').read_text().split('def run():')[0].replace('2200','6500').replace('window.qa={','window.qa={openSettings,'))
 try:
@@ -6,7 +6,7 @@ try:
         page(390 if phone else 1300,800,phone)
         t.evaluate("qa.openDaily(qa.dayKey(new Date()))")
         t.evaluate("qa.openSettings('data')")
-        expect(not t.query_selector('#s_garmin'),'no release controls')
+        expect(not t.query_selector('#s_garmin'),'no Garmin controls without native bridge')
         t.keyboard.press('Escape')
         t.evaluate("""window.connected=false;window.calls=[];window.webkit={messageHandlers:{folioGarmin:{postMessage:async m=>{
           calls.push(m);

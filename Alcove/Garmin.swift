@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || ALCOVE_PERSONAL_GARMIN
 import Foundation
 import Security
 #if os(macOS)
