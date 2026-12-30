@@ -2090,7 +2090,7 @@ function renderCycleLog() {
   const button = document.createElement('button');
   button.type = 'button'; button.id = 'cycleLog';
   button.textContent = info.day ? 'Cycle day ' + info.day +
-    (info.phase ? ' · ' + info.phase + (info.bleeding ? '' : ' (est.)') : '') : 'Log';
+    (info.phase ? ' · ' + info.phase : '') : 'Log';
   button.title = info.day ? 'Log or edit a period' : 'Log period';
   button.setAttribute('aria-label', info.day ? button.textContent + '. Log or edit a period' : 'Log period');
   button.onclick = () => showCycle(key);
