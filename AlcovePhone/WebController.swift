@@ -43,13 +43,16 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         config.dataDetectorTypes = []
         // Tells the page it is in the iPhone app, and what the phone's unlock is called, before app.js runs.
         let name = bio.displayName
-        // iOS 26 floats the keyboard's arrows-and-checkmark bar over the page instead of above it, so the page leaves room.
-        // With that bar hidden (see hidesFormBar) there is nothing to leave room for.
+        let view = WKWebView(frame: .zero, configuration: config)
+        webView = view
+        // Hide the keyboard's arrows-and-checkmark bar (see hidesFormBar). If that doesn't take, as on a future iOS, the
+        // bar stays: the view still stops above the keyboard and that bar, and the page is told the bar is there.
+        let barHidden = WebController.hidesFormBar && removeFormAccessoryBar(from: view)
+        // iOS 26 floats that bar over the page instead of above it, so the page leaves room when it shows.
         var floatingBar = false
-        if #available(iOS 26, *) { floatingBar = !WebController.hidesFormBar }
+        if #available(iOS 26, *) { floatingBar = !barHidden }
         let platform = "window.folioPlatform = 'ios'; window.folioBioName = '\(name)'; window.folioFloatingKeyboardBar = \(floatingBar);"
         config.userContentController.addUserScript(WKUserScript(source: platform, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        webView = WKWebView(frame: .zero, configuration: config)
         super.init()
         #if DEBUG || ALCOVE_PERSONAL_GARMIN
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioGarmin")
@@ -63,7 +66,6 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
         webView.isOpaque = false
-        if WebController.hidesFormBar { removeFormAccessoryBar(from: webView) }
         webView.backgroundColor = .systemBackground
         sync.onStatusChange = { [weak self] in
             self?.webView.evaluateJavaScript("void window.folioSyncStatusChanged?.()", completionHandler: nil)
@@ -699,8 +701,9 @@ extension WebController {
 /// (setAccessoryBarVisible(false)), used by many App Store apps, Obsidian's among them: the web view's text view is
 /// given a subclass whose inputAccessoryView is nil. It names no private API, only WebKit's view by its class name, and
 /// if WebKit changes that view it does nothing and the bar simply shows again.
-private func removeFormAccessoryBar(from webView: WKWebView) {
-    guard let content = webView.scrollView.subviews.first(where: { NSStringFromClass(type(of: $0)).hasPrefix("WKContent") }) else { return }
+/// Returns whether the bar is now hidden.
+private func removeFormAccessoryBar(from webView: WKWebView) -> Bool {
+    guard let content = webView.scrollView.subviews.first(where: { NSStringFromClass(type(of: $0)).hasPrefix("WKContent") }) else { return false }
     let base: AnyClass = type(of: content)
     let name = NSStringFromClass(base) + "_AlcoveNoFormBar"
     var subclass: AnyClass? = NSClassFromString(name)
@@ -710,5 +713,7 @@ private func removeFormAccessoryBar(from webView: WKWebView) {
         objc_registerClassPair(made)
         subclass = made
     }
-    if let subclass = subclass { object_setClass(content, subclass) }
+    guard let subclass = subclass else { return false }
+    object_setClass(content, subclass)
+    return content.inputAccessoryView == nil
 }

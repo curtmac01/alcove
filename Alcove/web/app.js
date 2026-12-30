@@ -31,6 +31,7 @@ const P = {
   pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7',
   gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
   plus: 'M12 5v14M5 12h14',
+  minus: 'M5 12h14',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
   tag: 'M3.5 12.5V4.5a1 1 0 0 1 1-1h8l8 8-9 9zM8 8h.01',
   bell: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20.5a2 2 0 0 0 4 0',
@@ -3230,10 +3231,13 @@ function renderTB() {
     while (out[0] === '|') out.shift();
     for (let j = out.length - 1; j > 0; j--) if (out[j] === '|' && out[j - 1] === '|') out.splice(j, 1);
     while (out.at(-1) === '|') out.pop();
-    out.unshift(TB_BY.get('attach'), ...(out.length ? ['|'] : []));
+    out.unshift(TB_BY.get('attach'), '|', 'size', ...(out.length ? ['|'] : []));
+    // Strikethrough stays behind More on iPhone.
+    const k = out.findIndex(t => t !== '|' && t !== 'size' && t[0] === 'strikeThrough'); if (k >= 0) out.splice(k, 1);
   }
   // iPhone: the toolbar's tools (Settings > Toolbar) in one row that scrolls sideways, none cut, with More at its end.
-  const buttons = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
+  const buttons = out.map(t => t === '|' ? '<span class="sep"></span>' : t === 'size' ? sizeStepper()
+    : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
   const more = `<button type="button" data-overflow title="More formatting" aria-label="More formatting" aria-haspopup="menu">${ic('more', 'currentColor', 18)}</button>`;
   $('#tb').innerHTML = PHONE
     ? `<div class="tbpill">${buttons}${more}</div><button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('x', 'currentColor', 20)}</button>`
@@ -3307,8 +3311,26 @@ renderTB();
 new ResizeObserver(fitToolbar).observe(toolbar);
 document.execCommand('defaultParagraphSeparator', false, 'p');
 toolbar.addEventListener('mousedown', e => e.preventDefault());
+// Text size from the iPhone formatting row: − and + step through Settings > Appearance > Text Size.
+// Plain functions, since renderTB runs once before this part of the file does.
+function sizeSteps() { return Object.keys(NOTE_SIZES); }
+function sizePx() { return Math.round((PHONE ? 15 : 14) * NOTE_SIZES[settings()?.noteSize || 'default'][1]) + 'px'; }
+function sizeStepper() {
+  const SIZE_STEPS = sizeSteps(), i = SIZE_STEPS.indexOf(settings()?.noteSize || 'default');
+  return `<span class="tbsize"><button type="button" data-size="-1" aria-label="Smaller text"${i <= 0 ? ' class="off"' : ''}>${ic('minus', 'currentColor', 18)}</button>`
+    + `<span class="tbsizeval" aria-live="polite">${sizePx()}</span>`
+    + `<button type="button" data-size="1" aria-label="Larger text"${i >= SIZE_STEPS.length - 1 ? ' class="off"' : ''}>${ic('plus', 'currentColor', 18)}</button></span>`;
+}
+function stepSize(d) {
+  const st = settings(); if (!st) return;
+  const SIZE_STEPS = sizeSteps(), i = SIZE_STEPS.indexOf(st.noteSize || 'default'), j = Math.max(0, Math.min(SIZE_STEPS.length - 1, i + d));
+  if (j === i) return;
+  st.noteSize = SIZE_STEPS[j] === 'default' ? undefined : SIZE_STEPS[j]; save(st); applyType(st);
+  const box = toolbar.querySelector('.tbsize'); if (box) box.outerHTML = sizeStepper();
+}
 toolbar.addEventListener('click', e => {
   if (e.target.closest('[data-kb]')) return document.activeElement?.blur();
+  const step = e.target.closest('[data-size]'); if (step) return stepSize(+step.dataset.size);
   const more = e.target.closest('[data-overflow]');
   if (more) return moreFormatting(more);
   const b = e.target.closest('[data-cmd]'); if (b) run(b.dataset.cmd);
@@ -3709,6 +3731,7 @@ if (PHONE) {
   quickTap(body, 'a.wikilink[data-note]', link => link.click());
   quickTap(toolbar, 'button[data-overflow]', moreFormatting);
   quickTap(toolbar, 'button[data-cmd]', b => run(b.dataset.cmd));
+  quickTap(toolbar, 'button[data-size]', b => stepSize(+b.dataset.size));
 }
 body.addEventListener('paste', e => {
   e.preventDefault();
@@ -5486,7 +5509,7 @@ async function openSettings(pane) {
   <div class="themes" role="radiogroup" aria-label="Theme">${THEMES.map(([id, name]) => `<button type="button" class="thm${id === look ? ' on' : ''}" data-tp="${id}" role="radio" aria-checked="${id === look}"><span class="tprev"><i class="ts"></i><i class="tl"><b></b><b></b><b></b></i><i class="te"><b></b><b></b></i></span><span class="tn">${name}</span></button>`).join('')}</div></div>
   <div class="phead"><span>Notes</span></div>
   ${line('Font', 'The typeface for your notes', opt('s_nfont', s.noteFont || 'system', Object.entries(NOTE_FONTS).map(([v, [l]]) => [v, l])))}
-  ${line('Text Size', 'Headings grow and shrink with it', opt('s_nsize', s.noteSize || 'default', Object.entries(NOTE_SIZES).map(([v, [l, f]]) => [v, `${l} · ${Math.round((PHONE ? 15 : 14) * f)} pt`])))}
+  ${line('Text Size', 'Headings grow and shrink with it', opt('s_nsize', s.noteSize || 'default', Object.entries(NOTE_SIZES).map(([v, [l, f]]) => [v, `${l} · ${Math.round((PHONE ? 15 : 14) * f)}px`])))}
   ${line('Line Spacing', 'Room between lines of text', opt('s_nlead', s.noteLeading || 'default', Object.entries(NOTE_LEADING).map(([v, [l]]) => [v, l])))}
   ${PHONE ? '' : line('Line Width', 'How wide a note can get on a big window', opt('s_nwidth', s.noteWidth || 'default', Object.entries(NOTE_WIDTHS).map(([v, [l]]) => [v, l])))}`],
     ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose tools for the toolbar. The rest are in More (•••).</p>
