@@ -165,3 +165,35 @@ private final class OuraNoRedirect: NSObject, URLSessionTaskDelegate {
         completionHandler(nil)
     }
 }
+
+// Device-local sealed records, independent of the journal database and its sync snapshots.
+enum LocalCycleStore {
+    private static func folder() throws -> URL {
+        try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                    appropriateFor: nil, create: true).appendingPathComponent("AlcoveLocalCycles", isDirectory: true)
+    }
+    private static func file(_ name: String) throws -> URL {
+        guard name.range(of: #"^cycles-[A-Za-z0-9_-]{1,96}$"#, options: .regularExpression) != nil else {
+            throw CocoaError(.fileReadInvalidFileName)
+        }
+        return try folder().appendingPathComponent(name)
+    }
+    static func read(_ name: String) throws -> String? {
+        let url = try file(name)
+        do { return try String(contentsOf: url, encoding: .utf8) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
+    }
+    static func write(_ name: String, _ sealed: String) throws {
+        let url = try file(name)
+        var dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try dir.setResourceValues(flags)
+        try Data(sealed.utf8).write(to: url, options: .atomic)
+    }
+    static func wipe() throws {
+        let dir = try folder()
+        if FileManager.default.fileExists(atPath: dir.path) { try FileManager.default.removeItem(at: dir) }
+    }
+}

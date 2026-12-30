@@ -1,9 +1,13 @@
 """Run with disposable Chromium profiles from the repo root."""
 from pathlib import Path
-exec(Path('tools/check-navigation.py').read_text().split('def run():')[0].replace('2200','8000').replace('window.qa={','window.qa={openSettings,renderJournal,'))
+exec(Path('tools/check-navigation.py').read_text().split('def run():')[0].replace('2200','8000').replace('window.qa={','window.qa={openSettings,renderJournal,reloadPeriods:()=>loadLocalPeriods(cipher),cycleBox:()=>store.getMeta(cycleKey()),'))
 try:
     for phone in [False,True]:
         page(390 if phone else 1300,800,phone)
+        expect(t.evaluate("qa.all('periodLog').length===0"), 'period dates outside synced items')
+        expect(t.evaluate("async()=>{const b=await qa.cycleBox();return !!b && !JSON.stringify(b).includes('2025-02-02')}"), 'sealed period dates')
+        t.evaluate("qa.reloadPeriods()")
+        expect('Cycle day 5' in t.inner_text('#journalDetails'), 'local period reload')
         t.evaluate("qa.openDaily(qa.dayKey(new Date()))")
         expect(not t.is_visible('#journalDetails button'), 'journal is opt-in')
         t.evaluate("""window.connected=false;window.calls=[];window.webkit={messageHandlers:{folioOura:{postMessage:async m=>{
@@ -26,11 +30,13 @@ try:
         t.fill('#f_end','2025-02-07')
         c('.dlg .primary')
         t.evaluate("qa.openDaily('2025-02-06')")
+        t.wait_for_selector('#journalDetails button:has-text("Cycle day 4")')
         expect('Cycle day 4' in t.inner_text('#journalDetails'), 'backdated period')
         c('#journalDetails button:has-text("Cycle day")')
         c('.periodHistory button')
         t.fill('#f_start','2025-02-02')
         c('.dlg .primary')
+        t.wait_for_selector('#journalDetails button:has-text("Cycle day 5")')
         expect('Cycle day 5' in t.inner_text('#journalDetails'), 'corrected start')
         t.evaluate("qa.openDaily(qa.dayKey(new Date()))")
         c('#journalDetails button:has-text("Oura")')

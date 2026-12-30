@@ -133,6 +133,11 @@ def run():
     expect(t.is_visible('.memory:has-text("Snow at the cabin") small'), "hover preview")
 
     caltest()
+    expect(t.locator("#cal .wk").count() == 0, "week numbers hidden by default")
+    c("#setbtn")
+    c(".setnav [data-pane=calendar]")
+    c("#s_sw + span")
+    t.keyboard.press("Escape")
     for sel in ["[data-week]", "[data-per=month]", "[data-per=year]"]:
         c("#cal " + sel)
         c(".dlg .primary")

@@ -63,6 +63,9 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         webView.allowsLinkPreview = false
         webView.isOpaque = false
         webView.backgroundColor = .systemBackground
+        sync.onStatusChange = { [weak self] in
+            self?.webView.evaluateJavaScript("void window.folioSyncStatusChanged?.()", completionHandler: nil)
+        }
         sync.onRemoteChange = { [weak self] ids, keyringChanged, conflicts in
             guard let self = self else { return }
             // Passed as arguments, never pasted into the script, so record text can't change what runs.
@@ -241,10 +244,13 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         do {
             switch op {
             case "getMeta":
-                let value = try database.getMeta(try string("k"))
+                let name = try string("k")
+                let value = try name.hasPrefix("cycles-") ? LocalCycleStore.read(name) : database.getMeta(name)
                 reply(value.map { $0 as Any } ?? NSNull(), nil)
             case "setMeta":
-                try database.setMeta(try string("k"), try string("v"))
+                let name = try string("k"), value = try string("v")
+                if name.hasPrefix("cycles-") { try LocalCycleStore.write(name, value) }
+                else { try database.setMeta(name, value) }
                 reply(NSNull(), nil)
             case "all":
                 reply(try database.allRecords(), nil)
@@ -281,6 +287,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
                     guard let self = self else { return }
                     do {
                         try self.database.wipe()
+                        try LocalCycleStore.wipe()
                         reply(NSNull(), nil)
                     } catch {
                         reply(nil, error.localizedDescription)
