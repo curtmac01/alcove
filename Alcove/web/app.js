@@ -2022,6 +2022,10 @@ function showCycle(key) {
   else if (log.length >= 4) hint = 'Timing is uncertain. Only a logged start resets the count.';
   const existing = log.find(p => p.start <= key && key <= (p.end || p.start));
   if (phase) hint = (bleeding ? 'Menstrual phase logged. ' : 'Estimated phase · ' + phase + '. Dates alone cannot confirm ovulation. ') + hint;
+  if (key > today) {
+    return dialog({title:'Cycle day ' + day + ' · ' + format(key), ok:null, cancel:'Done',
+      text:'Projected from your last logged period. You can mark this day when it arrives. ' + hint});
+  }
   const session = cipher;
   dialog({title:format(key),text:hint,ok:null,cancel:'Done',
     html:'<button type="button" class="btn primary" data-period-day></button> <button type="button" class="btn" data-log></button><div class="periodHistory"></div><small>Estimates are for journaling only. Do not use for contraception.</small>',
@@ -2107,14 +2111,16 @@ function renderCycleLog() {
   $('#cycleLog')?.remove();
   const tag = $('#tagin'), note = items.get(sel), key = note?.daily;
   if (!cipher || !tag || !cycleEnabled || periodSession !== cipher ||
-      !journalDate(key) || note.locked || note.deletedAt || key > dayKey(new Date())) return;
+      !journalDate(key) || note.locked || note.deletedAt) return;
+  const future = key > dayKey(new Date());
   const info = cycleInfo(localPeriods,key);
+  if (future && !info.day) return;
   const button = document.createElement('button');
   button.type = 'button'; button.id = 'cycleLog';
   button.textContent = info.day ? 'Cycle day ' + info.day +
     (info.phase ? ' · ' + info.phase : '') : 'Log';
-  button.title = info.day ? 'Log or edit a period' : 'Log period';
-  button.setAttribute('aria-label', info.day ? button.textContent + '. Log or edit a period' : 'Log period');
+  button.title = future ? 'View projected cycle day' : info.day ? 'Log or edit a period' : 'Log period';
+  button.setAttribute('aria-label', info.day ? button.textContent + '. ' + button.title : 'Log period');
   button.onclick = () => showCycle(key);
   tag.after(button);
 }
