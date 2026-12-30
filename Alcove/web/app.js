@@ -933,7 +933,7 @@ async function lock(auto) {
   lockVault(true);
   closeSlash(); writingMode(false); latestSync = null; statusVersion++;
   await saveIndex(); if (!cipher) return;
-  localPeriods = []; periodSession = null; $('#cycleLog')?.remove();
+  localPeriods = []; periodSession = null; cycleEnabled = false; $('#cycleLog')?.remove();
   $('#journalDetails').replaceChildren(); ouraEpoch++; ouraDays.clear();
   cipher.wipe(); cipher = null; items.clear(); opened.clear(); openedSize = 0; sel = null; openLocked = null; loadedId = null; tabs = []; act = -1; $('#tabbar').innerHTML = '';
   $('#body').innerHTML = ''; $('#title').value = ''; $('#listbody').innerHTML = ''; $('#sidescroll').innerHTML = ''; $('#cal').innerHTML = ''; $('#flash').innerHTML = ''; $('#periodBar').replaceChildren(); historyOrigin = null; calMonth = null;
@@ -1922,10 +1922,25 @@ function periodError(log, id, start, end, today) {
   if (log.some(p => p.id !== id && p.start <= (end || start) && (p.end || p.start) >= start))
     return 'These dates overlap a saved period. Edit that entry instead.';
 }
-let localPeriods = [], periodSession = null, periodSaving = false;
+let localPeriods = [], periodSession = null, periodSaving = false, cycleEnabled = false;
+const cyclePreference = () => 'cycles-pref-' + settings().id;
+async function setCycleEnabled(on) {
+  const session = cipher;
+  if (!session || periodSession !== session) return false;
+  const name = cyclePreference();
+  try {
+    const box = await C.sealJSON(session, on, new TextEncoder().encode(name));
+    if (session !== cipher || name !== cyclePreference()) return false;
+    await store.setMeta(name, box);
+    if (session !== cipher || name !== cyclePreference()) return false;
+    cycleEnabled = on;
+    renderJournal();
+    return true;
+  } catch { return false; }
+}
 const cycleKey = () => 'cycles-' + settings().id;
 async function loadLocalPeriods(session) {
-  localPeriods = []; periodSession = null;
+  localPeriods = []; periodSession = null; cycleEnabled = false;
   const name = cycleKey(), ad = new TextEncoder().encode(name);
   try {
     const box = await store.getMeta(name);
@@ -1947,9 +1962,16 @@ async function loadLocalPeriods(session) {
       if (cipher !== session || name !== cycleKey()) return;
       for (const old of legacy) if (items.get(old.id) === old) removeItem(old.id);
     }
-    localPeriods = rows; periodSession = session;
-    if (settings().cycleEnabled) renderJournal();
-  } catch { if (session === cipher && settings()?.cycleEnabled) toast('Could not open period dates on this device.'); }
+    const pref = cyclePreference(), saved = await store.getMeta(pref);
+    const enabled = saved ? await C.openJSON(session, saved, new TextEncoder().encode(pref)) : false;
+    if (cipher !== session || name !== cycleKey()) return;
+    localPeriods = rows; periodSession = session; cycleEnabled = enabled === true;
+    // Keep previously enabled previews active only where the device already has a log.
+    if (!saved && rows.length && settings().cycleEnabled) await setCycleEnabled(true);
+    if (cipher !== session) return;
+    if ('cycleEnabled' in settings()) { delete settings().cycleEnabled; save(settings()); }
+    if (cycleEnabled) renderJournal();
+  } catch { if (session === cipher) toast('Could not open period dates on this device.'); }
 }
 async function persistPeriods(rows) {
   const session = cipher, name = cycleKey();
@@ -2084,7 +2106,7 @@ function showOura(key) {
 function renderCycleLog() {
   $('#cycleLog')?.remove();
   const tag = $('#tagin'), note = items.get(sel), key = note?.daily;
-  if (!cipher || !tag || !settings()?.cycleEnabled || periodSession !== cipher ||
+  if (!cipher || !tag || !cycleEnabled || periodSession !== cipher ||
       !journalDate(key) || note.locked || note.deletedAt || key > dayKey(new Date())) return;
   const info = cycleInfo(localPeriods,key);
   const button = document.createElement('button');
@@ -5428,7 +5450,6 @@ async function openSettings(pane) {
   ${line('Custom Format', `${esc(TOK)}<br>Your current format looks like this: <b class="prev" id="s_cfprev">${esc(dailyTitle(tk, fmt))}</b>`, `<input class="field sm" id="s_cf" value="${esc(fmt)}" spellcheck="false" aria-label="Custom date format">`, ` id="s_cfline"${isPreset ? ' hidden' : ''}`)}
   ${line('New Note Location', 'New daily notes are placed in this notebook', opt('s_dnb', s.dailyNb || '', nbOpts))}
   ${line('Template', 'The note each new one starts from. Choose None for a blank page.', opt('s_tpl', ds('dailyTemplate'), tplOpts))}
-  ${line('Cycle day', 'Log periods in daily notes. Period dates are encrypted on this device only and excluded from Alcove backups and sync.', sw('s_cycle', !!s.cycleEnabled, 'Show cycle day'))}
   </div>
   ${Object.keys(PERIODS).map(perSec).join('')}`],
     ['calendar', 'Calendar', 'cal', `
@@ -5467,6 +5488,7 @@ async function openSettings(pane) {
   <h3>Integrations</h3>
   ${garminBridge() ? line('Garmin', '<span id="garminStatus" role="status">Personal API · This device only</span>', '<button type="button" class="btn" id="s_garmin" disabled>Checking…</button>') : ''}
   ${line('Oura', '<span id="ouraStatus">Sleep, readiness and activity</span>', '<button type="button" class="btn" id="s_oura"></button>')}
+  ${line('Cycle Tracking', '', '<button type="button" class="btn" id="s_cycle_details" aria-label="Cycle Tracking settings">' + (cycleEnabled ? 'On' : 'Off') + ' ›</button>')}
   <h3>Danger Zone</h3>
   ${line('Erase Everything', store.native ? `Deletes all Alcove data on this ${DEV}` : 'Deletes all Alcove data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`],
     ['advanced', 'Advanced', 'more', `<p class="pintro">Extra controls for dates, new note titles and the sidebar. Alcove works fine if you leave these as they are.</p>
@@ -5576,7 +5598,24 @@ async function openSettings(pane) {
     $f('#s_cf').oninput = e => { $f('#s_cfprev').textContent = e.target.value.trim() ? dailyTitle(tk, e.target.value) : '—'; };
     $f('#s_cf').onchange = e => setFmt(e.target.value);
     $f('#s_dnb').onchange = e => { s.dailyNb = e.target.value; save(s); renderSide(); };
-    $f('#s_cycle').onchange = e => { s.cycleEnabled = e.target.checked; save(s); renderJournal(); };
+    const cycleDetails = $f('#s_cycle_details');
+    cycleDetails.onclick = () => {
+      if (periodSession !== cipher) return toast('Cycle dates are unavailable. Try unlocking Alcove again.');
+      dialog({title:'Cycle Tracking', ok:null, cancel:'Done',
+        text:'Log period days and see your cycle day and estimated phase in daily notes.',
+        html:'<div class="set">' + line('Cycle Tracking', '', sw('s_cycle',cycleEnabled,'Cycle Tracking')) +
+          '</div><p>Dates stay encrypted on this device. They aren’t synced or included in Alcove backups. Turning this off hides your log without deleting it.</p>',
+        onOpen:panel => {
+          const toggle = panel.querySelector('#s_cycle');
+          toggle.onchange = async () => {
+            toggle.disabled = true;
+            if (!await setCycleEnabled(toggle.checked) && cipher) toast('Could not save Cycle Tracking settings.');
+            toggle.checked = cycleEnabled; toggle.disabled = false;
+            cycleDetails.textContent = (cycleEnabled ? 'On' : 'Off') + ' ›';
+          };
+        }
+      });
+    };
     const ouraButton = $f('#s_oura'), status = $f('#ouraStatus');
     let connected = ouraState === 'connected';
     function updateOura() {
