@@ -995,6 +995,20 @@ function tourHTML(ids) {
 }
 function privacyHTML(automatic = false, firstDay = null) {
   const unlock = dev.stored
+    ? dev.presence ? ` Unlock with ${esc(presenceWord())}. There’s no extra password to remember.` : ''
+    : ' Keep your Alcove password safe. It can’t be reset.';
+  const sync = automatic ? ' Your notes stay encrypted as they sync through your own iCloud Drive.' : '';
+  const link = firstDay ? `<p>Open your first daily note → ${exLink(esc(firstDay.id), esc(firstDay.title))}</p>` : '';
+  return `<p><b>al·cove</b> &nbsp; <i>noun</i><br>A small, sheltered space set apart from the rest of a room.</p>
+<hr>
+<p>There’s a freedom in knowing you’re the only reader.</p>
+<p>Here, you can write the parts you’d usually leave out.</p>
+<blockquote>Alcove encrypts every note as you write.${sync}${unlock}</blockquote>
+${link}`;
+}
+
+function firstPreviewHTML(automatic, firstDay) {
+  const unlock = dev.stored
     ? dev.presence ? ` Unlock with ${esc(presenceWord())}. No extra password to remember.` : ''
     : ' Keep your password safe. It can’t be reset.';
   const sync = automatic ? ' Your notes sync through your own iCloud Drive.' : '';
@@ -2137,21 +2151,21 @@ function ensureTemplates() {
     if (d && d.title === 'Daily Note' && (!t || d.notebooks.includes(t)) && d.html === starter) s.dailyTemplate = '';
     s.v21 = true; save(s);
   }
-  if (!s.welcomeRevision1) {
+  if (!s.welcomeRevision2) {
     for (const n of notes()) {
       if (!n.example || n.locked || n.deletedAt || n.title !== 'A Private Place to Think') continue;
       const firstDay = items.get(n.html?.match(/data-note="([^"]+)"/)?.[1]);
       if (!firstDay?.example || !firstDay.daily || firstDay.deletedAt || firstDay.locked) continue;
       for (const automatic of [false, true]) {
         const intro = previousPrivacyHTML(automatic) + `<h2>Start with today</h2><p>Open ${exLink(firstDay.id, firstDay.title)} and finish this thought.</p><blockquote>One thing on my mind today is…</blockquote>`;
-        if (n.html !== intro) continue;
+        if (n.html !== intro && n.html !== firstPreviewHTML(automatic, firstDay)) continue;
         n.html = privacyHTML(automatic, firstDay);
         n.text = htmlText(n.html);
         save(n);
         break;
       }
     }
-    s.welcomeRevision1 = true; save(s);
+    s.welcomeRevision2 = true; save(s);
   }
   if (!s.v31) {
     // One-time update (December 15): the starter privacy note gets its plainer wording, and today's tour page on iPhone says
