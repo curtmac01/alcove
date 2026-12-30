@@ -996,10 +996,14 @@ html.phone #layoutToggle{display:none}
 @media(min-width:1001px) and (max-width:1279px){html:not(.phone) #app.calopen{grid-template-columns:200px 240px minmax(0,1fr) 260px}}
 @media(min-width:681px) and (max-width:1000px){html:not(.phone) #app.calopen{grid-template-columns:0 240px minmax(0,1fr) 260px}}
 /* iPhone: opening the calendar slides the page left to make room, as a drawer that pushes rather than covers. */
+/* Only in the one-column layout, where the list or note fills the screen. Wider (an iPhone on its side) the panels
+   keep sliding over, since pushing a column there would leave a gap or cut the sidebar off. */
+@media(max-width:680px){
 html.phone #app.calopen :is(#list,#ed){transform:translateX(calc(-1 * min(88vw,320px)))}
 html.phone #app.calopen #rside{box-shadow:none}
 html.phone #app.sideopen :is(#list,#ed){transform:translateX(min(84vw,320px))}
 html.phone #app.sideopen #side{box-shadow:none}
+}
 #phside{display:none}html.phone #phside{display:grid;width:42px;height:42px;color:var(--ink2)}
 @media(prefers-reduced-motion:no-preference){html.phone :is(#list,#ed){transition:transform .2s}}
 @media(prefers-reduced-motion:no-preference){
