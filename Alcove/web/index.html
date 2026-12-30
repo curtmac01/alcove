@@ -939,19 +939,15 @@ html.phone.kbfloat:has(:is(input,textarea,[contenteditable=true]):focus) #app.si
 html.phone #edmain:not(:focus-within) #edfoot{padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
 #journalDetails:not(:empty){display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
 #journalDetails button{color:var(--ink2);background:var(--fill);padding:5px 10px;font-size:12.5px;text-align:left;border-radius:9px}
-#journalDetails button:hover,.periodHistory button:hover{color:var(--blue)}
+#journalDetails button:hover{color:var(--blue)}
 html.phone #journalDetails button{font-size:13px;min-height:36px}
-.cycleMore{margin-top:16px;color:var(--ink2);font-size:13px}
-.cycleMore summary{cursor:pointer}
 .dlg [data-period-day],.dlg [data-end]{margin-bottom:6px}
-.periodHistory{max-height:30vh;overflow:auto;margin:12px 0}
 .ouraRows{margin:10px 0 0}
 .ouraRows>div{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:7px 0}
 .ouraRows>div+div{border-top:1px solid var(--line)}
 .ouraRows span{color:var(--ink2)}
 .ouraRows b{white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums}
 .ouraRows+.lockmsg:empty{display:none}
-.periodHistory button{display:flex;justify-content:space-between;align-items:center;min-height:42px;width:100%;text-align:left;border-bottom:1px solid var(--line)}
 .journalRemove{margin-right:auto;color:var(--red)}
 #s_oura{white-space:nowrap;flex:none}
 #s_oura:disabled{color:var(--ink3);cursor:default}

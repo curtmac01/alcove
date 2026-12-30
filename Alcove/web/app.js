@@ -2020,7 +2020,7 @@ async function editPeriod(key, previous) {
 }
 function showCycle(key) {
   const today = dayKey(new Date()), log = localPeriods.slice().sort((a,b) => b.start.localeCompare(a.start));
-  const { day, range, last, phase, bleeding } = cycleInfo(log,key);
+  const { day, last, phase, bleeding } = cycleInfo(log,key);
   const format = k => fmtDate(keyDate(k),'MMM D, YYYY');
   const existing = log.find(p => p.start <= key && key <= (p.end || p.start));
   const title = day ? 'Cycle day ' + day + (phase ? ' · ' + phase : '') : format(key);
@@ -2036,9 +2036,7 @@ function showCycle(key) {
     (canEnd ? '<button type="button" class="btn" data-end>End period</button> ' : '') +
     '<button type="button" class="btn" data-log></button>';
   dialog({title,text:hint,ok:null,cancel:'Done',
-    html:actions + '<details class="cycleMore"><summary>History &amp; estimates</summary><div class="periodHistory"></div><small>' +
-      (range && key <= range[1] ? 'Estimated next start · ' + [...new Set(range)].map(format).join(' – ') + '. ' : '') +
-      'Estimates start with a 28-day cycle and five period days, then adjust to your history. Dates cannot confirm ovulation. Do not use for contraception.</small></details>',
+    html:actions,
     onOpen:f => {
       const open = p => { f.close(); editPeriod(key,p); };
       const toggle = f.querySelector('[data-period-day]');
@@ -2058,11 +2056,6 @@ function showCycle(key) {
       const add = f.querySelector('[data-log]');
       add.textContent = existing || extend ? 'Edit dates' : 'Log a range';
       add.onclick = () => open(existing || (extend ? last : null));
-      for (const p of log) {
-        const row = document.createElement('button'); row.type = 'button';
-        row.textContent = format(p.start) + (p.end ? ' – ' + format(p.end) : '') + (p.skipped?.length ? ' · ' + (dayDistance(p.start,p.end)+1-p.skipped.length) + ' days logged' : '') + '  ›';
-        row.onclick = () => open(p); f.querySelector('.periodHistory').append(row);
-      }
     }
   });
 }
