@@ -7683,6 +7683,8 @@ if (PHONE) {
     + `<button class="ib" id="phredo" aria-label="Redo">${ic('redo', 'currentColor', 19)}</button>`
     + `<button class="ib" id="phtabs" aria-label="Open notes"><b>1</b></button>`
     + `<button class="ib" id="phmore" aria-label="Note options">${ic('vmore', 'currentColor', 19)}</button></span>`);
+  // The calendar button goes last, at the right edge, as a right-panel toggle like the panel it opens.
+  $('#phed').append($('#calbtn')); $('#calbtn').innerHTML = ic('sidebarR', 'currentColor', 20);
   // Undo and Redo keep the keyboard up: the tap doesn't take focus from the note.
   for (const c of ['undo', 'redo']) {
     const b = $('#ph' + c);

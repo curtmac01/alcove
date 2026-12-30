@@ -745,7 +745,7 @@ html.phone .fab:active{transform:scale(.94)}
 html.phone .fab[hidden]{display:none}
 html.phone #app.sideopen #fabs,html.phone #app.calopen #fabs{display:none}
 html.phone #edbar .crumb,html.phone #edicons,html.phone #edbar .vsep,html.phone #syncBadge{display:none!important}
-/* iPhone: the calendar sits where the sync badge was, next to Back. Sync details open from the sync line instead. */
+/* iPhone: the calendar button is the last one at the right of the top bar. Sync details open from the sync line instead. */
 html.phone #calbtn{width:42px;height:42px;color:var(--ink2)}
 html.phone #savestate{cursor:pointer}
 html.phone #edbar{border-bottom:1px solid var(--line)}
@@ -983,6 +983,18 @@ html.phone #layoutToggle{display:none}
   #app[data-layout=focus] #list,#app:is([data-layout=compact],[data-layout=focus]) #side{pointer-events:none;opacity:0}
 }
 @media(min-width:1280px){#app.calopen{--layout-calendar:272px}}
+/* Mac: the calendar never covers the note. At every window width it takes its own column and the note narrows. */
+@media(min-width:681px) and (max-width:1279px){
+  html:not(.phone) #app.calopen{--layout-calendar:260px}
+  html:not(.phone) #rside{position:static;transform:none;box-shadow:none;width:auto;transition:none}
+  html:not(.phone) #app.calopen #rside{visibility:visible}
+}
+@media(min-width:1001px) and (max-width:1279px){html:not(.phone) #app.calopen{grid-template-columns:200px 240px minmax(0,1fr) 260px}}
+@media(min-width:681px) and (max-width:1000px){html:not(.phone) #app.calopen{grid-template-columns:0 240px minmax(0,1fr) 260px}}
+/* iPhone: opening the calendar slides the page left to make room, as a drawer that pushes rather than covers. */
+html.phone #app.calopen :is(#list,#ed){transform:translateX(calc(-1 * min(88vw,320px)))}
+html.phone #app.calopen #rside{box-shadow:none}
+@media(prefers-reduced-motion:no-preference){html.phone :is(#list,#ed){transition:transform .2s}}
 @media(prefers-reduced-motion:no-preference){
   #app.sliding{transition:grid-template-columns .2s ease-out}
   #app.sliding :is(#side,#list){transition:opacity .14s ease-out}
