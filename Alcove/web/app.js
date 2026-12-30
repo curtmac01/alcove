@@ -3224,15 +3224,22 @@ function renderTB() {
     else if (!hide.has(x)) out.push(TB_BY.get(x));
   }
   while (out.at(-1) === '|') out.pop();
-  $('#tb').innerHTML = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
-  $('#tb').insertAdjacentHTML('beforeend', `<button type="button" data-overflow title="More formatting" aria-label="More formatting" aria-haspopup="menu">${ic('more', 'currentColor', 18)}</button>`);
-  if (PHONE) $('#tb').insertAdjacentHTML('beforeend', `<button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('x', 'currentColor', 20)}</button>`);
+  // iPhone: no More button. Every formatting tool is in one row that scrolls sideways, the toolbar's own first.
+  if (PHONE) {
+    const shown = new Set(out.filter(t => t !== '|').map(t => t[0]));
+    const rest = tbOrder().filter(id => id !== '|' && !shown.has(id)).map(id => TB_BY.get(id));
+    if (rest.length) out.push('|', ...rest);
+  }
+  const buttons = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
+  $('#tb').innerHTML = PHONE
+    ? `<div class="tbpill">${buttons}</div><button type="button" class="kbdone" data-kb title="Hide Keyboard" aria-label="Hide keyboard">${ic('x', 'currentColor', 20)}</button>`
+    : buttons + `<button type="button" data-overflow title="More formatting" aria-label="More formatting" aria-haspopup="menu">${ic('more', 'currentColor', 18)}</button>`;
   fitToolbar();
 }
 const toolbar = $('#tb');
 if (!PHONE) $('#edfoot').before(toolbar);
 function fitToolbar() {
-  if (!toolbar.clientWidth) return;
+  if (PHONE || !toolbar.clientWidth) return; // the iPhone row scrolls instead
   const css = getComputedStyle(toolbar);
   const width = toolbar.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
   const more = toolbar.querySelector('[data-overflow]');
@@ -5475,7 +5482,7 @@ async function openSettings(pane) {
   <div class="themes" role="radiogroup" aria-label="Theme">${THEMES.map(([id, name]) => `<button type="button" class="thm${id === look ? ' on' : ''}" data-tp="${id}" role="radio" aria-checked="${id === look}"><span class="tprev"><i class="ts"></i><i class="tl"><b></b><b></b><b></b></i><i class="te"><b></b><b></b></i></span><span class="tn">${name}</span></button>`).join('')}</div></div>
   <div class="phead"><span>Notes</span></div>
   ${line('Font', 'The typeface for your notes', opt('s_nfont', s.noteFont || 'system', Object.entries(NOTE_FONTS).map(([v, [l]]) => [v, l])))}
-  ${line('Text Size', 'Headings grow and shrink with it', opt('s_nsize', s.noteSize || 'default', Object.entries(NOTE_SIZES).map(([v, [l]]) => [v, l])))}
+  ${line('Text Size', 'Headings grow and shrink with it', opt('s_nsize', s.noteSize || 'default', Object.entries(NOTE_SIZES).map(([v, [l, f]]) => [v, `${l} · ${Math.round((PHONE ? 15 : 14) * f)} pt`])))}
   ${line('Line Spacing', 'Room between lines of text', opt('s_nlead', s.noteLeading || 'default', Object.entries(NOTE_LEADING).map(([v, [l]]) => [v, l])))}
   ${PHONE ? '' : line('Line Width', 'How wide a note can get on a big window', opt('s_nwidth', s.noteWidth || 'default', Object.entries(NOTE_WIDTHS).map(([v, [l]]) => [v, l])))}`],
     ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose tools for the toolbar. The rest are in More (•••).</p>
