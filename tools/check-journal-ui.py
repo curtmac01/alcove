@@ -52,7 +52,7 @@ try:
         t.evaluate("qa.openDaily('2025-02-08')")
         c('#cycleLog')
         c('[data-period-day]')
-        t.wait_for_function("document.querySelector('#cycleLog').textContent === 'Cycle day 7'")
+        t.wait_for_selector('#cycleLog:text-is("Cycle day 7")')
         t.evaluate("qa.openDaily('2025-02-09')")
         expect(t.inner_text('#cycleLog')=='Cycle day 8 · Menstrual','unmark middle day without resetting cycle')
         t.evaluate("qa.openDaily(qa.dayKey(new Date()))")
