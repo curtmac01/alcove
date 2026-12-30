@@ -1373,7 +1373,7 @@ $('#side').addEventListener('drop', async e => {
   if (t.kind === 'trash') { if (sel !== n.id) await select(n.id); trashNote(n); }
 });
 
-async function go(v, query = '') { await commitBody(); historyOrigin = null; dropBlankDaily(); view = v; q = query; if (v.kind !== 'reminders' && !filtered().some(x => x.id === sel)) { sel = null; openLocked = null; } $('#q').value = q; $('#app').classList.remove('sideopen'); renderAll(); }
+async function go(v, query = '') { await commitBody(); showList(); historyOrigin = null; dropBlankDaily(); view = v; q = query; if (v.kind !== 'reminders' && !filtered().some(x => x.id === sel)) { sel = null; openLocked = null; } $('#q').value = q; $('#app').classList.remove('sideopen'); renderAll(); }
 function noteView(note) {
   const id = note.notebooks.find(nbExists);
   return id ? { kind: 'notebook', id, shortcut: note.id } : { kind: 'notes', shortcut: note.id };
@@ -2588,6 +2588,7 @@ let picking = null; // { notes: Set, nbs: Set, last }
 const noteDone = new Set(['reminders', 'leaflets']);
 function startPicking(noteId, nbId) {
   if (noteDone.has(view.kind) && !nbId) return;
+  showList();
   picking = { notes: new Set(noteId ? [noteId] : []), nbs: new Set(nbId ? [nbId] : []), last: noteId || null };
   if (PHONE) $('#app').classList.remove('editing');
   document.documentElement.classList.add('picking'); renderList(); renderSide();
@@ -7076,6 +7077,7 @@ async function openDateNote() {
 }
 function shortcutsHelp() {
   const rows = [['Command Palette', isMac ? '⌘K or ⌘P (⌥P)' : 'Ctrl+K or Ctrl+P (Alt+P)'], ['Quick Switcher', isMac ? '⌘O (⌥O)' : 'Ctrl+O (Alt+O)'], ['New Note', '⌥N'], ['New Note in New Tab', '⌥T'], ["Today's Daily Note", '⌥D'], ['Close Tab', '⌥W'], ['Toggle Calendar', '⌥C'], ['Search Notes', isMac ? '⌥F or ⌘F' : 'Alt+F or Ctrl+F'], ['Link to a Note', 'Type [['], ['Lock Alcove', '⌥L'], ['Settings', KEYS.settings]];
+  if (!PHONE) rows.push(['Toggle Focus', '⌘⇧F']);
   dialog({ title: 'Keyboard Shortcuts', html: `<div class="keys">${rows.map(([a, b]) => `<div><span>${esc(a)}</span><kbd>${esc(b)}</kbd></div>`).join('')}</div>`, ok: null, cancel: 'Close' });
 }
 function commandList() {
@@ -7133,8 +7135,12 @@ function commandList() {
   add('go-nb', 'Go to Notebook…', 'Go To', null, { icon: 'folder', sub: () => ({ ph: 'Pick a notebook', items: all('notebook').map(nb => ({ name: nbPathOf(nb), icon: 'folder', run: () => go({ kind: 'notebook', id: nb.id }) })).sort((a, b) => a.name.localeCompare(b.name)) }) });
   add('go-tag', 'Go to Tag…', 'Go To', null, { icon: 'hash', sub: () => ({ ph: 'Pick a tag', items: all('tag').sort(byTitle).map(t => ({ name: '#' + t.title, icon: 'hash', run: () => go({ kind: 'tag', id: t.id }) })) }) });
   add('switcher', 'Open Quick Switcher', 'Go To', () => setTimeout(() => openPalette('notes'), 0), { icon: 'search' });
-  add('search', 'Search Notes', 'Go To', () => { $('#q').focus(); $('#q').select(); }, { icon: 'search' });
+  add('search', 'Search Notes', 'Go To', searchNotes, { icon: 'search' });
   // View
+  if (!PHONE) {
+    add('focus-mode', layout === 'focus' ? 'Exit Focus' : 'Enter Focus', 'View', toggleFocus, {keys:'⌘⇧F'});
+    for (const [id,label] of Object.entries(layouts)) add('layout-' + id, label + ' Layout', 'View', () => setLayout(id));
+  }
   add('cal', $('#app').classList.contains('calopen') ? 'Hide Calendar' : 'Show Calendar', 'View', () => { setRtab('cal'); setCal(!$('#app').classList.contains('calopen')); }, { icon: 'sidebarR' });
   add('flashback', 'Show Flashback', 'View', () => { setRtab('flash'); setCal(true); }, { icon: 'flash' });
   add('flashset', 'Flashback Settings', 'Settings', () => openSettings('flashback'), { icon: 'flash' });
@@ -7293,6 +7299,53 @@ function closePalette(keepFocus) {
   if (!keepFocus && range && body.contains(range.startContainer)) { body.focus(); const s = getSelection(); s.removeAllRanges(); s.addRange(range); }
 }
 
+// Mac layout is a device preference. Keep the preceding browsing view across launches.
+const layouts = { standard:'Standard', compact:'Compact', focus:'Focus' };
+let layout = 'standard', browseLayout = 'standard', slideTimer;
+function setLayout(next, animate = true) {
+  if (PHONE || !Object.hasOwn(layouts, next)) return;
+  const app = $('#app'), button = $('#layoutToggle');
+  if (next !== 'focus') browseLayout = next;
+  if (animate && layout !== next) {
+    app.classList.add('sliding');
+    clearTimeout(slideTimer);
+    slideTimer = setTimeout(() => app.classList.remove('sliding'), 240);
+  }
+  layout = next;
+  app.classList.remove('sideopen');
+  app.dataset.layout = next;
+  const focus = next === 'focus';
+  $('#side').inert = next !== 'standard';
+  $('#list').inert = focus;
+  const lines = {standard:'M8 4v16M14 4v16', compact:'M9 4v16', focus:'M7 9h10M7 12h10M7 15h7'};
+  button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="' + lines[next] + '"/></svg>';
+  button.setAttribute('aria-pressed', String(focus));
+  button.title = layouts[next] + ' · ' + (focus ? 'Exit Focus' : 'Enter Focus') + ' (⌘⇧F) · Right-click for layouts';
+  if (animate) {
+    try { localStorage.setItem('alcove.layout', JSON.stringify({layout, browseLayout})); } catch { /* session only */ }
+  }
+}
+function toggleFocus() { setLayout(layout === 'focus' ? browseLayout : 'focus'); }
+function showList() { if (layout === 'focus') setLayout(browseLayout); }
+function searchNotes() { showList(); $('#q').focus(); $('#q').select(); }
+if (!PHONE) {
+  try {
+    const saved = JSON.parse(localStorage.getItem('alcove.layout') || '{}');
+    if (saved?.browseLayout === 'compact') browseLayout = 'compact';
+    if (Object.hasOwn(layouts, saved?.layout)) layout = saved.layout;
+  } catch { /* default layout */ }
+  setLayout(layout, false);
+  const button = $('#layoutToggle');
+  button.onmousedown = e => e.preventDefault();
+  button.onclick = toggleFocus;
+  button.oncontextmenu = e => {
+    e.preventDefault();
+    menu(button, Object.entries(layouts).map(([id,label]) => ({
+      label, check:layout === id, act:() => { setLayout(id); button.focus(); }
+    })));
+  };
+}
+
 // ---------- render + shell ----------
 function renderAll() { renderSide(); renderList(); renderEditor(); renderTB(); }
 $('#setbtn').innerHTML = ic('gear', 'currentColor', 16);
@@ -7366,7 +7419,13 @@ $('#calbtn').onclick = () => setCal(!$('#app').classList.contains('calopen')); $
 $('#footnote').innerHTML = `${ic('shield', 'currentColor', 12)} Encrypted`;
 $('#menu').innerHTML = ic('menu', 'currentColor', 18); $('#back').innerHTML = ic('back', 'currentColor', 18); $('#searchico').innerHTML = ic('search', 'currentColor', 15);
 $('#setbtn').onclick = () => { $('#app').classList.remove('sideopen'); openSettings(); };
-$('#menu').onclick = () => $('#app').classList.toggle('sideopen');
+$('#menu').onclick = () => {
+  if (layout === 'compact') {
+    setLayout('standard');
+    if (innerWidth > 1000) return;
+  }
+  $('#app').classList.toggle('sideopen');
+};
 $('#back').onclick = async () => { if ($('#app').classList.contains('writing')) return writingMode(false); if (historyOrigin) return returnToOrigin(); await commitBody(); $('#app').classList.remove('editing'); void sendEdits(); };
 // What Option and a letter type on a US Mac keyboard. When Option and a letter type something else (an @ on a German
 // keyboard, ł on a Polish one), the person is typing, so in a text field the Option shortcuts stand aside.
@@ -7385,8 +7444,12 @@ addEventListener('keydown', e => {
   if ((mod && !e.shiftKey && k === 'o') || (e.altKey && code === 'KeyO')) { e.preventDefault(); return openPalette('notes'); }
   if (pal) return;
   if (mod && e.key === ',') { e.preventDefault(); return openSettings(); }
+  if (!PHONE && mod && e.shiftKey && k === 'f') {
+    e.preventDefault(); if (!e.repeat) toggleFocus(); return;
+  }
   if (e.key === 'Escape') {
     if (!popEl && !linkPick && $('#app').classList.contains('writing')) writingMode(false);
+    else if (layout === 'focus' && !e.defaultPrevented && !popEl && !linkPick && !picking && !e.isComposing) showList();
     else if (!PHONE && !popEl && !linkPick && !e.isComposing && document.activeElement === body) body.blur();
     closePop(); closeLinkPick(null); stopPicking();
   }
@@ -7396,7 +7459,7 @@ addEventListener('keydown', e => {
   else if (e.altKey && code === 'KeyT') { e.preventDefault(); newNote(true); }
   else if (e.altKey && code === 'KeyW') { e.preventDefault(); if (act >= 0) closeTab(act); }
   else if (e.altKey && code === 'KeyC') { e.preventDefault(); setCal(!$('#app').classList.contains('calopen')); }
-  else if ((e.altKey && code === 'KeyF') || (mod && k === 'f')) { e.preventDefault(); $('#q').focus(); $('#q').select(); }
+  else if ((e.altKey && code === 'KeyF') || (mod && k === 'f')) { e.preventDefault(); searchNotes(); }
 });
 // The Mac app's menu bar runs commands through this.
 if (window.webkit?.messageHandlers?.folioStore) document.documentElement.classList.add('native');

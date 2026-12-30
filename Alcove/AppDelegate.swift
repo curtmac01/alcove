@@ -249,6 +249,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ]))
 
         main.addItem(menu("View", [
+            command("Toggle Focus", "focus-mode", key: "f", [.command, .shift]),
+            command("Standard Layout", "layout-standard"),
+            command("Compact Layout", "layout-compact"),
+            command("Focus Layout", "layout-focus"),
+            .separator(),
             command("Show or Hide Calendar", "cal", key: "c", [.command, .option]),
             .separator(),
             command("Use Light Mode", "mode-light"),

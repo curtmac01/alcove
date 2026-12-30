@@ -969,6 +969,21 @@ html.phone #syncBadge{width:40px;height:44px}
 #slashMenu small{margin-left:auto;opacity:.72}
 #slashMenu button[aria-selected=true]{background:var(--blue);color:var(--onacc)}
 html.phone #slashMenu button{min-height:44px}
+
+/* Keep the calendar in its own track. Narrow Mac windows use the existing overlay. */
+html.phone #layoutToggle{display:none}
+#layoutToggle{color:var(--blue);flex:none;margin-right:5px}
+@media(min-width:681px){
+  #app[data-layout=compact]{grid-template-columns:0px 300px minmax(0,1fr) var(--layout-calendar,0px)}
+  #app[data-layout=focus]{grid-template-columns:0px 0px minmax(0,1fr) var(--layout-calendar,0px)}
+  #app[data-layout=compact] #menu{display:grid}
+  #app[data-layout=focus] #list,#app:is([data-layout=compact],[data-layout=focus]) #side{pointer-events:none;opacity:0}
+}
+@media(min-width:1280px){#app.calopen{--layout-calendar:272px}}
+@media(prefers-reduced-motion:no-preference){
+  #app.sliding{transition:grid-template-columns .2s ease-out}
+  #app.sliding :is(#side,#list){transition:opacity .14s ease-out}
+}
 </style>
 </head>
 <body>
@@ -1012,6 +1027,7 @@ html.phone #slashMenu button{min-height:44px}
   <section id="ed">
     <div id="tabbar" class="hidden" role="tablist" aria-label="Open notes"></div>
     <div id="edbar">
+        <button class="ib" id="layoutToggle" aria-label="Toggle Focus" aria-keyshortcuts="Meta+Shift+F" aria-haspopup="menu"></button>
         <button class="ib" id="back" aria-label="Back to list"></button>
         <div class="crumb" id="crumb"></div>
         <button class="ib" id="syncBadge" hidden></button>
