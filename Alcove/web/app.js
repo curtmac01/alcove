@@ -5488,7 +5488,7 @@ async function openSettings(pane) {
   <h3>Integrations</h3>
   ${garminBridge() ? line('Garmin', '<span id="garminStatus" role="status">Personal API · This device only</span>', '<button type="button" class="btn" id="s_garmin" disabled>Checking…</button>') : ''}
   ${line('Oura', '<span id="ouraStatus">Sleep, readiness and activity</span>', '<button type="button" class="btn" id="s_oura"></button>')}
-  ${line('Cycle Tracking', '', '<button type="button" class="btn" id="s_cycle_details" aria-label="Cycle Tracking settings">' + (cycleEnabled ? 'On' : 'Off') + ' ›</button>')}
+  ${line('Cycle Tracking', 'This device only', sw('s_cycle', cycleEnabled, 'Cycle Tracking'))}
   <h3>Danger Zone</h3>
   ${line('Erase Everything', store.native ? `Deletes all Alcove data on this ${DEV}` : 'Deletes all Alcove data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`],
     ['advanced', 'Advanced', 'more', `<p class="pintro">Extra controls for dates, new note titles and the sidebar. Alcove works fine if you leave these as they are.</p>
@@ -5598,23 +5598,12 @@ async function openSettings(pane) {
     $f('#s_cf').oninput = e => { $f('#s_cfprev').textContent = e.target.value.trim() ? dailyTitle(tk, e.target.value) : '—'; };
     $f('#s_cf').onchange = e => setFmt(e.target.value);
     $f('#s_dnb').onchange = e => { s.dailyNb = e.target.value; save(s); renderSide(); };
-    const cycleDetails = $f('#s_cycle_details');
-    cycleDetails.onclick = () => {
-      if (periodSession !== cipher) return toast('Cycle dates are unavailable. Try unlocking Alcove again.');
-      dialog({title:'Cycle Tracking', ok:null, cancel:'Done',
-        text:'Log period days and see your cycle day and estimated phase in daily notes.',
-        html:'<div class="set">' + line('Cycle Tracking', '', sw('s_cycle',cycleEnabled,'Cycle Tracking')) +
-          '</div><p>Dates stay encrypted on this device. They aren’t synced or included in Alcove backups. Turning this off hides your log without deleting it.</p>',
-        onOpen:panel => {
-          const toggle = panel.querySelector('#s_cycle');
-          toggle.onchange = async () => {
-            toggle.disabled = true;
-            if (!await setCycleEnabled(toggle.checked) && cipher) toast('Could not save Cycle Tracking settings.');
-            toggle.checked = cycleEnabled; toggle.disabled = false;
-            cycleDetails.textContent = (cycleEnabled ? 'On' : 'Off') + ' ›';
-          };
-        }
-      });
+    const cycleToggle = $f('#s_cycle');
+    cycleToggle.onchange = async () => {
+      cycleToggle.disabled = true;
+      if (!await setCycleEnabled(cycleToggle.checked) && cipher) toast('Could not save Cycle Tracking settings.');
+      cycleToggle.checked = cycleEnabled;
+      cycleToggle.disabled = false;
     };
     const ouraButton = $f('#s_oura'), status = $f('#ouraStatus');
     let connected = ouraState === 'connected';
