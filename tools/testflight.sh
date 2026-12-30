@@ -70,7 +70,7 @@ for target in ios macos; do
   executable=$(plutil -extract CFBundleExecutable raw "$info")
   if [[ "$target" == macos ]]; then executable="MacOS/$executable"; fi
   has_garmin=0
-  if LC_ALL=C grep -aFq 'folioGarmin' "$app$contents/$executable"; then has_garmin=1; fi
+  if LC_ALL=C grep -aFq 'personal.connectapi.garmin.com' "$app$contents/$executable"; then has_garmin=1; fi
   [[ "$has_garmin" == "${ALCOVE_PERSONAL_GARMIN:-0}" ]] || { echo "Unexpected Garmin configuration for $target"; exit 1; }
   echo "Verified $target personal Garmin connector = $has_garmin"
   [[ $(plutil -extract CFBundleIdentifier raw "$info") == com.curtmac.alcove.phone ]]
