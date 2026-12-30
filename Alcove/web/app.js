@@ -3224,6 +3224,14 @@ function renderTB() {
     else if (!hide.has(x)) out.push(TB_BY.get(x));
   }
   while (out.at(-1) === '|') out.pop();
+  // iPhone: Attach File always comes first, at the far left, then a divider.
+  if (PHONE) {
+    const i = out.findIndex(t => t !== '|' && t[0] === 'attach'); if (i >= 0) out.splice(i, 1);
+    while (out[0] === '|') out.shift();
+    for (let j = out.length - 1; j > 0; j--) if (out[j] === '|' && out[j - 1] === '|') out.splice(j, 1);
+    while (out.at(-1) === '|') out.pop();
+    out.unshift(TB_BY.get('attach'), ...(out.length ? ['|'] : []));
+  }
   // iPhone: the toolbar's tools (Settings > Toolbar) in one row that scrolls sideways, none cut, with More at its end.
   const buttons = out.map(t => t === '|' ? '<span class="sep"></span>' : `<button type="button" data-cmd="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${t[1]}</button>`).join('');
   const more = `<button type="button" data-overflow title="More formatting" aria-label="More formatting" aria-haspopup="menu">${ic('more', 'currentColor', 18)}</button>`;
