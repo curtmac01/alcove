@@ -286,7 +286,7 @@ if (window.DOMPurify) {
   DOMPurify.addHook('uponSanitizeElement', (n, d) => { if (d.tagName === 'img' && !REF_ID.test(n.getAttribute?.('data-file') || '')) n.parentNode?.removeChild(n); });
   DOMPurify.addHook('afterSanitizeAttributes', n => {
     const t = n.tagName;
-    const keep = t === 'UL' ? ['checklist', 'toggle'] : t === 'A' ? ['wikilink', 'attach'] : [];
+    const keep = t === 'UL' ? ['checklist', 'toggle'] : t === 'OL' ? ['checklist'] : t === 'A' ? ['wikilink', 'attach'] : [];
     if (n.hasAttribute('class')) { const c = n.getAttribute('class').split(/\s+/).filter(x => keep.includes(x)); c.length ? n.setAttribute('class', c[0]) : n.removeAttribute('class'); }
     if (n.hasAttribute('data-checked') && t !== 'LI') n.removeAttribute('data-checked');
     if (n.hasAttribute('data-open') && (t !== 'LI' || n.getAttribute('data-open') !== 'false')) n.removeAttribute('data-open');
@@ -2292,48 +2292,50 @@ const PLAN_FIRST = [
 // Guides and examples are regular editable notes. Only real dated pages have daily/period keys.
 const planning = {
   day: {
-    title: 'Daily', current: 'Today’s note', sample: 'The One With the Running Shoes',
+    title: 'Daily', current: 'Today’s note', sample: 'Today’s priorities',
     intro: 'Every day starts with a fresh page. Write a journal entry, make a to-do list, or save an article or an idea. By default, Alcove opens today’s note when you start the app.',
     tip: 'Want a little structure? Pick three things you’d be glad to have done by tonight. Even one is a good start.',
     wins: ['Read Genesis 1–3 over coffee.', 'Introduce myself in Spanish without checking my notes.', 'Finish my first Couch to 5K run.'],
     reflection: 'I nearly talked myself out of going. Then my neighbor showed up in running shoes.'
   },
   week: {
-    title: 'Weekly', current: 'This week’s note', sample: 'The One Where We Start Running',
+    title: 'Weekly', current: 'This week’s note', sample: 'W02 - The Week Where We Start Running',
     intro: 'One page holds the whole week. On Monday, imagine it’s Friday afternoon. What three results would make you glad you spent the week this way?',
     tip: 'That’s your Monday Vision. Choose one small step for today. Come back for Friday Reflection and write down what worked and what you’ll change.',
     wins: ['Finish week one of Couch to 5K.', 'Read the first seven days of my Bible plan.', 'Order coffee in Spanish.'],
     reflection: 'Having a running buddy got me out the door three times. Next week we’ll meet before work instead of trying to squeeze it in after dinner.'
   },
   month: {
-    title: 'Monthly', current: 'This month’s note', sample: 'The One With the Coffee Order',
+    title: 'Monthly', current: 'This month’s note', sample: 'A month of practice',
     intro: 'Give the month a direction. Choose three results you could point to on the last day, then decide which one needs time this week.',
     tip: 'At month’s end, read your Friday reflections. What earned a place in next month’s plan?',
     wins: ['Finish four weeks of Couch to 5K.', 'Complete the first month of my Bible reading plan.', 'Have a short conversation in Spanish at the café.'],
     reflection: 'I could order coffee, but I froze when the barista asked a follow-up question. Next month I’ll practice listening with a friend.'
   },
   quarter: {
-    title: 'Quarterly', current: 'This quarter’s note', sample: 'The One With the Finish Line',
+    title: 'Quarterly', current: 'This quarter’s note', sample: 'My first 5K',
     intro: 'A quarter gives you three months to finish something meaningful. Pick three outcomes and name the first sign of progress you want to see this month.',
     tip: 'Revisit this page when you plan a month. At the end of the quarter, decide what to finish, carry forward, or let go.',
     wins: ['Finish Couch to 5K and run my first 5K.', 'Complete the first 90 days of my Bible plan.', 'Talk with a language partner for ten minutes in Spanish.'],
     reflection: 'We crossed the finish line together. I want to keep our Saturday runs, even without a race on the calendar.'
   },
   year: {
-    title: 'Yearly', current: 'This year’s note', sample: 'The One Where We Speak Spanish',
+    title: 'Yearly', current: 'This year’s note', sample: 'A year of new habits',
     intro: 'Use this page for the long view. Imagine looking back a year from now. Which three changes would matter most to you?',
     tip: 'Choose a first milestone for this quarter. When the year ends, write down what changed and what you want to keep.',
     wins: ['Read the Bible in a year.', 'Learn Spanish well enough to spend a whole dinner speaking it.', 'Run my first 5K and make Saturday runs a habit.'],
     reflection: 'At dinner I told a joke in Spanish and everyone laughed. That was the moment I realized I’d stopped translating in my head.'
   }
 };
-function planBody(p, sample = false, plan = planning[p]) {
-  const wins = sample ? '<ol>' + plan.wins.map(w => '<li>' + w + '</li>').join('') + '</ol>' : '';
-  if (p === 'day') return '<p><b>Three wins for today</b></p>' + wins + '<p><b>Worth remembering</b> ' + (sample ? plan.reflection : '') + '</p>';
+function planBody(p, sample = false, plan = planning[p], legacy = false) {
+  const rows = sample ? plan.wins.map(w => '<li>' + w + '</li>').join('') : L1.repeat(3);
+  const wins = legacy ? '<ol>' + rows + '</ol>' :
+    '<ol class="checklist">' + rows.replaceAll('<li>', '<li data-checked="false">') + '</ol>';
+  if (p === 'day') return '<p><b>Three wins for today</b></p>' + (sample ? wins : '') + '<p><b>Worth remembering</b> ' + (sample ? plan.reflection : '') + '</p>';
   const start = p === 'week' ? 'Monday Vision' : 'Three wins for this ' + p;
   const finish = p === 'week' ? 'Friday Reflection' : 'Looking back';
   const prompt = {week:'What worked? What will I change next week?',month:'What deserves another month?',quarter:'What will I carry forward or let go?',year:'What changed? What do I want to keep?'};
-  return '<h2>' + start + '</h2>' + (sample ? wins : '<ol>' + L1.repeat(3) + '</ol>') +
+  return '<h2>' + start + '</h2>' + wins +
     '<h2>' + finish + '</h2><p>' + (sample ? plan.reflection : prompt[p]) + '</p>' + (sample ? '' : '<p><br></p>');
 }
 const planLinks = new Map(Object.entries(planning).map(([p,plan]) => ['alcove-now-'+p, {
@@ -2355,12 +2357,24 @@ const firstExamples = {
   quarter: {sample: 'A season to finish things', wins: ['The family has a first chapter to read.', 'The guide is published.', 'We know three local trails well enough to take friends.'], reflection: 'Sharing a rough chapter brought out stories I’d never heard. I’ll send the next one sooner.'},
   year: {sample: 'A year to remember', wins: ['Everyone in the family has a copy of Grandma’s stories.', 'New teammates can learn the job from our guide.', 'A walk together is part of our weekends.'], reflection: 'The book is on the shelf. The Sunday visits are what I want to keep.'}
 };
+const previousSampleTitles = {'day': 'The One With the Running Shoes', 'week': 'The One Where We Start Running', 'month': 'The One With the Coffee Order', 'quarter': 'The One With the Finish Line', 'year': 'The One Where We Speak Spanish'};
 function refreshPlanningExamples(s) {
-  for (const [p,old] of Object.entries(firstExamples)) {
+  const templates = templatesNb();
+  for (const [p,plan] of Object.entries(planning)) {
+    if (p !== 'day') {
+      const blank = planBody(p,false,plan,true);
+      for (const n of notes()) {
+        if (n.locked || n.deletedAt || n.html !== blank) continue;
+        if (n.period !== p && !(templates && n.notebooks.includes(templates) && n.title === plan.title+' Note')) continue;
+        n.html = planBody(p); n.text = htmlText(n.html); save(n);
+      }
+    }
     const prefix = 'plan-' + s.id + '-' + p + '-';
     const n = items.get(prefix+'sample');
+    const old = n?.title === 'Example · ' + previousSampleTitles[p] ?
+      {...plan,sample:previousSampleTitles[p]} : firstExamples[p];
     const title = 'Example · ' + old.sample;
-    if (!n?.example || n.locked || n.deletedAt || n.title !== title || n.html !== planBody(p,true,old)) continue;
+    if (!n?.example || n.locked || n.deletedAt || n.title !== title || n.html !== planBody(p,true,old,true)) continue;
     n.title = 'Example · ' + planning[p].sample;
     n.html = planBody(p,true);
     n.text = htmlText(n.html);
@@ -2373,13 +2387,13 @@ function refreshPlanningExamples(s) {
     guide.text = htmlText(guide.html);
     save(guide);
   }
-  s.planningExamplesV2 = true;
+  s.planningExamplesV3 = true;
   save(s);
 }
 function setupPlanning() {
   const s = settings();
   if (s.planningV1) {
-    if (!s.planningExamplesV2) refreshPlanningExamples(s);
+    if (!s.planningExamplesV3) refreshPlanningExamples(s);
     return;
   }
   const templates = templatesNb();
@@ -2419,7 +2433,7 @@ function setupPlanning() {
       save(blankNote({title,period:p,pkey:k,notebooks:[nb],...content}));
     }
   }
-  s.planningV1 = s.planningExamplesV2 = true; save(s);
+  s.planningV1 = s.planningExamplesV3 = true; save(s);
 }
 
 const STARTER_TEMPLATES = [
@@ -3505,7 +3519,7 @@ function run(cmd) {
   if (cmd === 'indent' || cmd === 'outdent') return changeIndent(cmd);
   if (/^(h1|h2|h3|p|blockquote|pre)$/.test(cmd)) { const b = curBlock(); document.execCommand('formatBlock', false, b && b.tagName.toLowerCase() === cmd && cmd !== 'p' ? 'p' : cmd); }
   else if (cmd === 'checklist') {
-    let li = curBlock()?.closest?.('li'); const ul = li?.closest('ul');
+    let li = curBlock()?.closest?.('li'); const ul = li?.closest('ul, ol.checklist');
     if (ul?.classList.contains('checklist')) { ul.classList.remove('checklist'); ul.querySelectorAll('li').forEach(l => l.removeAttribute('data-checked')); }
     else {
       if (!ul) document.execCommand('insertUnorderedList');
@@ -3908,7 +3922,7 @@ body.addEventListener('drop', e => {
 });
 body.addEventListener('click', e => {
   const fh = foldHit(e); if (fh) { e.preventDefault(); return flip(fh); }
-  const li = e.target.closest('ul.checklist > li');
+  const li = e.target.closest('ul.checklist > li, ol.checklist > li');
   if (li && e.clientX - li.getBoundingClientRect().left < 24 && body.isContentEditable) { li.dataset.checked = li.dataset.checked === 'true' ? 'false' : 'true'; bodyChanged(); }
   const wl = e.target.closest('a.wikilink[data-note]');
   if (wl) {
@@ -3954,7 +3968,7 @@ body.addEventListener('keydown', e => {
     if (el && (e.metaKey || e.ctrlKey)) { e.preventDefault(); return flip(el); }
     if (!e.shiftKey && !e.altKey && toggleReturn(e)) return;
   }
-  if (e.key === 'Enter') { setTimeout(() => { const li = curBlock()?.closest?.('ul.checklist > li'); if (li && !li.textContent.trim()) li.dataset.checked = 'false'; }, 0); }
+  if (e.key === 'Enter') { setTimeout(() => { const li = curBlock()?.closest?.('ul.checklist > li, ol.checklist > li'); if (li && !li.textContent.trim()) li.dataset.checked = 'false'; }, 0); }
   if (e.key === 'Tab') { e.preventDefault(); changeIndent(e.shiftKey ? 'outdent' : 'indent'); }
   if (e.key !== ' ') return;
   const s = getSelection(); if (!s.isCollapsed) return;
