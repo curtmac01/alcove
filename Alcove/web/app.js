@@ -5594,7 +5594,7 @@ async function openSettings(pane) {
   <div class="phead"><span>Sidebar</span></div>
   ${line('Default Sidebar View', 'The sidebar view Alcove opens on', opt('s_deftab', s.defaultTab || 'last', [['last', 'Last Used'], ['home', 'Home'], ['notebooks', 'Notebooks'], ['tags', 'Tags and Colors']]))}`],
   ];
-  const html = `<div class="paneTitle"><button type="button" class="setback" aria-label="Back to Settings">${ic('back','currentColor',21)}</button><strong></strong></div><div class="setwrap"><nav class="setnav" role="tablist" aria-label="Settings sections">${panes.map(([id, label, icon]) => `<button type="button" role="tab" data-pane="${id}" aria-selected="${id === pane}" class="${id === pane ? 'on' : ''}">${ic(icon, 'currentColor', 14)}<span>${label}</span></button>`).join('')}</nav>
+  const html = `<div class="paneTitle"><button type="button" class="setback" aria-label="Back to Settings">${ic('back','currentColor',21)}</button><strong></strong></div><div class="setwrap"><nav class="setnav" role="tablist" aria-label="Settings sections">${panes.map(([id, label, icon]) => `<button type="button" role="tab" data-pane="${id}" aria-selected="${id === pane}" class="${id === pane ? 'on' : ''}">${ic(icon, 'currentColor', 14)}<span>${id === 'keyboard' ? 'Shortcuts' : label}</span></button>`).join('')}</nav>
   <div class="set">${panes.map(([id, label, , h]) => `<section data-pane="${id}"${id === pane ? '' : ' hidden'}><h4>${label}</h4>${h}</section>`).join('')}</div></div>`;
   dialog({ title: 'Settings', html, ok: null, cancel: 'Done', wide: 'wide xwide setdlg', onOpen: f => {
     const place = () => {
@@ -7195,7 +7195,7 @@ function initKeyEditor(form) {
       const keys = bindings(id), changed = Object.hasOwn(customKeys,id);
       if (exact && !keys.includes(exact) || !label.toLowerCase().includes(text) ||
           filter==='Conflicts' && !keys.some(clash) || filter==='Assigned' && !keys.length ||
-          filter==='Unassigned' && keys.length || filter==='Assigned by me' && !(changed && keys.length)) return '';
+          filter==='Unassigned' && keys.length || filter==='Assigned by me' && !changed) return '';
       const chips = keys.map(k => `<button type="button" data-remove="${esc(k)}" class="hkChip${clash(k)?' conflict':''}" aria-label="Remove ${esc(keyLabel(k))} from ${esc(label)}">${esc(keyLabel(k))} <span>×</span></button>`).join('');
       return `<div class="hkRow" data-command="${id}"><span>${esc(label)}</span><div class="hkKeys">${chips}
         ${target===id ? '<button type="button" data-hk="cancel" class="hkChip recording">Press hotkey…</button>' : !keys.length ? '<span class="hkChip">Blank</span>' : ''}</div>
