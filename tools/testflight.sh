@@ -81,6 +81,10 @@ for target in ios macos; do
   else
     test -f "$app/web/app.js"
   fi
+  resources="$app"
+  if [[ "$target" == macos ]]; then resources="$app/Contents/Resources"; fi
+  plutil -lint "$resources/PrivacyInfo.xcprivacy"
+  grep -Fq 'id="s_privacy"' "$resources/web/app.js"
   [[ -z "$(find "$app" -iname '*sparkle*' -print)" ]]
   if [[ "$mode" != check ]]; then
     codesign --verify --deep --strict "$app"
