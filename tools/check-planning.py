@@ -1,6 +1,6 @@
 """Exercise the real guide links, starter pages, template migration and keyboard navigation."""
 from pathlib import Path
-exec(Path('tools/check-navigation.py').read_text().split('def run():')[0].replace('2200','5000').replace('window.qa={','window.qa={openNoteInNotebook,setupPlanning,periodKey,PLAN_FIRST,'))
+exec(Path('tools/check-navigation.py').read_text().split('def run():')[0].replace('2200','5000').replace('window.qa={','window.qa={openNoteInNotebook,firstExamples,planBody,setupPlanning,periodKey,PLAN_FIRST,'))
 playwright = p
 try:
     for phone in (False,True):
@@ -16,7 +16,7 @@ try:
             expect(t.locator('#body a.wikilink:not(.broken)').count()==4,p+' links')
             if p=='day': snap('guide')
             c('#body a.wikilink')
-            expect(t.input_value('#title').startswith('Example · ') and t.locator('#body ol li').count()==3,p+' filled example')
+            expect(t.input_value('#title').startswith('Example · The One ') and t.locator('#body ol li').count()==3,p+' filled example')
             if p=='week': snap('example')
             guide(p)
             c('#body [data-note=alcove-now-'+p+']')
@@ -46,6 +46,17 @@ try:
             old.html=qa.PLAN_FIRST.find(([name])=>name===old.title)[1];save(old);
             edited.html='<p>My own plan</p>';save(edited);delete s.planningV1;save(s);qa.setupPlanning();await flush()""")
         expect(t.evaluate("qa.all('note').find(n=>n.title==='Weekly Note').html.includes('Monday Vision') && qa.all('note').find(n=>n.title==='Monthly Note').html==='<p>My own plan</p>'"),'only untouched starters migrate')
+        js("""const s=settings(), notes=qa.all('note');
+            for (const p of ['week','year']) {
+                const n=notes.find(n=>n.id.endsWith('-'+p+'-sample')), prior=qa.firstExamples[p];
+                const guide=notes.find(n=>n.id.endsWith('-'+p+'-guide'));
+                guide.html=guide.html.replace(n.title,'Example · '+prior.sample);save(guide);
+                n.title='Example · '+prior.sample;
+                n.html=qa.planBody(p,true,prior)+(p==='year'?'<p>My goal</p>':'');save(n);
+            }
+            delete s.planningExamplesV2;save(s);qa.setupPlanning();await flush()""")
+        expect(t.evaluate("""qa.all('note').some(n=>n.id.endsWith('-week-guide') && n.html.includes('The One Where We Start Running')) &&
+            qa.all('note').some(n=>n.id.endsWith('-year-sample') && n.html.includes('My goal'))"""),'refresh sample links and preserve edits')
         t.reload()
         t.wait_for_selector('#app:not(.hidden)')
         expect(t.evaluate("qa.all('note').filter(n=>n.id.endsWith('-guide')).length===5"),'no duplicates')
