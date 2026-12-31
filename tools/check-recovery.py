@@ -60,10 +60,10 @@ with sync_playwright() as p:
         t.wait_for_selector('#app:not(.hidden)')
         assert t.input_value('#title') == 'A Private Place to Think'
         t.click('#body a.wikilink')
-        t.wait_for_selector('#body :text("Open the calendar.")')
+        t.wait_for_function("() => document.querySelector('#title').value !== 'A Private Place to Think' && !document.querySelector('#body').innerText.trim()")
         today = t.input_value('#title')
         tour = t.inner_text('#body')
-        assert 'Packing List' in tour
+        assert not tour.strip()
         sizes = t.evaluate("['title','body'].map(id => getComputedStyle(document.getElementById(id)).fontSize)")
         assert sizes == (['28px', '15px'] if phone else ['26px', '14px']), sizes
         assert t.evaluate("qa.dateLocale('%%%')==='en-US' && qa.dateLocale('fr_CA')==='fr-CA'")

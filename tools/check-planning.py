@@ -1,0 +1,75 @@
+"""Exercise the real guide links, starter pages, template migration and keyboard navigation."""
+from pathlib import Path
+exec(Path('tools/check-navigation.py').read_text().split('def run():')[0].replace('2200','5000').replace('window.qa={','window.qa={openNoteInNotebook,setupPlanning,periodKey,PLAN_FIRST,'))
+playwright = p
+try:
+    for phone in (False,True):
+        page(390 if phone else 1440,844,phone)
+        def guide(p):
+            t.evaluate("p=>qa.openNoteInNotebook(qa.all('note').find(n=>n.id.endsWith('-'+p+'-guide')).id)",p)
+        def snap(name):
+            t.wait_for_timeout(160)
+            t.locator('#ed').screenshot(path='/tmp/plan-'+name+('-phone' if phone else '-mac')+'.png')
+        expect(t.evaluate("qa.all('note').some(n=>n.title==='A Quick Tour' && n.text.includes('Open the calendar.'))"), 'walkthrough kept')
+        for i,p in enumerate(['day','week','month','quarter','year']):
+            guide(p)
+            expect(t.locator('#body a.wikilink:not(.broken)').count()==4,p+' links')
+            if p=='day': snap('guide')
+            c('#body a.wikilink')
+            expect(t.input_value('#title').startswith('Example · ') and t.locator('#body ol li').count()==3,p+' filled example')
+            if p=='week': snap('example')
+            guide(p)
+            c('#body [data-note=alcove-now-'+p+']')
+            t.wait_for_selector('#body a[data-note=alcove-templates]',state='detached')
+            title=t.input_value('#title')
+            expect(t.evaluate("""([p,title])=>qa.all('note').filter(n=>n.title===title && (p==='day' ? n.daily===qa.dayKey(new Date()) : n.period===p && n.pkey===qa.periodKey(p,new Date()))).length===1""",[p,title]),p+' live page')
+            if p=='day':
+                expect(not t.inner_text('#body').strip(),'blank daily page')
+            else:
+                expect(t.locator('#body ol li').count()==3 and not t.inner_text('#body ol').strip(),p+' open writing slots')
+            if p=='week':
+                expect(t.locator('#body h2').all_text_contents()==['Monday Vision','Friday Reflection'],'weekly rhythm')
+                snap('weekly')
+            if i < 4:
+                guide(p)
+                t.keyboard.press('Meta+'+str(i+1))
+                t.wait_for_selector('#body a[data-note=alcove-templates]',state='detached')
+                expect(t.input_value('#title')==title,p+' key opens same page')
+        guide('day')
+        c('#body [data-note=alcove-daily-settings]')
+        t.wait_for_selector('#s_tpl')
+        t.keyboard.press('Escape')
+        c('#body [data-note=alcove-templates]')
+        expect(t.is_visible('#listtitle') and t.inner_text('#listtitle')=='Templates','templates link')
+        expect(t.evaluate("qa.all('note').find(n=>n.title==='Daily Note').html.match(/<p>/g).length===2"), 'two daily prompts')
+        js("""const s=settings(), notes=qa.all('note'), old=notes.find(n=>n.title==='Weekly Note'), edited=notes.find(n=>n.title==='Monthly Note');
+            old.html=qa.PLAN_FIRST.find(([name])=>name===old.title)[1];save(old);
+            edited.html='<p>My own plan</p>';save(edited);delete s.planningV1;save(s);qa.setupPlanning();await flush()""")
+        expect(t.evaluate("qa.all('note').find(n=>n.title==='Weekly Note').html.includes('Monday Vision') && qa.all('note').find(n=>n.title==='Monthly Note').html==='<p>My own plan</p>'"),'only untouched starters migrate')
+        t.reload()
+        t.wait_for_selector('#app:not(.hidden)')
+        expect(t.evaluate("qa.all('note').filter(n=>n.id.endsWith('-guide')).length===5"),'no duplicates')
+        t.clock.set_fixed_time('2032-06-16T17:00:00Z')
+        for index,kind in enumerate(['day','week','month','quarter'],1):
+            guide(kind)
+            c('#body [data-note=alcove-now-'+kind+']')
+            t.wait_for_selector('#body a[data-note=alcove-templates]',state='detached')
+            title=t.input_value('#title')
+            expect(t.evaluate('''([kind,title])=>qa.all("note").some(n=>n.title===title &&
+                (kind==="day"?n.daily===qa.dayKey(new Date()):n.period===kind&&n.pkey===qa.periodKey(kind,new Date())))''',[kind,title]),kind+' date rollover')
+            guide(kind)
+            t.keyboard.press('Meta+'+str(index))
+            t.wait_for_selector('#body a[data-note=alcove-templates]',state='detached')
+            expect(t.input_value('#title')==title,'shortcut matches live link after rollover')
+        t.evaluate('''localStorage.setItem('alcove.keyboard.v1',JSON.stringify({search:['⌘1']}));
+            localStorage.removeItem('alcove.planningKeys.v1')''')
+        t.reload()
+        t.wait_for_selector('#app:not(.hidden)')
+        t.keyboard.press('Meta+1')
+        expect(t.evaluate("document.activeElement.id==='q'"),'custom shortcut wins over new default')
+        t.close()
+    expect(not errors,'no page errors')
+finally:
+    b.close()
+    playwright.stop()
+    server.shutdown()

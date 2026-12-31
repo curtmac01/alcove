@@ -191,7 +191,7 @@ def run():
     c('#modeb')
     expect(not t.is_visible('.row.compact'),'daily one tap cards')
     c("#cal .cday.today")
-    t.wait_for_selector('#body :text("Open the calendar.")')
+    t.wait_for_function("() => document.querySelector('#title').value !== 'A Private Place to Think' && !document.querySelector('#body').innerText.trim()")
     expect(t.inner_text("#flash").strip() == "No memories for this date yet.", "quiet empty Flashback")
     seed()
     verify()
@@ -206,7 +206,9 @@ def run():
     t.keyboard.press("Escape")
     for sel in ["[data-week]", "[data-per=month]", "[data-per=year]"]:
         c("#cal " + sel)
-        c(".dlg .primary")
+        t.wait_for_selector('.dlg .primary, #periodBar button:has-text("Return")')
+        if t.is_visible(".dlg .primary"):
+            c(".dlg .primary")
         t.wait_for_timeout(160)
         expect(
             t.inner_text("#listtitle") == "Daily Notes"
@@ -294,7 +296,7 @@ def run():
     page(390, 844, True)
     expect(not t.is_visible("#layoutToggle"), "Mac layout switch hidden on phone")
     c("#body a.wikilink")
-    t.wait_for_selector('#body :text("Open the calendar.")')
+    t.wait_for_function("() => document.querySelector('#title').value !== 'A Private Place to Think' && !document.querySelector('#body').innerText.trim()")
     seed()
     expect(t.is_visible("#phcrumb") and "Daily" in t.inner_text("#phcrumb"), "daily notebook path")
     expect(not t.is_visible("#phedpal") and not t.is_visible("#periodBar"), "quiet phone draft")

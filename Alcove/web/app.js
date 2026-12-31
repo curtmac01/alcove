@@ -901,7 +901,7 @@ function enterApp(welcome = null) {
   for (const n of notes()) if (!n.deletedAt && !n.locked && n.title === 'Welcome to Folio' && ((n.html || '').includes(OLD_WELCOME_MARK) || n.html === PREV_WELCOME || n.html === WELCOME_HTML.replaceAll("Alcove", "Folio"))) { n.title = "Welcome to Alcove"; n.html = WELCOME_HTML; n.text = new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent; save(n); }
   for (const l of all('leaflet')) if (l.v !== 2) removeItem(l.id);
   for (const n of notes()) if (n.locked && n.autoTitle) { const t = n.title; lockedTitle(n); if (n.title !== t) save(n); }
-  ensureJournal(); ensureDailyNotebook(); ensureTemplates(); tidyStarter(); applyTheme(settings().theme, settings().mode); applyType();
+  ensureJournal(); ensureDailyNotebook(); ensureTemplates(); tidyStarter(); setupPlanning(); applyTheme(settings().theme, settings().mode); applyType();
   if (settings().calOpen === undefined) settings().calOpen = innerWidth > 1000;
   setCal(!PHONE && innerWidth >= 1280 && settings().calOpen);
   view = homeView(); sel = null; tabs = []; act = -1; q = ''; $('#q').value = '';
@@ -1110,7 +1110,7 @@ function seed(automatic) {
   const tag = title => { const t = { id: C.uid(), type: 'tag', title, ...ex }; save(t); return t.id; };
   const [travel, reading, work] = ['travel', 'reading', 'work'].map(tag);
   const note = (title, html, extra) => { const n = blankNote({ title, html, text: htmlText(html), notebooks: [nbg.id], ...ex, ...extra }); save(n); return n; };
-  const firstDay = blankNote({ title: dailyTitle(today), daily: today, notebooks: [nbd.id], ...ex });
+  const firstDay = blankNote({ title: dailyTitle(today), daily: today, notebooks: [nbd.id] });
   const intro = privacyHTML(automatic) + `<h2>Start with today</h2><p>Open ${exLink(firstDay.id, firstDay.title)} and finish this thought.</p><blockquote>One thing on my mind today is…</blockquote>`;
   const priv = note('A Private Place to Think', intro, { pinned: true, favorite: true, color: 'blue' });
   const trip = note('Weekend Away', TRIP_HTML, { tags: [travel], color: 'green' });
@@ -1119,7 +1119,10 @@ function seed(automatic) {
   const fri = new Date(); fri.setDate(fri.getDate() + ((5 - fri.getDay() + 7) % 7 || 7)); fri.setHours(9, 0, 0, 0);
   save({ id: C.uid(), type: 'reminder', done: false, noteId: trip.id, createdAt: now, title: 'Pack for the weekend', at: fri.getTime(), repeat: 'none', ...ex });
   const tour = tourHTML({ priv: priv.id, trip: trip.id, read: read.id });
-  save({ ...firstDay, html: tour, text: htmlText(tour), seedWords: wordsOf(tour) });
+  save(firstDay);
+  const walkthrough = note('A Quick Tour',tour);
+  priv.html += '<p>'+exLink(walkthrough.id,walkthrough.title)+'</p>';
+  priv.text = htmlText(priv.html); save(priv);
   return priv;
 }
 const wordsOf = h => htmlText(h || '').replace(/\s+/g, ' ').trim();
@@ -2279,16 +2282,121 @@ const PREV_STARTERS = [
   ['Yearly Review', `<p><b>{{date:YYYY}}</b></p><h2>Word for the Year</h2><p><br></p><h2>Goals</h2><ul class="checklist">${B3}</ul><h2>Looking Back</h2><ul><li>Proudest moment: </li><li>Hardest moment: </li><li>Best decision: </li></ul><h2>Looking Ahead</h2><p><br></p>`]
 ];
 const H3 = t => `<h3>${t}</h3>`;
-const STARTER_TEMPLATES = [
-  ['Packing List', `<p><b>Destination</b> </p><p><b>Leaving</b> </p>
-<h2>Essentials</h2><ul class="checklist"><li data-checked="false">Wallet and ID</li><li data-checked="false">Phone charger</li><li data-checked="false">Medication</li></ul>
-<h2>Clothes and toiletries</h2><ul class="checklist"><li data-checked="false">A change of clothes</li><li data-checked="false">Comfortable shoes</li><li data-checked="false">Toothbrush and toothpaste</li></ul>
-<h2>Before I leave</h2><ul class="checklist"><li data-checked="false">Check the weather</li><li data-checked="false">Download tickets and directions</li></ul>`],
+const PLAN_FIRST = [
   ['Daily Note', `<p><b>{{date:dddd, MMMM D}}</b></p><h2>Plan</h2>${H3('Top 3')}<ul class="checklist">${B3}</ul>${H3('Notes')}<p><br></p><hr><h2>Review</h2>${H3('Grateful For')}<ul>${L1}</ul>${H3('End of Day')}<p><i>What went well? What would I change tomorrow?</i></p>`],
   ['Weekly Note', `<p><b>{{weekstart:MMM D}} to {{weekend:MMM D, YYYY}}</b></p><h2>Plan</h2>${H3('Top 3 This Week')}<ul class="checklist">${B3}</ul>${H3('Deadlines and Events')}<ul>${L1}</ul>${H3('Habits')}<ul class="checklist"><li data-checked="false">Workouts</li><li data-checked="false">Reading</li><li data-checked="false">Inbox zero on Friday</li></ul><hr><h2>Review</h2>${H3('Wins')}<ul>${L1}</ul>${H3("What Didn't Go to Plan")}<ul>${L1}</ul>${H3('Lessons')}<ul>${L1}</ul>${H3('Carry Over to Next Week')}<ul class="checklist">${B3}</ul>`],
   ['Monthly Note', `<p><b>{{date:MMMM YYYY}}</b></p><h2>Plan</h2>${H3('Focus for the Month')}<ul class="checklist">${B3}</ul>${H3('Goals to Move Forward')}<ul>${L1}</ul>${H3('Dates to Remember')}<ul>${L1}</ul><hr><h2>Review</h2>${H3('Highlights')}<ul>${L1}</ul>${H3('Progress on Goals')}<ul>${L1}</ul>${H3('Numbers Worth Tracking')}<ul><li>Workouts: </li><li>Books finished: </li><li>Savings: </li></ul>${H3('What to Change Next Month')}<ul>${L1}</ul>`],
   ['Quarterly Note', `<p><b>{{date:[Q]Q YYYY}}</b></p><h2>Plan</h2>${H3('Theme for the Quarter')}<p><br></p>${H3('Goals')}<ul class="checklist">${B3}</ul>${H3('Key Projects')}<ul>${L1}</ul><hr><h2>Review</h2>${H3('What Moved')}<ul>${L1}</ul>${H3('What Stalled, and Why')}<ul>${L1}</ul>${H3('Lessons')}<ul>${L1}</ul>`],
   ['Yearly Note', `<p><b>{{date:YYYY}}</b></p><h2>Plan</h2>${H3('Word for the Year')}<p><br></p>${H3('Goals')}<ul class="checklist">${B3}</ul>${H3('Looking Ahead')}<p><br></p><hr><h2>Review</h2>${H3('Looking Back')}<ul><li>Proudest moment: </li><li>Hardest moment: </li><li>Best decision: </li></ul>${H3('Lessons')}<ul>${L1}</ul>${H3('Thank You To')}<ul>${L1}</ul>`],
+];
+// Guides and examples are regular editable notes. Only real dated pages have daily/period keys.
+const planning = {
+  day: {
+    title: 'Daily', current: 'Today’s note', sample: 'A good day',
+    intro: 'Every day starts with a fresh page. Write a journal entry, make a to-do list, or save an article or an idea. By default, Alcove opens today’s note when you start the app.',
+    tip: 'Want a little structure? Pick three things you’d be glad to have done by tonight. Even one is a good start.',
+    wins: ['Grandma’s first interview is on the calendar.', 'The draft is in Sam’s hands.', 'We had dinner on the porch, phones inside.'],
+    reflection: 'Grandma wants to start with the summer she learned to drive.'
+  },
+  week: {
+    title: 'Weekly', current: 'This week’s note', sample: 'A week with room to breathe',
+    intro: 'One page holds the whole week. On Monday, imagine it’s Friday afternoon. What three results would make you glad you spent the week this way?',
+    tip: 'That’s your Monday Vision. Choose one small step for today. Come back for Friday Reflection and write down what worked and what you’ll change.',
+    wins: ['Grandma’s first story is recorded.', 'The team has a draft to discuss.', 'Saturday is free for a family hike.'],
+    reflection: 'Recording over coffee put Grandma at ease. Next time I’ll bring one photo and let her lead.'
+  },
+  month: {
+    title: 'Monthly', current: 'This month’s note', sample: 'A month of small beginnings',
+    intro: 'Give the month a direction. Choose three results you could point to on the last day, then decide which one needs time this week.',
+    tip: 'At month’s end, read your Friday reflections. What earned a place in next month’s plan?',
+    wins: ['Three family stories are saved in Grandma’s voice.', 'Our first reader has tried the guide.', 'We spent two Saturdays outside together.'],
+    reflection: 'Short visits worked best. I’ll keep the first Sunday of each month free for one.'
+  },
+  quarter: {
+    title: 'Quarterly', current: 'This quarter’s note', sample: 'A season to finish things',
+    intro: 'A quarter gives you three months to finish something meaningful. Pick three outcomes and name the first sign of progress you want to see this month.',
+    tip: 'Revisit this page when you plan a month. At the end of the quarter, decide what to finish, carry forward, or let go.',
+    wins: ['The family has a first chapter to read.', 'The guide is published.', 'We know three local trails well enough to take friends.'],
+    reflection: 'Sharing a rough chapter brought out stories I’d never heard. I’ll send the next one sooner.'
+  },
+  year: {
+    title: 'Yearly', current: 'This year’s note', sample: 'A year to remember',
+    intro: 'Use this page for the long view. Imagine looking back a year from now. Which three changes would matter most to you?',
+    tip: 'Choose a first milestone for this quarter. When the year ends, write down what changed and what you want to keep.',
+    wins: ['Everyone in the family has a copy of Grandma’s stories.', 'New teammates can learn the job from our guide.', 'A walk together is part of our weekends.'],
+    reflection: 'The book is on the shelf. The Sunday visits are what I want to keep.'
+  }
+};
+function planBody(p, sample = false) {
+  const plan = planning[p];
+  const wins = sample ? '<ol>' + plan.wins.map(w => '<li>' + w + '</li>').join('') + '</ol>' : '';
+  if (p === 'day') return '<p><b>Three wins for today</b></p>' + wins + '<p><b>Worth remembering</b> ' + (sample ? plan.reflection : '') + '</p>';
+  const start = p === 'week' ? 'Monday Vision' : 'Three wins for this ' + p;
+  const finish = p === 'week' ? 'Friday Reflection' : 'Looking back';
+  const prompt = {week:'What worked? What will I change next week?',month:'What deserves another month?',quarter:'What will I carry forward or let go?',year:'What changed? What do I want to keep?'};
+  return '<h2>' + start + '</h2>' + (sample ? wins : '<ol>' + L1.repeat(3) + '</ol>') +
+    '<h2>' + finish + '</h2><p>' + (sample ? plan.reflection : prompt[p]) + '</p>' + (sample ? '' : '<p><br></p>');
+}
+const planLinks = new Map(Object.entries(planning).map(([p,plan]) => ['alcove-now-'+p, {
+  label:plan.current, open:() => {
+    const now = new Date();
+    if (p === 'day') return openDaily(dayKey(now),false,true);
+    if (!pcfg(p).on) return openSettings('daily');
+    return openPeriodic(p,periodKey(p,now));
+  }
+}]));
+planLinks.set('alcove-templates',{label:'Templates',open:() => window.folioRun('go-templates')});
+planLinks.set('alcove-daily-settings',{label:'Settings → Daily Notes',open:() => openSettings('daily')});
+const planLink = id => exLink(id,planLinks.get(id).label);
+function setupPlanning() {
+  const s = settings();
+  if (s.planningV1) return;
+  const templates = templatesNb();
+  const old = new Map(PLAN_FIRST);
+  for (const n of alive()) {
+    if (!templates || n.locked || !n.notebooks.includes(templates) || !old.has(n.title) || old.get(n.title) !== n.html) continue;
+    n.html = STARTER_TEMPLATES.find(([name]) => name === n.title)[1];
+    n.text = htmlText(n.html); save(n);
+  }
+  // Older setups shipped with Quarterly off and no notebook assigned.
+  const q = s.periodic?.quarter;
+  if (q && !q.on && q.nb === undefined && Object.keys(q).every(k => ['on','template'].includes(k)) &&
+      items.get(q.template)?.title === 'Quarterly Note') setPcfg('quarter',{on:true});
+  const now = new Date();
+  for (const [p,plan] of Object.entries(planning)) {
+    if (p !== 'day' && !pcfg(p).on) continue;
+    const nb = p === 'day' ? dailyNb() : periodNb(p);
+    if (!nb) continue;
+    const add = (kind,title,html) => {
+      const id = 'plan-' + s.id + '-' + p + '-' + kind;
+      if (!items.has(id)) save(blankNote({id,title,html,text:htmlText(html),notebooks:[nb],example:true}));
+      return id;
+    };
+    const title = 'Example · ' + plan.sample;
+    const sample = add('sample',title,planBody(p,true));
+    const explanation = '<p>'+plan.intro+'</p><p>'+plan.tip+'</p>' +
+      '<p>'+exLink(esc(sample),title)+' &nbsp;·&nbsp; '+planLink('alcove-now-'+p)+'</p>' +
+      '<p>Create or edit a template in '+planLink('alcove-templates')+'. In '+planLink('alcove-daily-settings')+', choose it under '+plan.title+'. It applies to new pages.</p>';
+    add('guide','What’s a '+plan.title+' Note?',explanation);
+    if (p === 'day') {
+      if (!notes().some(n => n.daily === dayKey(now))) makeDaily(dayKey(now));
+    } else {
+      const k = periodKey(p,now);
+      if (findPeriodic(p,k) || notes().some(n => n.period === p && n.pkey === k)) continue;
+      const title = periodTitle(p,k);
+      const content = templateContent(pcfg(p).template,{title,date:periodDate(p,k)});
+      save(blankNote({title,period:p,pkey:k,notebooks:[nb],...content}));
+    }
+  }
+  s.planningV1 = true; save(s);
+}
+
+const STARTER_TEMPLATES = [
+  ['Packing List', `<p><b>Destination</b> </p><p><b>Leaving</b> </p>
+<h2>Essentials</h2><ul class="checklist"><li data-checked="false">Wallet and ID</li><li data-checked="false">Phone charger</li><li data-checked="false">Medication</li></ul>
+<h2>Clothes and toiletries</h2><ul class="checklist"><li data-checked="false">A change of clothes</li><li data-checked="false">Comfortable shoes</li><li data-checked="false">Toothbrush and toothpaste</li></ul>
+<h2>Before I leave</h2><ul class="checklist"><li data-checked="false">Check the weather</li><li data-checked="false">Download tickets and directions</li></ul>`],
+  ...Object.entries(planning).map(([p,plan]) => [plan.title+' Note',planBody(p)]),
   ['Meeting Notes', `<p><b>Date:</b> {{date}} at {{time}}</p><p><b>Attendees:</b> </p><h2>Agenda</h2><ul>${L1}</ul><h2>Notes</h2><p><br></p><h2>Decisions</h2><ul>${L1}</ul><h2>Action Items</h2><ul class="checklist">${B3}</ul>`],
   ['Project Brief', `<p><b>Started:</b> {{date}}</p><h2>Goal</h2><p><br></p><h2>Why It Matters</h2><p><br></p><h2>Scope</h2><ul><li>In: </li><li>Out: </li></ul><h2>Milestones</h2><ul class="checklist">${B3}</ul><h2>Risks</h2><ul>${L1}</ul><h2>Links</h2><ul>${L1}</ul>`],
   ['Book Notes', `<p><b>Author:</b> </p><p><b>Started:</b> {{date}}</p><h2>In One Sentence</h2><p><br></p><h2>Key Ideas</h2><ul>${L1}</ul><h2>Quotes</h2><blockquote><br></blockquote><h2>What I'll Use</h2><ul class="checklist">${B3}</ul>`]
@@ -2307,7 +2415,7 @@ function addStarterTemplates(nbId) {
 }
 // Adds a Templates notebook with starter templates the first time, and starts daily and periodic notes from them.
 const PREV_TPL = { week: 'Weekly Review', month: 'Monthly Review', quarter: 'Quarterly Goals', year: 'Yearly Review' };
-// One-time update (December 13): starter templates nobody has edited become the plan-first versions. Settings stay as they are.
+// One-time update (December 13): update only starter templates nobody has edited. Settings stay as they are.
 function updateStarters(s) {
   const t = templatesNb(), next = Object.fromEntries(STARTER_TEMPLATES);
   const renames = { 'Daily Note': 'Daily Note', 'Weekly Review': 'Weekly Note', 'Monthly Review': 'Monthly Note', 'Quarterly Goals': 'Quarterly Note', 'Yearly Review': 'Yearly Note' };
@@ -2324,12 +2432,12 @@ function ensureTemplates() {
     let nb = all('notebook').find(n => n.title === 'Templates' && !n.parentId);
     if (!nb) { nb = { id: C.uid(), type: 'notebook', title: 'Templates', parentId: null, createdAt: Date.now() }; save(nb); }
     s.templatesNb = nb.id; const { made } = addStarterTemplates(nb.id); s.v6 = true; s.v17 = true;
-    // New installs: daily, weekly, monthly and yearly notes are on. Daily notes start blank; the others start from their plan-first template.
+    // Start daily pages blank. Other periods use their short planning prompts.
     s.dailyTemplate = ''; s.v21 = true;
     s.periodic = s.periodic || {};
-    for (const q of Object.keys(PERIODS)) s.periodic[q] = { ...(s.periodic[q] || {}), template: made[PERIODS[q].tpl] || '', on: q !== 'quarter' };
+    for (const q of Object.keys(PERIODS)) s.periodic[q] = { ...(s.periodic[q] || {}), template: made[PERIODS[q].tpl] || '', on: true };
     save(s);
-    for (const q of ['week', 'month', 'year']) periodNb(q);
+    for (const q of Object.keys(PERIODS)) periodNb(q);
   }
   if (!s.v17) updateStarters(s);
   if (!s.v21) {
@@ -3773,7 +3881,10 @@ body.addEventListener('click', e => {
   if (li && e.clientX - li.getBoundingClientRect().left < 24 && body.isContentEditable) { li.dataset.checked = li.dataset.checked === 'true' ? 'false' : 'true'; bodyChanged(); }
   const wl = e.target.closest('a.wikilink[data-note]');
   if (wl) {
-    e.preventDefault(); const t = items.get(wl.dataset.note);
+    e.preventDefault();
+    const target = planLinks.get(wl.dataset.note);
+    if (target) { if (PHONE) body.blur(); return target.open(); }
+    const t = items.get(wl.dataset.note);
     if (t?.type !== 'note') return toast('That note was deleted.');
     if (t.deletedAt) return toast('That note is in the Trash. Restore it to open the link.');
     if (PHONE) body.blur();
@@ -5972,6 +6083,8 @@ function hydrate(root = body) {
   for (const a of root.querySelectorAll('a.wikilink[data-note]')) {
     const t = items.get(a.dataset.note), ok = t?.type === 'note';
     a.setAttribute('contenteditable', 'false');
+    const target = planLinks.get(a.dataset.note);
+    if (target) { a.textContent = target.label; a.classList.remove('broken'); a.title = target.label; continue; }
     if (ok && a.textContent !== (t.title || 'Untitled')) a.textContent = t.title || 'Untitled';
     a.classList.toggle('broken', !ok || !!t.deletedAt);
     a.title = !ok ? 'This note was deleted' : t.deletedAt ? 'This note is in the Trash' : `Open “${t.title || 'Untitled'}” (${isMac ? '⌘' : 'Ctrl'}-click for a new tab)`;
@@ -7115,7 +7228,8 @@ let pal = null;
 // Device-local keyboard preferences contain command IDs only. Never store note contents.
 const keyStore = 'alcove.keyboard.v1';
 const keyDefaults = {
-  new:['⌘N','⌥N'], newtab:['⌘T','⌥T'], newnb:['⇧⌘N'], today:['⌘D','⌥D'],
+  new:['⌘N','⌥N'], newtab:['⌘T','⌥T'], newnb:['⇧⌘N'], today:['⌘1','⌘D','⌥D'],
+  week:['⌘2'], month:['⌘3'], quarter:['⌘4'],
   lock:['⌘L','⌥L'], cal:['⌥⌘C','⌥C'], closetab:['⌥W'], search:['⌘F','⌥F'],
   settings:['⌘,'], switcher:['⌘O','⌥O'], palette:['⌘K','⌘P','⌥P'],
   nexttab:['⇧⌘]'], prevtab:['⇧⌘['], 'focus-mode':['⇧⌘F']
@@ -7129,6 +7243,17 @@ try {
       customKeys[id] = values.filter(k => typeof k === 'string' && /^[⌃⌥⇧⌘]+[A-Z0-9,./;=\[\]'-]$/.test(k) && !reservedKeys.has(k));
   }
 } catch { /* defaults */ }
+// Preserve a device's existing custom use of a newly introduced number shortcut.
+try {
+  if (!localStorage.getItem('alcove.planningKeys.v1')) {
+    const taken = new Set(Object.values(customKeys).flat());
+    for (const id of ['today','week','month','quarter']) {
+      if (!Object.hasOwn(customKeys,id) && taken.has(keyDefaults[id][0])) customKeys[id] = keyDefaults[id].slice(1);
+    }
+    localStorage.setItem(keyStore, JSON.stringify(customKeys));
+    localStorage.setItem('alcove.planningKeys.v1','1');
+  }
+} catch { /* keep this session's bindings */ }
 const bindings = id => customKeys[id] ?? keyDefaults[id] ?? [];
 const keyLabel = k => isMac ? k : k.replace('⌘','Ctrl+').replace('⌥','Alt+').replace('⇧','Shift+');
 const keyOwners = new Map();
@@ -7518,7 +7643,11 @@ function setLayout(next, animate = true) {
 }
 function toggleFocus() { setLayout(layout === 'focus' ? browseLayout : 'focus'); }
 function showList() { if (layout === 'focus') setLayout(browseLayout); }
-function searchNotes() { showList(); $('#q').focus(); $('#q').select(); }
+function searchNotes() {
+  showList();
+  if (PHONE) $('#app').classList.remove('editing','sideopen');
+  $('#q').focus(); $('#q').select();
+}
 if (!PHONE) {
   try {
     const saved = JSON.parse(localStorage.getItem('alcove.layout') || '{}');

@@ -217,7 +217,7 @@ def run():
     active("Today")
     expect(t.inner_text("#listtitle") == "Daily", "intro link opens Daily")
     c("#cal .cday.today")
-    t.wait_for_selector('#body :text("Open the calendar.")')
+    t.wait_for_function("() => document.querySelector('#title').value !== 'A Private Place to Think' && !document.querySelector('#body').innerText.trim()")
     seed()
     verify()
     t.hover('.memory:has-text("Snow at the cabin")')
@@ -232,7 +232,9 @@ def run():
     expect(t.is_visible("#cal .wk"), "week numbers available on request")
     for sel in ["[data-week]", "[data-per=month]", "[data-per=year]"]:
         c("#cal " + sel)
-        c(".dlg .primary")
+        t.wait_for_selector('.dlg .primary, #periodBar button:has-text("Return")')
+        if t.is_visible(".dlg .primary"):
+            c(".dlg .primary")
         t.wait_for_timeout(160)
         expect(
             t.inner_text("#listtitle") == "Daily Notes"
@@ -319,7 +321,7 @@ def run():
         expect(width >= 380, "editor at " + str(w) + " = " + str(width))
     page(390, 844, True)
     c("#body a.wikilink")
-    t.wait_for_selector('#body :text("Open the calendar.")')
+    t.wait_for_function("() => document.querySelector('#title').value !== 'A Private Place to Think' && !document.querySelector('#body').innerText.trim()")
     expect(t.evaluate("!document.activeElement.isContentEditable") and not t.is_visible("#tb"), "link opens in reading mode")
     c("#title")
     t.set_viewport_size(dict(width=390, height=480))
