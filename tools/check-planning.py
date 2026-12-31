@@ -16,9 +16,13 @@ try:
             expect(t.locator('#body a.wikilink:not(.broken)').count()==4,p+' links')
             if p=='day': snap('guide')
             c('#body a.wikilink')
-            expect(t.input_value('#title').startswith('Example · ') and t.locator('#body ol li').count()==3,p+' filled example')
+            expect(t.input_value('#title').endswith(' Example') and t.locator('#body ol li').count()==3,p+' filled example')
             if p=='week':
-                expect(t.input_value('#title').endswith('W02 - The Week Where We Start Running'),'week title')
+                expect(t.input_value('#title').endswith('Weekly Example'),'week title')
+                goals=t.locator('#body ol.checklist > li')
+                for j in range(2):
+                    goals.nth(j).click(position={'x':8,'y':10})
+                expect(goals.first.evaluate("n=>n.dataset.checked==='true' && getComputedStyle(n).textDecorationLine==='none' && getComputedStyle(n).color===getComputedStyle(n.parentNode).color"),'completed goals stay legible')
                 snap('example')
             guide(p)
             c('#body [data-note=alcove-now-'+p+']')
@@ -63,8 +67,8 @@ try:
                 n.title='Example · '+prior.sample;
                 n.html=qa.planBody(p,true,prior,true)+(p==='year'?'<p>My goal</p>':'');save(n);
             }
-            delete s.planningExamplesV3;save(s);qa.setupPlanning();await flush()""")
-        expect(t.evaluate("""qa.all('note').some(n=>n.id.endsWith('-week-guide') && n.html.includes('W02 - The Week Where We Start Running')) &&
+            delete s.planningExamplesV4;save(s);qa.setupPlanning();await flush()""")
+        expect(t.evaluate("""qa.all('note').some(n=>n.id.endsWith('-week-guide') && n.html.includes('Weekly Example')) &&
             qa.all('note').some(n=>n.id.endsWith('-year-sample') && n.html.includes('My goal'))"""),'refresh sample links and preserve edits')
         t.reload()
         t.wait_for_selector('#app:not(.hidden)')

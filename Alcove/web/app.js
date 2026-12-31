@@ -2373,11 +2373,17 @@ function refreshPlanningExamples(s) {
     const n = items.get(prefix+'sample');
     const old = n?.title === 'Example · ' + previousSampleTitles[p] ?
       {...plan,sample:previousSampleTitles[p]} : firstExamples[p];
-    const title = 'Example · ' + old.sample;
-    if (!n?.example || n.locked || n.deletedAt || n.title !== title || n.html !== planBody(p,true,old,true)) continue;
-    n.title = 'Example · ' + planning[p].sample;
-    n.html = planBody(p,true);
-    n.text = htmlText(n.html);
+    if (!n?.example || n.locked || n.deletedAt) continue;
+    const title = n.title;
+    if (title === 'Example · ' + plan.sample) {
+      // Rename the starter without resetting completed goals.
+      if (n.html.replaceAll('data-checked="true"', 'data-checked="false"') !== planBody(p,true)) continue;
+    } else {
+      if (title !== 'Example · ' + old.sample || n.html !== planBody(p,true,old,true)) continue;
+      n.html = planBody(p,true);
+      n.text = htmlText(n.html);
+    }
+    n.title = plan.title + ' Example';
     save(n);
     const guide = items.get(prefix+'guide');
     if (!guide?.example || guide.locked || guide.deletedAt) continue;
@@ -2387,13 +2393,13 @@ function refreshPlanningExamples(s) {
     guide.text = htmlText(guide.html);
     save(guide);
   }
-  s.planningExamplesV3 = true;
+  s.planningExamplesV4 = true;
   save(s);
 }
 function setupPlanning() {
   const s = settings();
   if (s.planningV1) {
-    if (!s.planningExamplesV3) refreshPlanningExamples(s);
+    if (!s.planningExamplesV4) refreshPlanningExamples(s);
     return;
   }
   const templates = templatesNb();
@@ -2417,7 +2423,7 @@ function setupPlanning() {
       if (!items.has(id)) save(blankNote({id,title,html,text:htmlText(html),notebooks:[nb],example:true}));
       return id;
     };
-    const title = 'Example · ' + plan.sample;
+    const title = plan.title + ' Example';
     const sample = add('sample',title,planBody(p,true));
     const explanation = '<p>'+plan.intro+'</p><p>'+plan.tip+'</p>' +
       '<p>'+exLink(esc(sample),title)+' &nbsp;·&nbsp; '+planLink('alcove-now-'+p)+'</p>' +
@@ -2433,7 +2439,7 @@ function setupPlanning() {
       save(blankNote({title,period:p,pkey:k,notebooks:[nb],...content}));
     }
   }
-  s.planningV1 = s.planningExamplesV3 = true; save(s);
+  s.planningV1 = s.planningExamplesV4 = true; save(s);
 }
 
 const STARTER_TEMPLATES = [
