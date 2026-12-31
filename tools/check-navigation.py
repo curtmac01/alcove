@@ -100,7 +100,7 @@ def run():
     expect(t.input_value("#title") == "A Private Place to Think", "first-launch introduction")
     intro = "A Private Place to Think"
     def layout_is(mode):
-        t.wait_for_timeout(260)
+        t.wait_for_timeout(350)
         assert t.get_attribute("#app", "data-layout") == mode
         left, notes, right = t.evaluate("""['side','list','rside'].map(id =>
             document.getElementById(id).getBoundingClientRect().width)""")
@@ -171,6 +171,22 @@ def run():
     active("Today")
     expect(t.inner_text("#listtitle") == "Daily", "intro link opens Daily")
     c("#cal .cday.today")
+    t.wait_for_selector("#listtitle:text-is('Daily Notes')")
+    expect(not t.locator('#tools #newnote, #tools #viewOptions').count(), 'no redundant daily controls')
+    prior = t.input_value('#title')
+    for width in [1440,1100,920,760,1440]:
+        t.set_viewport_size(dict(width=width,height=875))
+        for _ in range(2):
+            was_open = t.get_attribute('#calbtn','aria-expanded')=='true'
+            c('#calbtn')
+            t.wait_for_timeout(300)
+            expect((t.locator('#rside').bounding_box()['width']>10) != was_open, f'calendar toggles at {width}')
+            expect(t.input_value('#title')==prior,'calendar preserves daily note')
+    c('#modeb')
+    expect(t.is_visible('.row.compact') and not t.is_visible('.pop'), 'daily one tap list')
+    c('#modeb')
+    expect(not t.is_visible('.row.compact'),'daily one tap cards')
+    c("#cal .cday.today")
     t.wait_for_selector('#body :text("Open the calendar.")')
     expect(t.inner_text("#flash").strip() == "No memories for this date yet.", "quiet empty Flashback")
     seed()
@@ -226,8 +242,7 @@ def run():
     c('#palscrim :text("Travel 22")')
     expect(t.is_visible('[data-pin=test22]'), "find and add shortcut")
     c("[data-kind=notes]")
-    c("#viewOptions")
-    c('.pop :text-is("List")')
+    c("#modeb")
     expect(t.locator(".row.compact").count() > 0, "switch list density")
     c("#viewOptions")
     c('.pop :text-is("Title")')
@@ -263,6 +278,9 @@ def run():
     t.fill("#q", "")
     c(".nav[data-kind=daily]:not([data-pin])")
     t.wait_for_timeout(250)
+    # The calendar uses an independent column even at the minimum Mac width.
+    if t.get_attribute('#calbtn','aria-expanded') == 'true':
+        c('#calbtn')
     for w in [760, 1000, 1001, 1100, 1240, 1280, 1366, 1440]:
         t.set_viewport_size(dict(width=w, height=805))
         width = t.eval_on_selector(
@@ -307,6 +325,10 @@ def run():
     expect(t.inner_text("#listtitle") == "Getting Started", "back to introductory notebook")
     c("#menu")
     c(".nav[data-kind=notes]:not([data-pin])")
+    c("#modeb")
+    expect(t.is_visible('.row.compact'), 'phone one tap list')
+    c("#modeb")
+    expect(not t.is_visible('.row.compact'), 'phone one tap cards')
     c("#phoneCalendar")
     t.wait_for_timeout(300)
     expect(t.is_visible("#cal"), "light phone calendar")

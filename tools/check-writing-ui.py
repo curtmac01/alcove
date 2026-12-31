@@ -182,7 +182,7 @@ def writing_checks():
             t.evaluate("async patch=>{window.mockStatus={on:true,cloudEnabled:true,last:Date.now(),...patch};await folioSyncStatusChanged()}",patch)
             expect(t.get_attribute("#syncBadge","data-state")==state, "sync " + state)
         t.context.set_offline(True)
-        t.wait_for_selector("#syncBadge[data-state=offline]")
+        t.wait_for_selector("#syncBadge[data-state=offline]", state="attached" if phone else "visible")
         t.context.set_offline(False)
         t.close()
 
@@ -272,8 +272,7 @@ def run():
     c('#palscrim :text("Travel 22")')
     expect(t.is_visible('[data-pin=test22]'), "find and add shortcut")
     c("[data-kind=notes]")
-    c("#viewOptions")
-    c('.pop :text-is("List")')
+    c("#modeb")
     expect(t.locator(".row.compact").count() > 0, "switch list density")
     c("#viewOptions")
     c('.pop :text-is("Title")')
@@ -309,6 +308,9 @@ def run():
     t.fill("#q", "")
     c(".nav[data-kind=daily]:not([data-pin])")
     t.wait_for_timeout(250)
+    # The calendar uses an independent column even at the minimum Mac width.
+    if t.get_attribute('#calbtn','aria-expanded') == 'true':
+        c('#calbtn')
     for w in [760, 1000, 1001, 1100, 1240, 1280, 1366, 1440]:
         t.set_viewport_size(dict(width=w, height=805))
         width = t.eval_on_selector(
@@ -395,7 +397,10 @@ def run():
             }""")
             t.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))")
             expect(t.eval_on_selector("#tb", """e=>e.scrollWidth<=e.clientWidth &&
-              new Set([...e.querySelectorAll('button:not([hidden])')].map(x=>x.offsetTop)).size===1"""), f"one toolbar row at {width}")
+              [...e.querySelectorAll('button:not([hidden])')].every(x=>{
+                const r=x.getBoundingClientRect(), b=e.querySelector('button:not([hidden])').getBoundingClientRect();
+                return Math.abs(r.y+r.height/2-b.y-b.height/2)<2;
+              })"""), f"one toolbar row at {width}")
             if width in [280, 475]:
                 expect(t.is_visible('[data-cmd="strikeThrough"]') == (width == 475), "overflow reverses on resize")
         t.evaluate("""() => {

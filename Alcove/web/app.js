@@ -1400,7 +1400,11 @@ async function openNoteInNotebook(noteId) {
 }
 function setCal(open) {
   const s = settings(); if (s && !PHONE && innerWidth >= 1280) { s.calOpen = open; save(s); }
-  $('#app').classList.toggle('calopen', open); $('#calbtn').classList.toggle('on', open);
+  $('#app').classList.toggle('calopen', open); const button = $('#calbtn');
+  button.classList.toggle('on', !!open);
+  button.setAttribute('aria-expanded', String(!!open));
+  button.title = open ? 'Hide Calendar' : 'Show Calendar';
+  button.setAttribute('aria-label', button.title);
   if (open && cipher) renderCal();
 }
 
@@ -2789,12 +2793,16 @@ function renderList() {
   const l = filtered();
   $('#listsub').textContent = q ? `${l.length} result${l.length === 1 ? '' : 's'}` : `${l.length} note${l.length === 1 ? '' : 's'}`;
   const sortName = { edited: 'Date Edited', created: 'Date Created', title: 'Title' }[settings()?.sort || 'edited'] + (settings()?.sortRev ? ((settings()?.sort === 'title') ? ', Z to A' : ', Oldest First') : '');
+  const modeButton = `<button class="ib" id="modeb" title="${listMode() === 'list' ? 'Show as Cards' : 'Show as List'}" aria-label="${listMode() === 'list' ? 'Show notes as cards' : 'Show notes as a list'}">${ic(listMode() === 'list' ? 'cards' : 'listv', 'currentColor', 15)}</button>`;
+  const daily = view.kind === 'daily';
+  const options = daily ? '' : PHONE
+    ? `<button class="ib" id="sortb" title="Sort: ${sortName}" aria-label="Sort, now by ${sortName.toLowerCase()}">${ic('sort', 'currentColor', 15)}</button>`
+    : `<button class="ib" id="viewOptions" title="Sort and Templates" aria-label="Sort and templates" aria-haspopup="menu">${ic('sliders', 'currentColor', 17)}</button>`;
   tools.innerHTML = view.kind === 'trash'
-    ? `<button class="ib" id="modeb" title="${listMode() === 'list' ? 'Show as Cards' : 'Show as List'}" aria-label="Switch card or list view">${ic(listMode() === 'list' ? 'cards' : 'listv', 'currentColor', 15)}</button>` + (l.length ? `<button class="pill red" id="empty">Empty</button>` : '')
-    : (!PHONE ? `<button class="ib" id="viewOptions" title="View Options" aria-label="View options" aria-haspopup="menu">${ic('sliders', 'currentColor', 17)}</button>` : (view.kind === 'daily' ? '' : `<button class="ib" id="sortb" title="Sort: ${sortName}" aria-label="Sort, now by ${sortName.toLowerCase()}">${ic('sort', 'currentColor', 15)}</button>`)
-      + `<button class="ib" id="modeb" title="${listMode() === 'list' ? 'Show as Cards' : 'Show as List'}" aria-label="${listMode() === 'list' ? 'Show notes as cards' : 'Show notes as a list'}">${ic(listMode() === 'list' ? 'cards' : 'listv', 'currentColor', 15)}</button>`
-      + (view.kind === 'daily' ? '' : `<button class="ib" id="tplnew" title="New Note from Template" aria-label="New note from a template">${ic('tpl', 'currentColor', 15)}</button>`))
-      + `<button class="ib" id="newnote" title="${view.kind === 'daily' ? "Today's Note" : 'New Note'}" aria-label="${view.kind === 'daily' ? "Open today's note" : 'New note'}">${ic(view.kind === 'daily' ? 'today' : 'newnote', 'currentColor', 16)}</button>`;
+    ? modeButton + (l.length ? `<button class="pill red" id="empty">Empty</button>` : '')
+    : options + modeButton
+      + (PHONE && !daily ? `<button class="ib" id="tplnew" title="New Note from Template" aria-label="New note from a template">${ic('tpl', 'currentColor', 15)}</button>` : '')
+      + (daily && !PHONE ? '' : `<button class="ib" id="newnote" title="${daily ? "Today's Note" : 'New Note'}" aria-label="${daily ? "Open today's note" : 'New note'}">${ic(daily ? 'today' : 'newnote', 'currentColor', 16)}</button>`);
   $('#newnote')?.addEventListener('click', () => newNote());
   $('#tplnew')?.addEventListener('click', e => templateMenu(e.currentTarget, newFromTemplate));
   $('#modeb')?.addEventListener('click', () => { settings().listMode = listMode() === 'list' ? 'cards' : 'list'; save(settings()); renderList(); });
@@ -2810,11 +2818,8 @@ function renderList() {
   $('#sortb')?.addEventListener('click', e => menu(e.currentTarget, sortOptions()));
   $('#viewOptions')?.addEventListener('click', e => {
     const anchor = e.currentTarget;
-    menu(anchor, [
-      ...['list', 'cards'].map(mode => ({ label: mode === 'list' ? 'List' : 'Cards', check: listMode() === mode,
-        act: () => { settings().listMode = mode; save(settings()); renderList(); } })),
-      ...(view.kind === 'daily' ? [] : ['-', ...sortOptions(), '-',
-        { label: 'New Note from Template…', act: () => templateMenu(anchor, newFromTemplate) }])
+    menu(anchor, [...sortOptions(), '-',
+      { label: 'New Note from Template…', act: () => templateMenu(anchor, newFromTemplate) }
     ]);
   });
   $('#empty')?.addEventListener('click', emptyTrash);
