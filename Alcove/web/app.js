@@ -3271,7 +3271,7 @@ const gripIcon = '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentC
 function blockLabel(group) {
   const first = group.nodes[0], tag = first.nodeName;
   const kind = group.folded ? 'Section' : group.inline ? 'Text' : first.matches('ul.toggle') ? 'Toggles' :
-    first.matches('ul.checklist') ? 'Checklist' : ({ H1:'H1', H2:'H2', H3:'H3', UL:'List', OL:'Numbered list', LI:'Item', BLOCKQUOTE:'Quote', PRE:'Code', HR:'Divider' })[tag] || 'Text';
+    first.matches('ul.checklist') ? 'Checklist' : first.matches('ol.checklist') ? 'Goal Checklist' : ({ H1:'H1', H2:'H2', H3:'H3', UL:'List', OL:'Numbered list', LI:'Item', BLOCKQUOTE:'Quote', PRE:'Code', HR:'Divider' })[tag] || 'Text';
   const text = (group.folded ? [first] : group.nodes).map(n => n.textContent).join(' ').replace(/\s+/g,' ').trim();
   return [kind, text.slice(0,120) || (tag === 'HR' ? '——' : group.nodes.some(n => n.matches?.('img') || n.querySelector?.('img')) ? 'Image' : 'Blank line')];
 }
@@ -3877,7 +3877,7 @@ function applySlash(index) {
     if (choice === 'Goal Checklist') return run('goals');
     if (choice === 'Heading') document.execCommand('formatBlock', false, 'h2');
     if (choice === 'Divider') document.execCommand('insertHorizontalRule');
-    if (choice === 'Checklist' && !curBlock()?.closest('ul.checklist')) run('checklist');
+    if (choice === 'Checklist' && !curBlock()?.closest('ul.checklist, ol.checklist')) run('checklist');
   }
   bodyChanged();
 }
@@ -4593,7 +4593,8 @@ function toMD(html, paths = new Map()) {
         let i = 1;
         for (const li of c.children) {
           if (li.tagName !== 'LI') continue;
-          const mark = c.classList.contains('checklist') ? (li.dataset.checked === 'true' ? '- [x] ' : '- [ ] ') : t === 'OL' ? (i++) + '. ' : '- ';
+          const box = li.dataset.checked === 'true' ? '[x] ' : '[ ] ';
+          const mark = c.classList.contains('checklist') ? (t === 'OL' ? (i++) + '. ' : '- ') + box : t === 'OL' ? (i++) + '. ' : '- ';
           o += ind + mark + walk(li, ind + '  ').trim() + '\n';
         }
         o += ind ? '' : '\n';
@@ -4646,6 +4647,7 @@ blockquote{margin:14px 0;padding:2px 16px;border-left:3px solid var(--blue);colo
 pre{background:var(--fill);padding:12px 14px;border-radius:8px;overflow:auto}pre code{background:none;padding:0}img{max-width:100%;border-radius:8px}hr{border:0;border-top:1px solid var(--line);margin:24px 0}
 ul.checklist{list-style:none;padding-left:4px}ul.checklist li{position:relative;padding-left:28px}ul.checklist li::before{content:"";position:absolute;left:0;top:.3em;width:16px;height:16px;border:1.5px solid var(--ink2);border-radius:5px}
 ul.checklist li[data-checked=true]{color:var(--ink2);text-decoration:line-through}ul.checklist li[data-checked=true]::before{background:#72737d;border-color:#72737d}
+ol.checklist{list-style:none;padding-left:4px;counter-reset:goal}ol.checklist>li{position:relative;padding-left:calc(28px + 1.5em);counter-increment:goal}ol.checklist>li::before{content:"";position:absolute;left:0;top:.3em;width:16px;height:16px;border:1.5px solid var(--ink2);border-radius:5px}ol.checklist>li::after{content:counter(goal) ".";position:absolute;left:28px;top:0;color:var(--ink2)}ol.checklist>li[data-checked=true]::before{background:var(--blue);border-color:var(--blue);border-radius:50%}
 .box{max-width:380px;margin:12vh auto 0;text-align:center}.box h2{margin:0 0 6px}.box p{color:var(--ink2);margin:0 0 18px;font-size:14px}
 .box input{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--fill);color:var(--ink);outline:none}.box input:focus{border-color:var(--blue)}
 .box button{margin-top:10px;width:100%;font:inherit;font-weight:600;padding:10px;border:0;border-radius:9px;background:var(--blue);color:#fff;cursor:pointer}.box button:disabled{opacity:.6}
@@ -7897,15 +7899,7 @@ addEventListener('keydown', e => {
     if (!e.repeat && !['Control','Meta','Alt','Shift'].includes(e.key)) recording.accept(keyCombo(e));
     return;
   }
-  if (!cipher || e.isComposing || document.querySelector('#scrim')) return;
-  if (e.key === 'Escape') {
-    if (pal) return;
-    if (!popEl && !linkPick && $('#app').classList.contains('writing')) writingMode(false);
-    else if (layout === 'focus' && !e.defaultPrevented && !popEl && !linkPick && !picking) showList();
-    else if (!PHONE && !popEl && !linkPick && document.activeElement === body) body.blur();
-    closePop(); closeLinkPick(null); stopPicking();
-    return;
-  }
+  if (!cipher || e.isComposing || document.querySelector('#scrim') || e.key === 'Escape') return;
   if (e.altKey && !e.metaKey && !optionShortcut(e)) return;
   const combo = keyCombo(e);
   const ids = keyOwners.get(combo);
@@ -7916,6 +7910,14 @@ addEventListener('keydown', e => {
   if (pal && ids[0]==='switcher') return openPalette('notes');
   if (!window.folioRun(ids[0])) toast('This command is unavailable in the current view.');
 }, true);
+// Escape runs after the editor's own handlers, so closing the slash menu or a picker doesn't also leave Focus or the note.
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !cipher || e.isComposing || pal || document.querySelector('#scrim')) return;
+  if (!popEl && !linkPick && $('#app').classList.contains('writing')) writingMode(false);
+  else if (layout === 'focus' && !e.defaultPrevented && !popEl && !linkPick && !picking) showList();
+  else if (!PHONE && !popEl && !linkPick && document.activeElement === body) body.blur();
+  closePop(); closeLinkPick(null); stopPicking();
+});
 // The Mac app's menu bar runs commands through this.
 if (window.webkit?.messageHandlers?.folioStore) document.documentElement.classList.add('native');
 window.folioRun = id => {
