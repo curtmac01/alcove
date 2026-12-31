@@ -44,7 +44,7 @@ window.qa = {items, all, notes, save, renderAll, go, blankNote, flush, runImport
     const nb = (title, parentId = null) => { const o = {id:C.uid(),type:'notebook',title,parentId,createdAt:1}; save(o); return o.id; };
     const a = nb('Alpha'), b = nb('Beta'), kid = nb('Kid', a);
     const ids = [];
-    for (let i = 0; i < 6; i++) { const n = blankNote({title:'Note ' + i, html:'<p>x</p>', text:'x', notebooks:[i < 3 ? a : i === 3 ? kid : b]}); n.updatedAt = n.createdAt = 1700000000000 + i; save(n); ids.push(n.id); }
+    for (let i = 0; i < 6; i++) { const n = blankNote({title:'Note ' + i, html:'<p>selectionfixture' + i + '</p>', text:'selectionfixture' + i, notebooks:[i < 3 ? a : i === 3 ? kid : b]}); n.updatedAt = n.createdAt = 1700000000000 + i; save(n); ids.push(n.id); }
     settings().sort = 'title'; save(settings()); renderAll(); await flush();
     return {a, b, kid, ids};
   }};
@@ -133,7 +133,7 @@ with sync_playwright() as pw:
         # Searching while selecting drops notes that are no longer shown.
         p.click('#pickb')
         p.click('[data-pick=all]')
-        p.fill('#q', 'Note 3')
+        p.fill('#q', 'selectionfixture3')
         until(p, 'qa.picking().notes.size === 1')
         p.click('[data-pick=trash]')
         p.wait_for_selector('#pickbar', state='detached')
