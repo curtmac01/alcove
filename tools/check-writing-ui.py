@@ -164,13 +164,28 @@ def writing_checks():
             t.keyboard.press("Enter")
         expect(t.inner_text("#body").strip().endswith((" AM", " PM")) and
                t.inner_text("#body").startswith("https://example.org/a "), "insert time, preserve URL")
-        for name, selector in [("heading","h2"), ("checklist","ul.checklist"), ("divider","hr"), ("template",None)]:
+        t.keyboard.press("Enter")
+        c("#tb [data-overflow]")
+        t.locator(".pop").get_by_text("Goal Checklist",exact=True).click()
+        expect(t.locator("#body ol.checklist > li").count()==3 and t.inner_text("#body").startswith("https://"), "toolbar adds goals and preserves text")
+        for name, selector in [("goal","ol.checklist"), ("heading","h2"), ("checklist","ul.checklist"), ("divider","hr"), ("template",None)]:
             t.evaluate("qa.newNote()")
             t.focus("#body")
             t.keyboard.type("/" + name)
             t.keyboard.press("Enter")
             if selector:
                 expect(t.locator("#body " + selector).count() > 0, name)
+                if name=="goal":
+                    rows=t.locator("#body ol.checklist > li")
+                    expect(rows.count()==3,"three goals")
+                    t.keyboard.type("Read")
+                    expect(rows.first.inner_text()=="Read","ready to write in first goal")
+                    for index in [1,0,2]:
+                        rows.nth(index).click(position={"x":7,"y":9})
+                        expect(t.locator(".goalFX i").count()==(12 if index==2 else 0),"sparks only on completion")
+                    expect(not t.locator("#body .goalFX").count(),"effects outside editor")
+                    rows.last.click(position={"x":7,"y":9})
+                    expect(not t.locator(".goalFX i").count(),"undo clears sparks")
             else:
                 c("#slashMenu button:has-text('Packing')")
                 expect("/template" not in t.inner_text("#body"), name)

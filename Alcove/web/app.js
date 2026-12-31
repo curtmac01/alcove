@@ -80,6 +80,7 @@ const P = {
   file: 'M7 3.5h7l4 4v13H7zM14 3.5v4h4',
   import: 'M12 15V3M7 10l5 5 5-5M5 21h14',
   numlist: 'M10 6h10M10 12h10M10 18h10M4 5h1.5v3M4 11.5h2.5L4 14.5h2.5',
+  goals: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6',
   checks: 'M4 5h5v5H4zM4 14h5v5H4zM5.5 16.5l1.2 1.2 2-2.5M13 7.5h7M13 16.5h7',
   quote: 'M6 6v12M10 8h10M10 12h10M10 16h7',
   code: 'M8 7l-5 5 5 5M16 7l5 5-5 5',
@@ -3374,7 +3375,7 @@ const TB = [
   ['bold', '<b>B</b>', 'Bold'], ['italic', '<i>I</i>', 'Italic'], ['underline', '<u>U</u>', 'Underline'], ['strikeThrough', '<s>S</s>', 'Strikethrough'], '|',
   ['h1', 'H1', 'Heading 1'], ['h2', 'H2', 'Heading 2'], ['h3', 'H3', 'Heading 3'], ['p', '¶', 'Body Text'], '|',
   // Letters for text styles, like Pages and Notes; one set of drawn icons, all the same size and weight, for the rest.
-  ['insertUnorderedList', ic('listv'), 'Bulleted List'], ['insertOrderedList', ic('numlist'), 'Numbered List'], ['checklist', ic('checks'), 'Checklist'], ['toggle', ic('chev'), 'Toggle List (>> )'],
+  ['insertUnorderedList', ic('listv'), 'Bulleted List'], ['insertOrderedList', ic('numlist'), 'Numbered List'], ['checklist', ic('checks'), 'Checklist'], ['goals', ic('goals'), 'Goal Checklist'], ['toggle', ic('chev'), 'Toggle List (>> )'],
   ['outdent', ic('indentL'), 'Outdent'], ['indent', ic('indentR'), 'Indent'], '|',
   ['blockquote', ic('quote'), 'Quote'], ['pre', ic('code'), 'Code Block'], ['link', ic('globe'), 'Web Link'], ['wikilink', ic('link'), 'Link to Note ([[)'], ['attach', ic('clip'), 'Attach File'], ['insertHorizontalRule', ic('rule'), 'Divider'], ['removeFormat', ic('clearfmt'), 'Clear Formatting']
 ];
@@ -3519,11 +3520,21 @@ function curBlock() {
   while (n && n !== body && !(n.nodeType === 1 && /^(P|DIV|H1|H2|H3|LI|BLOCKQUOTE|PRE)$/.test(n.tagName))) n = n.parentNode;
   return n === body ? null : n;
 }
+function insertGoals() {
+  const selection = getSelection();
+  if (!selection.rangeCount || !body.contains(selection.anchorNode)) return;
+  selection.collapseToEnd();
+  const existing = new Set(body.querySelectorAll('ol.checklist'));
+  document.execCommand('insertHTML', false, '<ol class="checklist">' + B3 + '</ol><p><br></p>');
+  const list = [...body.querySelectorAll('ol.checklist')].find(el => !existing.has(el));
+  if (list?.firstElementChild) selection.collapse(list.firstElementChild,0);
+}
 function run(cmd) {
   if (cmd === 'blocks') return arrangeBlocks();
   $('#body').focus();
   if (cmd === 'indent' || cmd === 'outdent') return changeIndent(cmd);
   if (/^(h1|h2|h3|p|blockquote|pre)$/.test(cmd)) { const b = curBlock(); document.execCommand('formatBlock', false, b && b.tagName.toLowerCase() === cmd && cmd !== 'p' ? 'p' : cmd); }
+  else if (cmd === 'goals') insertGoals();
   else if (cmd === 'checklist') {
     let li = curBlock()?.closest?.('li'); const ul = li?.closest('ul, ol.checklist');
     if (ul?.classList.contains('checklist')) { ul.classList.remove('checklist'); ul.querySelectorAll('li').forEach(l => l.removeAttribute('data-checked')); }
@@ -3780,7 +3791,7 @@ if (!PHONE) {
   body.addEventListener('focus', clearCaret);
 }
 // Keep the caret in the editor while the command list is open.
-const slashCommands = ['Checklist', 'Heading', 'Template', 'Divider', 'Time'];
+const slashCommands = ['Checklist', 'Goal Checklist', 'Heading', 'Template', 'Divider', 'Time'];
 let slash = null;
 function closeSlash() {
   slash?.menu.remove();
@@ -3817,7 +3828,7 @@ function showSlash(range, choices, templates = false) {
   menu.setAttribute('role', 'listbox');
   menu.setAttribute('aria-label', templates ? 'Templates' : 'Writing commands');
   menu.innerHTML = choices.map((item,i) => '<button role="option" tabindex="-1" id="slashRow' + i + '" data-index="' + i + '">' +
-    (templates ? esc(item.title || 'Untitled') : item + '<small>/' + item.toLowerCase() + '</small>') + '</button>').join('');
+    (templates ? esc(item.title || 'Untitled') : item + '<small>/' + (item === 'Goal Checklist' ? 'goal' : item.toLowerCase()) + '</small>') + '</button>').join('');
   slash = { range, choices, menu, index: 0, templates, token: range.toString() };
   document.body.append(menu);
   body.setAttribute('aria-controls', menu.id);
@@ -3851,6 +3862,7 @@ function applySlash(index) {
       lastRange = s.getRangeAt(0).cloneRange();
       return insertTemplate(choice.id);
     }
+    if (choice === 'Goal Checklist') return run('goals');
     if (choice === 'Heading') document.execCommand('formatBlock', false, 'h2');
     if (choice === 'Divider') document.execCommand('insertHorizontalRule');
     if (choice === 'Checklist' && !curBlock()?.closest('ul.checklist')) run('checklist');
@@ -3926,10 +3938,54 @@ body.addEventListener('drop', e => {
   else if (document.caretPositionFromPoint) { const p = document.caretPositionFromPoint(e.clientX, e.clientY); if (p) { r = document.createRange(); r.setStart(p.offsetNode, p.offset); r.collapse(true); } }
   attachFiles(e.dataTransfer.files, r && body.contains(r.startContainer) ? r : null);
 });
+// Animate only a deliberate check. Keep the effects outside the saved note.
+const goalEffects = new WeakMap();
+function goalFeedback(li) {
+  goalEffects.get(li)?.();
+  if (li.dataset.checked !== 'true' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const row = li.getBoundingClientRect();
+  const box = getComputedStyle(li,'::before');
+  const size = parseFloat(box.width);
+  const x = row.left + size/2, y = row.top + parseFloat(box.top) + size/2;
+  const layer = document.createElement('div');
+  layer.className = 'goalFX';
+  layer.style.left = x+'px';
+  layer.style.top = y+'px';
+  document.body.append(layer);
+  const sweep = li.animate({backgroundSize:['0% 100%','100% 100%']},{duration:520,easing:'ease-out'});
+  const ring = document.createElement('span');
+  layer.append(ring);
+  ring.animate([{transform:'scale(.65)',opacity:1},{transform:'scale(2)',opacity:0}],{duration:480,fill:'forwards'});
+  const goals = li.parentElement.children;
+  if (goals.length >= 3 && [...goals].every(el => el.dataset.checked === 'true')) {
+    for (let i=0; i<12; i++) {
+      const spark = document.createElement('i');
+      layer.append(spark);
+      const turn = 'rotate('+i*30+'deg) ';
+      spark.animate([{transform:turn+'translateY(-7px)',opacity:0},{opacity:1,offset:.22},
+        {transform:turn+'translateY(-'+(i%2?23:31)+'px) scale(.3)',opacity:0}],
+        {duration:620,delay:70,fill:'both',easing:'ease-out'});
+    }
+  }
+  const clear = () => {
+    clearTimeout(timer);
+    layer.remove();
+    sweep.cancel();
+    goalEffects.delete(li);
+    document.removeEventListener('scroll',clear,true);
+  };
+  const timer = setTimeout(clear,720);
+  document.addEventListener('scroll',clear,true);
+  goalEffects.set(li,clear);
+}
 body.addEventListener('click', e => {
   const fh = foldHit(e); if (fh) { e.preventDefault(); return flip(fh); }
   const li = e.target.closest('ul.checklist > li, ol.checklist > li');
-  if (li && e.clientX - li.getBoundingClientRect().left < 24 && body.isContentEditable) { li.dataset.checked = li.dataset.checked === 'true' ? 'false' : 'true'; bodyChanged(); }
+  if (li && e.clientX - li.getBoundingClientRect().left < 24 && body.isContentEditable) {
+    li.dataset.checked = li.dataset.checked === 'true' ? 'false' : 'true';
+    if (li.parentElement.matches('ol.checklist')) goalFeedback(li);
+    bodyChanged();
+  }
   const wl = e.target.closest('a.wikilink[data-note]');
   if (wl) {
     e.preventDefault();

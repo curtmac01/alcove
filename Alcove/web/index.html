@@ -382,6 +382,11 @@ html.phone #body ol.checklist>li::after{left:28px}
 #body :is(ul,ol).checklist{list-style:none;padding-left:2px}
 #body :is(ul,ol).checklist li{position:relative;padding-left:24px;margin:2px 0}
 #body :is(ul,ol).checklist li::before{content:"";position:absolute;left:0;top:.33em;width:14px;height:14px;border-radius:4px;border:1.5px solid var(--ink3);box-sizing:border-box}
+#body ol.checklist>li[data-checked=true]{background:linear-gradient(100deg,rgba(155,165,255,.16),transparent) no-repeat;border-radius:6px}
+.goalFX{position:fixed;z-index:1000;pointer-events:none;display:grid;place-items:center;width:0;height:0}
+.goalFX span,.goalFX i{position:absolute;background:var(--blue);border-radius:3px;width:3px;height:6px}
+.goalFX i:nth-child(even){background:#c7baff}
+.goalFX span{width:18px;height:18px;border-radius:50%;border:1px solid var(--blue);background:none}
 #body ol.checklist>li[data-checked=true]::before{border-radius:50%}
 #body ol.checklist>li[data-checked=true]::after{color:var(--blue)}
 #body ul.checklist li[data-checked=true]{color:var(--ink3);text-decoration:line-through}
