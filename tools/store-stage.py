@@ -73,6 +73,9 @@ def stage(out):
             "NSUbiquitousContainerName": "Alcove",
             "NSUbiquitousContainerSupportedFolderLevels": "Any",
         }}
+        # Export compliance, as answered in App Store Connect: standard algorithms (libsodium), not distributed in France,
+        # so no documentation is required and the encryption counts as exempt for this key.
+        listed["ITSAppUsesNonExemptEncryption"] = False
         plist.write_bytes(plistlib.dumps(listed))
         if mac:
             swift = replace(swift, r'    @objc private func checkForUpdates[\s\S]*?(?=    @objc private func showAbout)')

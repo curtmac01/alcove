@@ -76,6 +76,7 @@ for target in ios macos; do
   [[ $(plutil -extract CFBundleIdentifier raw "$info") == com.curtmac.alcove.phone ]]
   [[ $(plutil -extract CFBundleShortVersionString raw "$info") == 1.0 ]]
   [[ $(plutil -extract CFBundleVersion raw "$info") == "$build" ]]
+  [[ $(plutil -extract ITSAppUsesNonExemptEncryption raw "$info") == false ]]
   if [[ "$target" == macos ]]; then
     test -f "$app/Contents/Resources/web/app.js"
   else
