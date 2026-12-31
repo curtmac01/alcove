@@ -15,7 +15,7 @@ try:
             if slug=='weekly':
                 t.locator('#body ol.checklist li').first.click(position={'x':8,'y':9})
                 t.evaluate('document.activeElement.blur();getSelection().removeAllRanges()')
-                t.wait_for_function("!document.querySelector('#savestate').textContent.includes('Saving')")
+                t.locator("#savestate").filter(has_not_text="Saving").wait_for(state="attached")
             capture(slug)
         t.evaluate("qa.openSettings('data')")
         c('#s_privacy summary')
