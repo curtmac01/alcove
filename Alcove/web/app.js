@@ -941,7 +941,7 @@ async function lock(auto) {
   if (!cipher) return;
   await keepStart(); await keepSettingsPlace(); setPlace = null; stopPicking(false);
   lockVault(true);
-  closeSlash(); writingMode(false); latestSync = null; statusVersion++;
+  stopRecording(); closeSlash(); writingMode(false); latestSync = null; statusVersion++;
   await saveIndex(); if (!cipher) return;
   localPeriods = []; periodSession = null; cycleEnabled = false; $('#cycleLog')?.remove();
   $('#journalDetails').replaceChildren(); ouraEpoch++; ouraDays.clear();
@@ -5529,6 +5529,7 @@ async function openSettings(pane) {
   ${line('Text Size', 'Headings grow and shrink with it', opt('s_nsize', s.noteScale ? 'custom' : s.noteSize || 'default', [...Object.entries(NOTE_SIZES).map(([v, [l, f]]) => [v, `${l} · ${Math.round((PHONE ? 15 : 14) * f)}px`]), ...(s.noteScale ? [['custom', `Custom · ${notePx()}px`]] : [])]))}
   ${line('Line Spacing', 'Room between lines of text', opt('s_nlead', s.noteLeading || 'default', Object.entries(NOTE_LEADING).map(([v, [l]]) => [v, l])))}
   ${PHONE ? '' : line('Line Width', 'How wide a note can get on a big window', opt('s_nwidth', s.noteWidth || 'default', Object.entries(NOTE_WIDTHS).map(([v, [l]]) => [v, l])))}`],
+    ['keyboard', 'Keyboard Shortcuts', 'cmd', hotkeyPane],
     ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose tools for the toolbar. The rest are in More (•••).</p>
   <div class="phead"><span>Buttons</span><button type="button" class="btn" id="s_tbreset">Reset</button></div><div class="pbody" id="s_tblist"></div>
   <p class="pintro">${PHONE ? 'Use the arrows to reorder tools.' : 'Drag a button to move it, or use its arrows.'}</p>`],
@@ -5597,11 +5598,13 @@ async function openSettings(pane) {
   <div class="set">${panes.map(([id, label, , h]) => `<section data-pane="${id}"${id === pane ? '' : ' hidden'}><h4>${label}</h4>${h}</section>`).join('')}</div></div>`;
   dialog({ title: 'Settings', html, ok: null, cancel: 'Done', wide: 'wide xwide setdlg', onOpen: f => {
     const place = () => {
+      stopRecording();
       const selected = f.querySelector('.setnav .on');
       f.querySelector('.paneTitle strong').textContent = selected?.textContent || 'Settings';
       setPlace = { pane: selected?.dataset.pane || 'general', inpane: f.classList.contains('inpane') };
     };
     const $f = x => f.querySelector(x);
+    initKeyEditor(f);
     void setupGarmin($f('#s_garmin'), $f('#garminStatus'));
     const openPane = b => {
       f.querySelectorAll('.setnav [data-pane]').forEach(x => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-selected', on); });
@@ -5851,7 +5854,7 @@ async function openSettings(pane) {
       if (!v?.sure) return;
       clearInterval(ticker); lockVault(true); cipher.wipe(); cipher = null; items.clear(); opened.clear(); openedSize = 0; dirty.clear(); sel = null; await store.wipe(); await bioOff(); await devForget(); keyring = null; applyTheme(); applyType({}); $('#banner')?.remove(); showLock('setup');
     };
-  } }).then(() => { setPlace = null; store.setMeta('resumeSettings', null).catch(() => {}); });
+  } }).then(() => { stopRecording(); setPlace = null; store.setMeta('resumeSettings', null).catch(() => {}); });
 }
 
 // ---------- note links and backlinks ----------
@@ -7109,7 +7112,135 @@ async function importEntries(entries,batch,secure = false) {
 // ---------- command palette ----------
 // ⌘K or ⌘P opens it; ⌘O opens it on notes only. Fuzzy search over commands, notes, notebooks and tags. Some commands open a second list.
 let pal = null;
-const KEYS = { new: '⌥N', newtab: '⌥T', today: '⌥D', lock: '⌥L', cal: '⌥C', closetab: '⌥W', search: '⌥F', link: '[[', settings: isMac ? '⌘,' : 'Ctrl+,', switcher: isMac ? '⌘O' : 'Ctrl+O' };
+// Device-local keyboard preferences contain command IDs only. Never store note contents.
+const keyStore = 'alcove.keyboard.v1';
+const keyDefaults = {
+  new:['⌘N','⌥N'], newtab:['⌘T','⌥T'], newnb:['⇧⌘N'], today:['⌘D','⌥D'],
+  lock:['⌘L','⌥L'], cal:['⌥⌘C','⌥C'], closetab:['⌥W'], search:['⌘F','⌥F'],
+  settings:['⌘,'], switcher:['⌘O','⌥O'], palette:['⌘K','⌘P','⌥P'],
+  nexttab:['⇧⌘]'], prevtab:['⇧⌘['], 'focus-mode':['⇧⌘F']
+};
+if (PHONE) delete keyDefaults['focus-mode'];
+const reservedKeys = new Set('⌘Q ⌘W ⌘H ⌘M ⌘A ⌘Z ⇧⌘Z ⌘X ⌘C ⌘V ⌘B ⌘I ⌘U ⌥⇧⌘V ⌥⌘H ⌃⌘F ⇧⌘Q'.split(' '));
+const customKeys = Object.create(null);
+try {
+  for (const [id, values] of Object.entries(JSON.parse(localStorage.getItem(keyStore) || '{}'))) {
+    if (/^[a-z0-9-]+$/.test(id) && Array.isArray(values))
+      customKeys[id] = values.filter(k => typeof k === 'string' && /^[⌃⌥⇧⌘]+[A-Z0-9,./;=\[\]'-]$/.test(k) && !reservedKeys.has(k));
+  }
+} catch { /* defaults */ }
+const bindings = id => customKeys[id] ?? keyDefaults[id] ?? [];
+const keyLabel = k => isMac ? k : k.replace('⌘','Ctrl+').replace('⌥','Alt+').replace('⇧','Shift+');
+const keyOwners = new Map();
+let recording = null;
+function syncMenuKeys() {
+  const bridge = window.webkit?.messageHandlers?.folioKeys;
+  if (!bridge) return;
+  const keys = {};
+  if (!recording) for (const [key, ids] of keyOwners) {
+    if (ids.length === 1 && key.includes('⌘')) keys[ids[0]] ??= key;
+  }
+  bridge.postMessage(keys).catch(() => {});
+}
+function refreshKeys() {
+  keyOwners.clear();
+  for (const id of new Set([...Object.keys(keyDefaults), ...Object.keys(customKeys)])) {
+    for (const key of bindings(id)) {
+      if (!keyOwners.has(key)) keyOwners.set(key, []);
+      keyOwners.get(key).push(id);
+    }
+  }
+  syncMenuKeys();
+  const focusKeys = bindings('focus-mode').filter(k => keyOwners.get(k)?.length === 1);
+  const focusButton = $('#layoutToggle');
+  if (focusButton) focusButton.setAttribute('aria-keyshortcuts', focusKeys.map(k =>
+    k.replace('⌃','Control+').replace('⌥','Alt+').replace('⇧','Shift+').replace('⌘','Meta+')).join(' '));
+}
+refreshKeys();
+function keyCombo(e) {
+  if (e.getModifierState?.('AltGraph')) return '';
+  const base = /^(Key[A-Z]|Digit[0-9])$/.test(e.code) ? e.code.slice(-1) :
+    ({Comma:',',Period:'.',Slash:'/',Semicolon:';',Quote:"'",Minus:'-',Equal:'=',BracketLeft:'[',BracketRight:']'})[e.code];
+  if (!base || !(e.metaKey || e.ctrlKey || e.altKey)) return '';
+  return (isMac && e.ctrlKey ? '⌃' : '') + (e.altKey ? '⌥' : '') + (e.shiftKey ? '⇧' : '') +
+    (e.metaKey || (!isMac && e.ctrlKey) ? '⌘' : '') + base;
+}
+const hotkeyPane = `<div class="hkHead">
+  <div class="hkSearch">${ic('search','currentColor',16)}<input type="text" id="hkQuery" placeholder="Filter…" aria-label="Filter commands" autocomplete="off">
+  <button type="button" data-hk="capture" title="Filter by shortcut" aria-label="Filter by shortcut">
+    <svg width="20" height="16" viewBox="0 0 22 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="1" width="20" height="14" rx="3"/><path d="M4 5h14M4 8h14" stroke-dasharray="1.6 1.5"/><path d="M7 11h8"/></svg>
+  </button><button type="button" data-hk="clear" aria-label="Clear filter" hidden>×</button></div>
+  <div class="hkFilters"></div><div class="hkHint" role="status"></div></div><div class="hkRows"></div>`;
+function stopRecording() {
+  if (!recording) return;
+  const old = recording; recording = null; syncMenuKeys(); old.cancel();
+}
+function initKeyEditor(form) {
+  const pane = form.querySelector('section[data-pane="keyboard"]');
+  const find = sel => pane.querySelector(sel), query = find('#hkQuery'), rows = find('.hkRows');
+  const hint = find('.hkHint'), capture = find('[data-hk=capture]'), icon = capture.innerHTML;
+  let filter = 'All', exact = '', target = null;
+  const commands = commandList(true).map(c => ({id:c.id, label:c.group + ' · ' + c.name}))
+    .sort((a,b) => a.label.localeCompare(b.label));
+  const clash = key => keyOwners.get(key)?.length > 1;
+  function draw() {
+    const conflicts = commands.filter(c => bindings(c.id).some(clash));
+    if (!conflicts.length && filter === 'Conflicts') filter = 'All';
+    const labels = [...(conflicts.length ? ['Conflicts'] : []),'All','Assigned','Assigned by me','Unassigned'];
+    find('.hkFilters').innerHTML = labels.map(label => `<button type="button" data-filter="${label}" aria-pressed="${label===filter}">${label}${label==='Conflicts'?' '+conflicts.length:''}</button>`).join('');
+    capture.innerHTML = target === 'filter' ? 'Press hotkey…' : exact ? esc(keyLabel(exact)) : icon;
+    find('[data-hk=clear]').hidden = !(query.value || exact);
+    const text = query.value.trim().toLowerCase();
+    rows.innerHTML = commands.map(({id,label}) => {
+      const keys = bindings(id), changed = Object.hasOwn(customKeys,id);
+      if (exact && !keys.includes(exact) || !label.toLowerCase().includes(text) ||
+          filter==='Conflicts' && !keys.some(clash) || filter==='Assigned' && !keys.length ||
+          filter==='Unassigned' && keys.length || filter==='Assigned by me' && !(changed && keys.length)) return '';
+      const chips = keys.map(k => `<button type="button" data-remove="${esc(k)}" class="hkChip${clash(k)?' conflict':''}" aria-label="Remove ${esc(keyLabel(k))} from ${esc(label)}">${esc(keyLabel(k))} <span>×</span></button>`).join('');
+      return `<div class="hkRow" data-command="${id}"><span>${esc(label)}</span><div class="hkKeys">${chips}
+        ${target===id ? '<button type="button" data-hk="cancel" class="hkChip recording">Press hotkey…</button>' : !keys.length ? '<span class="hkChip">Blank</span>' : ''}</div>
+        ${changed ? '<button type="button" data-hk="reset" title="Restore defaults" aria-label="Reset '+esc(label)+'">↶</button>' : ''}
+        <button type="button" data-hk="add" aria-label="Add shortcut for ${esc(label)}">${ic('plus','currentColor',14)}</button></div>`;
+    }).join('') || '<p class="pintro">No matching commands</p>';
+    hint.textContent = target ? 'Press a combination or Esc to cancel.' : conflicts.length ? 'Remove a duplicate to activate a conflicting shortcut.' : '';
+  }
+  function change(id, keys) {
+    const updated = {...customKeys};
+    if (JSON.stringify(keys) === JSON.stringify(keyDefaults[id] || [])) delete updated[id];
+    else updated[id] = keys;
+    try { localStorage.setItem(keyStore, JSON.stringify(updated)); }
+    catch { hint.textContent = 'Could not save keyboard shortcuts on this device.'; return; }
+    delete customKeys[id]; Object.assign(customKeys,updated);
+    refreshKeys(); draw();
+  }
+  function record(id) {
+    stopRecording(); target = id;
+    recording = {pane, cancel:() => { target=null; draw(); }, accept:key => {
+      if (!key || reservedKeys.has(key) || key.startsWith('⌃⌥') || (!key.includes('⌘') && !key.includes('⌃') && !Object.values(keyDefaults).flat().includes(key))) {
+        hint.textContent = 'Use an available Command or Control combination with a letter, number or punctuation.'; return;
+      }
+      stopRecording();
+      if (id === 'filter') { exact=key; query.value=''; filter='All'; draw(); }
+      else if (!bindings(id).includes(key)) change(id,[...bindings(id),key]);
+    }};
+    syncMenuKeys(); draw();
+  }
+  query.oninput = () => { exact=''; draw(); find('.hkHead').scrollIntoView({block:'nearest'}); };
+  query.onfocus = stopRecording;
+  pane.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const id = b.closest('[data-command]')?.dataset.command, action = b.dataset.hk;
+    if (action==='add') return record(id);
+    if (action==='capture' && target !== 'filter') return record('filter');
+    stopRecording();
+    if (b.dataset.filter) { filter=b.dataset.filter; if (filter==='Conflicts') { exact=''; query.value=''; } }
+    if (action==='clear') { exact=''; query.value=''; query.focus(); }
+    if (action==='reset') return change(id,keyDefaults[id] || []);
+    if (b.dataset.remove) return change(id,bindings(id).filter(k => k !== b.dataset.remove));
+    draw();
+  };
+  draw();
+}
 const nbPathOf = n => { const t = []; for (let x = n, i = 0; x && i < 64; x = items.get(x.parentId), i++) t.unshift(x.title); return t.join(' / '); };
 function themeMode() { const m = settings().mode || 'system'; return m === 'system' ? (window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light') : m; }
 function setMode(m) { const s = settings(); s.mode = m; save(s); applyTheme(s.theme, s.mode); }
@@ -7133,16 +7264,18 @@ async function openDateNote() {
   const v = await dialog({ title: 'Open Daily Note', fields: [{ id: 'd', label: 'Date', type: 'date', value: dayKey(new Date()) }], ok: 'Open' });
   if (!v?.d) return; const [y, m, d] = v.d.split('-').map(Number); if (y && m && d) openDaily(dayKey(new Date(y, m - 1, d)));
 }
-function shortcutsHelp() {
-  const rows = [['Command Palette', isMac ? '⌘K or ⌘P (⌥P)' : 'Ctrl+K or Ctrl+P (Alt+P)'], ['Quick Switcher', isMac ? '⌘O (⌥O)' : 'Ctrl+O (Alt+O)'], ['New Note', '⌥N'], ['New Note in New Tab', '⌥T'], ["Today's Daily Note", '⌥D'], ['Close Tab', '⌥W'], ['Toggle Calendar', '⌥C'], ['Search Notes', isMac ? '⌥F or ⌘F' : 'Alt+F or Ctrl+F'], ['Link to a Note', 'Type [['], ['Lock Alcove', '⌥L'], ['Settings', KEYS.settings]];
-  if (!PHONE) rows.push(['Toggle Focus', '⌘⇧F']);
-  dialog({ title: 'Keyboard Shortcuts', html: `<div class="keys">${rows.map(([a, b]) => `<div><span>${esc(a)}</span><kbd>${esc(b)}</kbd></div>`).join('')}</div>`, ok: null, cancel: 'Close' });
-}
-function commandList() {
+function shortcutsHelp() { return openSettings('keyboard'); }
+function commandList(includeUnavailable = false) {
   const n = curNote(), ed = canEdit(), un = n && !(n.locked && openLocked?.id !== n.id), s = settings();
   const tpls = () => templateList().map(t => ({ name: t.title || 'Untitled', icon: 'tpl', run: t }));
   const C2 = [];
-  const add = (id, name, group, run, o = {}) => C2.push({ id, name, group, run, icon: o.icon || 'chev', keys: o.keys || KEYS[id], sub: o.sub, when: o.when !== false });
+  const add = (id, name, group, run, o = {}) => C2.push({ id, name, group, run, icon: o.icon || 'chev', keys: bindings(id).map(keyLabel).join('  '), sub: o.sub, when: o.when !== false });
+  if (includeUnavailable) add('palette','Command Palette','Go To', () => openPalette());
+  for (const [cmd, , label] of TB_BY.values()) {
+    if (['blocks','toggle','attach','wikilink','removeFormat'].includes(cmd)) continue;
+    add('format-' + cmd.toLowerCase(), label, 'Formatting', () => run(cmd),
+      { icon:'edit', when:!!ed && !n?.deletedAt && (!PHONE || $('#app').classList.contains('editing')) });
+  }
   // Notes
   add('new', 'New Note', 'Notes', () => newNote(), { icon: 'newnote' });
   add('newtab', 'New Note in New Tab', 'Notes', () => newNote(true), { icon: 'newnote' });
@@ -7196,7 +7329,7 @@ function commandList() {
   add('search', 'Search Notes', 'Go To', searchNotes, { icon: 'search' });
   // View
   if (!PHONE) {
-    add('focus-mode', layout === 'focus' ? 'Exit Focus' : 'Enter Focus', 'View', toggleFocus, {keys:'⌘⇧F'});
+    add('focus-mode', layout === 'focus' ? 'Exit Focus' : 'Enter Focus', 'View', toggleFocus);
     for (const [id,label] of Object.entries(layouts)) add('layout-' + id, label + ' Layout', 'View', () => setLayout(id));
   }
   add('cal', $('#app').classList.contains('calopen') ? 'Hide Calendar' : 'Show Calendar', 'View', () => { setRtab('cal'); setCal(!$('#app').classList.contains('calopen')); }, { icon: 'sidebarR' });
@@ -7234,7 +7367,7 @@ function commandList() {
   if (syncH()) add('syncnow', 'Sync Now', 'Data', async () => { const st = await syncStatus(); if (!st?.on) return openSettings('data'); const r = await syncCall('now').catch(e => ({ error: e?.message || String(e) })); toast(r?.error ? `Couldn't sync: ${r.error}` : r?.skipped ? `Synced. ${skippedLine(r.skipped)}` : 'Synced'); }, { icon: 'gear' });
   if (updH()) add('updates', 'Check for Updates', 'Settings', () => updCheck(), { icon: 'gear' });
   add('keys', 'Show Keyboard Shortcuts', 'Help', shortcutsHelp, { icon: 'cmd' });
-  return C2.filter(c => c.when);
+  return includeUnavailable ? C2 : C2.filter(c => c.when);
 }
 // Add Shortcut: search first, so it stays quick with hundreds of notebooks and tags. With nothing typed it
 // shows the few you use most in each group, and "Show all" opens all notebooks or all tags, nested notebooks
@@ -7378,7 +7511,7 @@ function setLayout(next, animate = true) {
   const lines = {standard:'M8 4v16M14 4v16', compact:'M9 4v16', focus:'M7 9h10M7 12h10M7 15h7'};
   button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="' + lines[next] + '"/></svg>';
   button.setAttribute('aria-pressed', String(focus));
-  button.title = layouts[next] + ' · ' + (focus ? 'Exit Focus' : 'Enter Focus') + ' (⌘⇧F) · Right-click for layouts';
+  button.title = layouts[next] + ' · ' + (focus ? 'Exit Focus' : 'Enter Focus') + ' · Right-click for layouts';
   if (animate) {
     try { localStorage.setItem('alcove.layout', JSON.stringify({layout, browseLayout})); } catch { /* session only */ }
   }
@@ -7499,29 +7632,32 @@ function optionShortcut(e) {
   return !!us && (e.key === us || e.key === us.toUpperCase() || (us === 'Dead' && e.key === '˜'));
 }
 addEventListener('keydown', e => {
-  if (!cipher || document.querySelector('#scrim')) return;
-  const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase(), code = e.altKey && !optionShortcut(e) ? '' : e.code;
-  if ((mod && !e.shiftKey && (k === 'k' || k === 'p')) || (e.altKey && code === 'KeyP')) { e.preventDefault(); return pal ? closePalette() : openPalette(); }
-  if ((mod && !e.shiftKey && k === 'o') || (e.altKey && code === 'KeyO')) { e.preventDefault(); return openPalette('notes'); }
-  if (pal) return;
-  if (mod && e.key === ',') { e.preventDefault(); return openSettings(); }
-  if (!PHONE && mod && e.shiftKey && k === 'f') {
-    e.preventDefault(); if (!e.repeat) toggleFocus(); return;
+  if (recording && (!recording.pane.isConnected || recording.pane.hidden || !cipher)) stopRecording();
+  if (recording) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.key === 'Escape') return stopRecording();
+    if (!e.repeat && !['Control','Meta','Alt','Shift'].includes(e.key)) recording.accept(keyCombo(e));
+    return;
   }
+  if (!cipher || e.isComposing || document.querySelector('#scrim')) return;
   if (e.key === 'Escape') {
+    if (pal) return;
     if (!popEl && !linkPick && $('#app').classList.contains('writing')) writingMode(false);
-    else if (layout === 'focus' && !e.defaultPrevented && !popEl && !linkPick && !picking && !e.isComposing) showList();
-    else if (!PHONE && !popEl && !linkPick && !e.isComposing && document.activeElement === body) body.blur();
+    else if (layout === 'focus' && !e.defaultPrevented && !popEl && !linkPick && !picking) showList();
+    else if (!PHONE && !popEl && !linkPick && document.activeElement === body) body.blur();
     closePop(); closeLinkPick(null); stopPicking();
+    return;
   }
-  if ((e.altKey && code === 'KeyN') || (mod && !e.shiftKey && k === 'n')) { e.preventDefault(); newNote(); }
-  else if ((e.altKey && code === 'KeyL') || (mod && k === 'l')) { e.preventDefault(); lock(); }
-  else if (e.altKey && code === 'KeyD') { e.preventDefault(); openDaily(dayKey(new Date())); }
-  else if (e.altKey && code === 'KeyT') { e.preventDefault(); newNote(true); }
-  else if (e.altKey && code === 'KeyW') { e.preventDefault(); if (act >= 0) closeTab(act); }
-  else if (e.altKey && code === 'KeyC') { e.preventDefault(); setCal(!$('#app').classList.contains('calopen')); }
-  else if ((e.altKey && code === 'KeyF') || (mod && k === 'f')) { e.preventDefault(); searchNotes(); }
-});
+  if (e.altKey && !e.metaKey && !optionShortcut(e)) return;
+  const combo = keyCombo(e);
+  const ids = keyOwners.get(combo);
+  if (!ids || (pal && !['palette','switcher'].includes(ids[0]))) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (e.repeat || ids.length !== 1) return;
+  if (pal && ids[0]==='palette') return closePalette();
+  if (pal && ids[0]==='switcher') return openPalette('notes');
+  if (!window.folioRun(ids[0])) toast('This command is unavailable in the current view.');
+}, true);
 // The Mac app's menu bar runs commands through this.
 if (window.webkit?.messageHandlers?.folioStore) document.documentElement.classList.add('native');
 window.folioRun = id => {
@@ -7531,7 +7667,9 @@ window.folioRun = id => {
   if (id === 'settings') { openSettings(); return true; }
   if (id === 'openshared') { toast('Shared notes are retired. To share a note, open it and choose Send a Copy.'); return true; }
   const c = commandList().find(x => x.id === id);
-  if (!c || !c.when || !c.run) return false;
+  if (!c || !c.when) return false;
+  if (c.sub) { openPalette('all', { name:c.name, ...c.sub() }); return true; }
+  if (!c.run) return false;
   c.run(); return true;
 };
 // The Mac app calls this before it quits, so the last edits reach the database.

@@ -48,6 +48,7 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioGarmin")
         #endif
 
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioKeys")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioStore")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioSave")
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "folioBio")
@@ -257,6 +258,21 @@ final class WebController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             return
         }
         switch message.name {
+        case "folioKeys":
+            // Update only Alcove commands. Leave standard macOS editing and window shortcuts alone.
+            for menu in NSApp.mainMenu?.items ?? [] {
+                for item in menu.submenu?.items ?? [] {
+                    guard let id = item.representedObject as? String, item.target is AppDelegate else { continue }
+                    let chord = body[id] as? String ?? ""
+                    var mask: NSEvent.ModifierFlags = [.command]
+                    if chord.contains("⇧") { mask.insert(.shift) }
+                    if chord.contains("⌥") { mask.insert(.option) }
+                    if chord.contains("⌃") { mask.insert(.control) }
+                    item.keyEquivalent = chord.contains("⌘") ? String(chord.suffix(1)).lowercased() : ""
+                    item.keyEquivalentModifierMask = mask
+                }
+            }
+            replyHandler(NSNull(), nil)
         case "folioStore": store(body, replyHandler)
         case "folioSave": save(body, replyHandler)
         case "folioBio": touch(body, replyHandler)

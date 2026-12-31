@@ -100,7 +100,11 @@ def run():
     expect(t.input_value("#title") == "A Private Place to Think", "first-launch introduction")
     intro = "A Private Place to Think"
     def layout_is(mode):
-        t.wait_for_timeout(350)
+        t.wait_for_function("""mode => {
+            const app = document.querySelector('#app')
+            return app.dataset.layout === mode && !app.classList.contains('sliding') &&
+                app.getAnimations().every(a=>a.playState !== 'running')
+        }""", arg=mode)
         assert t.get_attribute("#app", "data-layout") == mode
         left, notes, right = t.evaluate("""['side','list','rside'].map(id =>
             document.getElementById(id).getBoundingClientRect().width)""")
