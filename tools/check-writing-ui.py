@@ -180,12 +180,27 @@ def writing_checks():
                     expect(rows.count()==3,"three goals")
                     t.keyboard.type("Read")
                     expect(rows.first.inner_text()=="Read","ready to write in first goal")
+                    for index,label in [(1,"Walk"),(2,"Write")]:
+                        rows.nth(index).click()
+                        t.keyboard.type(label)
                     for index in [1,0,2]:
                         rows.nth(index).click(position={"x":7,"y":9})
                         expect(t.locator(".goalFX i").count()==(12 if index==2 else 0),"sparks only on completion")
                     expect(not t.locator("#body .goalFX").count(),"effects outside editor")
                     rows.last.click(position={"x":7,"y":9})
                     expect(not t.locator(".goalFX i").count(),"undo clears sparks")
+                    rows.last.click(position={"x":7,"y":9})
+                    rows.last.click()
+                    t.keyboard.press("End")
+                    for label in ["Call","Run"]:
+                        t.keyboard.press("Enter")
+                        t.keyboard.type(label)
+                        expect(rows.last.get_attribute("data-checked")=="false","new goal starts unchecked")
+                    expect(rows.count()==5 and rows.nth(2).get_attribute("data-checked")=="true","extend completed list to five")
+                    rows.last.click(position={"x":7,"y":9})
+                    expect(not t.locator(".goalFX i").count(),"fifth row is not the last unfinished goal")
+                    rows.nth(3).click(position={"x":7,"y":9})
+                    expect(t.locator(".goalFX i").count()==12,"celebrate final outstanding goal")
             else:
                 c("#slashMenu button:has-text('Packing')")
                 expect("/template" not in t.inner_text("#body"), name)

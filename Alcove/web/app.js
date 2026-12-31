@@ -3905,7 +3905,17 @@ body.addEventListener('blur', closeSlash);
 $('#edscroll').addEventListener('scroll', positionSlash);
 window.addEventListener('resize', positionSlash);
 window.visualViewport?.addEventListener('resize', positionSlash);
-body.addEventListener('input', bodyChanged);
+// Return can copy the previous row's checked state, including on software keyboards.
+body.addEventListener('input', e => {
+  if (e.inputType === 'insertParagraph') {
+    const row = curBlock()?.closest?.('ol.checklist > li');
+    if (row) {
+      row.dataset.checked = 'false';
+      for (const goal of row.parentElement.children) goalEffects.get(goal)?.();
+    }
+  }
+  bodyChanged();
+});
 // iOS virtual keyboards may send only beforeinput, without a usable keydown.
 body.addEventListener('beforeinput', e => {
   if (e.inputType === 'insertParagraph') toggleReturn(e);
@@ -3957,7 +3967,7 @@ function goalFeedback(li) {
   layer.append(ring);
   ring.animate([{transform:'scale(.65)',opacity:1},{transform:'scale(2)',opacity:0}],{duration:480,fill:'forwards'});
   const goals = li.parentElement.children;
-  if (goals.length >= 3 && [...goals].every(el => el.dataset.checked === 'true')) {
+  if ([...goals].every(el => el.dataset.checked === 'true')) {
     for (let i=0; i<12; i++) {
       const spark = document.createElement('i');
       layer.append(spark);
@@ -4030,7 +4040,7 @@ body.addEventListener('keydown', e => {
     if (el && (e.metaKey || e.ctrlKey)) { e.preventDefault(); return flip(el); }
     if (!e.shiftKey && !e.altKey && toggleReturn(e)) return;
   }
-  if (e.key === 'Enter') { setTimeout(() => { const li = curBlock()?.closest?.('ul.checklist > li, ol.checklist > li'); if (li && !li.textContent.trim()) li.dataset.checked = 'false'; }, 0); }
+  if (e.key === 'Enter') { setTimeout(() => { const li = curBlock()?.closest?.('ul.checklist > li'); if (li && !li.textContent.trim()) li.dataset.checked = 'false'; }, 0); }
   if (e.key === 'Tab') { e.preventDefault(); changeIndent(e.shiftKey ? 'outdent' : 'indent'); }
   if (e.key !== ' ') return;
   const s = getSelection(); if (!s.isCollapsed) return;
