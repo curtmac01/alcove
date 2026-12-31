@@ -2397,10 +2397,22 @@ function refreshPlanningExamples(s) {
   s.planningExamplesV4 = true;
   save(s);
 }
+// Pin once so existing libraries get the guides without undoing a later unpin or deletion.
+function pinPlanningGuides(s) {
+  for (const p of Object.keys(planning)) {
+    const guide = items.get('plan-' + s.id + '-' + p + '-guide');
+    if (!guide?.example || guide.deletedAt || guide.locked || guide.pinned) continue;
+    guide.pinned = true;
+    save(guide);
+  }
+  s.planningGuidesPinned = true;
+  save(s);
+}
 function setupPlanning() {
   const s = settings();
   if (s.planningV1) {
     if (!s.planningExamplesV4) refreshPlanningExamples(s);
+    if (!s.planningGuidesPinned) pinPlanningGuides(s);
     return;
   }
   const templates = templatesNb();
@@ -2440,7 +2452,7 @@ function setupPlanning() {
       save(blankNote({title,period:p,pkey:k,notebooks:[nb],...content}));
     }
   }
-  s.planningV1 = s.planningExamplesV4 = true; save(s);
+  s.planningV1 = s.planningExamplesV4 = true; pinPlanningGuides(s);
 }
 
 const STARTER_TEMPLATES = [
@@ -4633,7 +4645,7 @@ h2{font-size:20px;margin:28px 0 8px}h3{font-size:17px;margin:22px 0 6px}a{color:
 blockquote{margin:14px 0;padding:2px 16px;border-left:3px solid var(--blue);color:var(--ink2)}code{background:var(--fill);padding:1px 5px;border-radius:5px;font:14px ui-monospace,SFMono-Regular,Menlo,monospace}
 pre{background:var(--fill);padding:12px 14px;border-radius:8px;overflow:auto}pre code{background:none;padding:0}img{max-width:100%;border-radius:8px}hr{border:0;border-top:1px solid var(--line);margin:24px 0}
 ul.checklist{list-style:none;padding-left:4px}ul.checklist li{position:relative;padding-left:28px}ul.checklist li::before{content:"";position:absolute;left:0;top:.3em;width:16px;height:16px;border:1.5px solid var(--ink2);border-radius:5px}
-ul.checklist li[data-checked=true]{color:var(--ink2);text-decoration:line-through}ul.checklist li[data-checked=true]::before{background:var(--blue);border-color:var(--blue)}
+ul.checklist li[data-checked=true]{color:var(--ink2);text-decoration:line-through}ul.checklist li[data-checked=true]::before{background:#72737d;border-color:#72737d}
 .box{max-width:380px;margin:12vh auto 0;text-align:center}.box h2{margin:0 0 6px}.box p{color:var(--ink2);margin:0 0 18px;font-size:14px}
 .box input{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--fill);color:var(--ink);outline:none}.box input:focus{border-color:var(--blue)}
 .box button{margin-top:10px;width:100%;font:inherit;font-weight:600;padding:10px;border:0;border-radius:9px;background:var(--blue);color:#fff;cursor:pointer}.box button:disabled{opacity:.6}

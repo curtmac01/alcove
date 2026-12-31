@@ -389,8 +389,9 @@ html.phone #body ol.checklist>li::after{left:28px}
 .goalFX span{width:18px;height:18px;border-radius:50%;border:1px solid var(--blue);background:none}
 #body ol.checklist>li[data-checked=true]::before{border-radius:50%}
 #body ol.checklist>li[data-checked=true]::after{color:var(--blue)}
-#body ul.checklist li[data-checked=true]{color:var(--ink3);text-decoration:line-through}
-#body :is(ul,ol).checklist li[data-checked=true]::before{background:var(--blue) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/11px no-repeat;border-color:var(--blue)}
+#body ul.checklist>li[data-checked=true]{color:var(--ink3);text-decoration:line-through}
+#body :is(ul,ol).checklist>li[data-checked=true]::before{background:var(--blue) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/11px no-repeat;border-color:var(--blue)}
+#body ul.checklist>li[data-checked=true]::before{background-color:light-dark(#73747d,#71727d);border-color:transparent}
 #edfoot{display:flex;gap:12px;align-items:center;justify-content:flex-end;padding:4px 14px;font-size:11.5px;color:var(--ink3);border-top:1px solid var(--line)}
 #edfoot .ok{display:inline-flex;gap:4px;align-items:center}
 #savestate.unsaved{font-weight:600}

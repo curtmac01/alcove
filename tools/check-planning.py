@@ -13,6 +13,8 @@ try:
         expect(t.evaluate("qa.all('note').some(n=>n.title==='A Quick Tour' && n.text.includes('Open the calendar.'))"), 'walkthrough kept')
         for i,p in enumerate(['day','week','month','quarter','year']):
             guide(p)
+            ids=t.locator('#listbody .row').evaluate_all("rows=>rows.map(r=>r.dataset.id)")
+            expect(len(ids)==3 and ids[0].endswith('-'+p+'-guide') and any(i.endswith('-'+p+'-sample') for i in ids),p+' three starter notes with guide first '+str(ids))
             expect(t.locator('#body a.wikilink:not(.broken)').count()==4,p+' links')
             if p=='day': snap('guide')
             c('#body a.wikilink')
@@ -91,6 +93,11 @@ try:
         t.wait_for_selector('#app:not(.hidden)')
         t.keyboard.press('Meta+1')
         expect(t.evaluate("document.activeElement.id==='q'"),'custom shortcut wins over new default')
+        js("""const s=settings(), guide=qa.all('note').find(n=>n.id.endsWith('-week-guide'));
+            guide.pinned=false;save(guide);delete s.planningGuidesPinned;save(s);qa.setupPlanning();
+            if(!guide.pinned) throw Error('existing guide not pinned');
+            guide.pinned=false;save(guide);qa.setupPlanning();await flush()""")
+        expect(t.evaluate("qa.all('note').some(n=>n.id.endsWith('-week-guide')&&!n.pinned)"),'manual unpin respected')
         t.close()
     expect(not errors,'no page errors')
 finally:

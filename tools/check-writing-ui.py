@@ -175,6 +175,11 @@ def writing_checks():
             t.keyboard.press("Enter")
             if selector:
                 expect(t.locator("#body " + selector).count() > 0, name)
+                if name=="checklist":
+                    row=t.locator("#body ul.checklist > li").first
+                    row.click(position={"x":7,"y":9})
+                    expect(row.evaluate("""n=>getComputedStyle(n,'::before').backgroundColor==='rgb(113, 114, 125)' &&
+                        getComputedStyle(n).textDecorationLine==='line-through'"""),"ordinary checklist stays gray with strikethrough")
                 if name=="goal":
                     rows=t.locator("#body ol.checklist > li")
                     expect(rows.count()==3,"three goals")

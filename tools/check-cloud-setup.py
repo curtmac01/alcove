@@ -131,6 +131,7 @@ with sync_playwright() as p:
             t.wait_for_selector('#cloudNotice:text("Sync")',state='attached')
         t.evaluate("window.online=false;dispatchEvent(new Event('offline'))")
         t.evaluate("document.querySelector('#cloudNotice').click()")
+        t.click('.dlg .primary:has-text("Data Settings")')
         t.click('#s_syncoff')
         t.click('.dlg .primary')
         t.wait_for_function("calls.includes('off')")
