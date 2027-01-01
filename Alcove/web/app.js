@@ -476,7 +476,24 @@ function showLock(mode, automatic = false) {
     fields.innerHTML = `<button class="startbox" id="go"><span class="sbico">${ic(icon, 'currentColor', 22)}</span><span class="sbtxt"><b>Get Started</b><small>${esc(hint)}</small></span>${ic('chev', 'currentColor', 16)}</button>
       ${linkBtn('restore', 'Restore from Backup')}`;
     $('#restore').onclick = syncH() ? showRecoveryOptions : restoreFromStart;
-    f.onsubmit = e => { e.preventDefault(); startSetup(); };
+    const go = $('#go');
+    async function inspect() {
+      go.disabled = true;
+      go.querySelector('b').textContent = 'Checking iCloud…';
+      const status = await syncStatus();
+      const state = !syncH() ? 'local' : !status ? 'unavailable' :
+        !status.cloudSetup ? 'local' : status.cloudAvailable && !status.on ?
+        await cloudCall('cloudProbe').catch(() => 'unavailable') : 'unavailable';
+      if (go !== $('#go')) return;
+      const fresh = state === 'local' || (state === 'empty' && !status.cloudEnabled && !dev.stored);
+      const restore = state === 'restore';
+      go.querySelector('b').textContent = fresh ? 'Get Started' : restore ? 'Recover from iCloud' : 'Retry';
+      go.querySelector('small').textContent = fresh ? hint : restore ? 'Open your existing notes' : 'Check iCloud again';
+      msg.textContent = fresh || restore ? '' : state === 'conflict' ? 'More than one iCloud library was found. Back up each device separately.' : 'Unable to check your notes. Check iCloud Drive and Keychain, then retry.';
+      f.onsubmit = e => { e.preventDefault(); if (!go.disabled) fresh || restore ? startSetup(state) : inspect(); };
+      go.disabled = false;
+    }
+    void inspect();
     setTimeout(() => $('#go')?.focus(), 50);
     return;
   }
@@ -550,30 +567,19 @@ async function saveProtectedDevice() {
 // Only a new library opts in. Existing local libraries, manual folder users and
 // people who turned sync off must never be enrolled by an upgrade or unlock.
 let settingUp = false;
-async function startSetup() {
+async function startSetup(state) {
   if (settingUp || cloudWorking || lockMode !== 'setup' || cipher || keyring) return;
   settingUp = true;
   const fields = $('#lockfields'), msg = $('#lockmsg');
   fields.inert = true;
   msg.textContent = '';
   try {
-    const status = await syncStatus();
-    if (syncH() && !status) throw Error('Could not check for existing notes. Please try again.');
-    const automatic = !!(status?.cloudSetup && status.cloudAvailable && !status.on);
-    if (automatic) {
-      busy(true, 'Checking iCloud…');
-      let state;
-      try { state = await cloudCall('cloudProbe'); }
-      finally { busy(false); }
-      if (state === 'conflict') throw Error('More than one iCloud library was found. Keep your original devices and back up each library.');
-      if (state === 'restore') {
-        if (!dev.canPresence) throw Error('Enable device authentication to recover your iCloud notes.');
-        return await recoverLibrary();
-      }
-      if (!['empty', 'unavailable'].includes(state) || status.cloudEnabled || dev.stored) {
-        throw Error('Unable to verify your existing library. Check iCloud Drive and Keychain, then try again.');
-      }
+    const automatic = state === 'empty';
+    if (state === 'restore') {
+      if (!dev.canPresence) throw Error('Enable device authentication to recover your iCloud notes.');
+      return await recoverLibrary();
     }
+    if (!automatic && state !== 'local') return;
     msg.textContent = '';
     if (!dev.available || (!dev.web && !dev.canPresence)) {
       showLock('pwsetup', automatic);
@@ -1066,7 +1072,7 @@ function privacyHTML(automatic = false) {
     : dev.stored ? 'You can change how you unlock Alcove in Settings → Security.'
     : 'Keep your Alcove password safe. Nobody can reset it for you.';
   const sync = automatic
-    ? 'Alcove uses your own iCloud Drive to sync encrypted notes and iCloud Keychain to recover them. On your other device, sign in to the same Apple Account, enable both services and choose <b>Get Started</b>.'
+    ? 'Alcove uses your own iCloud Drive to sync encrypted notes and iCloud Keychain to recover them. On your other device, sign in to the same Apple Account, enable both services and choose <b>Recover from iCloud</b>.'
     : 'You can set up sync between your Mac and iPhone in <b>Settings → Data</b>.';
   return `<p><b>al·cove</b> <i>noun</i><br>A small, sheltered space set back from a larger room.</p>
 <p>Think of this as a quiet corner for a thought you’re still working out, a list for the weekend, or something you don’t want to forget.</p>
@@ -1417,9 +1423,9 @@ const p2 = x => String(x).padStart(2, '0');
 const dayKey = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const startOfWeek = (d, ws = weekStart()) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() - ws + 7) % 7));
 const keyDate = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
-const DAILY_DEFAULTS = { dailyFormat: 'MM-DD-YYYY', dailyTemplate: '', wordsPerDot: 250, weekStart: 'locale', confirmCreate: true, showWeek: false, locale: 'system' };
+const DAILY_DEFAULTS = { dailyFormat: 'dddd, MMMM D, YYYY', dailyTemplate: '', wordsPerDot: 250, weekStart: 'locale', confirmCreate: true, showWeek: false, locale: 'system' };
 const ds = k => { const s = settings(); return s?.[k] ?? DAILY_DEFAULTS[k]; };
-const DATE_PRESETS = ['MM-DD-YYYY', 'YYYY-MM-DD', 'DD-MM-YYYY', 'MMM D, YYYY', 'dddd, MMMM D, YYYY'];
+const DATE_PRESETS = [DAILY_DEFAULTS.dailyFormat, 'MMM D, YYYY', 'MM-DD-YYYY', 'YYYY-MM-DD', 'DD-MM-YYYY'];
 const LOCALES = [['en-US', 'English (US)'], ['en-GB', 'English (UK)'], ['en-AU', 'English (Australia)'], ['en-CA', 'English (Canada)'], ['de-DE', 'Deutsch'], ['es-ES', 'Español'], ['es-MX', 'Español (México)'], ['fr-FR', 'Français'], ['it-IT', 'Italiano'], ['nl-NL', 'Nederlands'], ['pt-BR', 'Português (Brasil)'], ['ja-JP', '日本語'], ['zh-CN', '中文 (简体)']];
 function dateLocale(value) {
   // Some environments expose POSIX identifiers such as en-US@posix.
@@ -1474,7 +1480,7 @@ function fmtDate(d, f, loc = calLocale()) {
   });
 }
 const longDate = k => keyDate(k).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-const dailyTitle = (k, f = ds('dailyFormat')) => fmtDate(keyDate(k), f || 'MM-DD-YYYY');
+const dailyTitle = (k, f = ds('dailyFormat')) => fmtDate(keyDate(k), f || DAILY_DEFAULTS.dailyFormat);
 const dailyMap = () => { const m = new Map(); for (const n of alive()) if (n.daily && !m.has(n.daily)) m.set(n.daily, n); return m; };
 const dailyNb = () => { const id = settings()?.dailyNb; return id && items.get(id)?.type === 'notebook' ? id : null; };
 // Gives daily notes their own notebook the first time, and files existing daily notes that have no notebook into it.
@@ -1805,9 +1811,9 @@ function renderPeriodBar(n) {
 }
 
 const PERIODS = {
-  week: { label: 'Weekly', noun: 'weekly note', nb: 'Weekly', format: 'gggg-[W]ww', tpl: 'Weekly Note', presets: ['gggg-[W]ww', '[Week] w, gggg', '[W]ww gggg'] },
-  month: { label: 'Monthly', noun: 'monthly note', nb: 'Monthly', format: 'YYYY-MM', tpl: 'Monthly Note', presets: ['YYYY-MM', 'MMMM YYYY', 'MMM YYYY', 'MM-YYYY'] },
-  quarter: { label: 'Quarterly', noun: 'quarterly note', nb: 'Quarterly', format: 'YYYY-[Q]Q', tpl: 'Quarterly Note', presets: ['YYYY-[Q]Q', '[Q]Q YYYY', '[Q]Q-YYYY'] },
+  week: { label: 'Weekly', noun: 'weekly note', nb: 'Weekly', format: '[Week of] MMMM D, YYYY', tpl: 'Weekly Note', presets: ['[Week of] MMMM D, YYYY', '[Week of] MMM D, YYYY', 'gggg-[W]ww', '[Week] w, gggg', '[W]ww gggg'] },
+  month: { label: 'Monthly', noun: 'monthly note', nb: 'Monthly', format: 'MMMM YYYY', tpl: 'Monthly Note', presets: ['MMMM YYYY', 'MMM YYYY', 'YYYY-MM', 'MM-YYYY'] },
+  quarter: { label: 'Quarterly', noun: 'quarterly note', nb: 'Quarterly', format: '[Q]Q YYYY', tpl: 'Quarterly Note', presets: ['[Q]Q YYYY', 'YYYY-[Q]Q', '[Q]Q-YYYY'] },
   year: { label: 'Yearly', noun: 'yearly note', nb: 'Yearly', format: 'YYYY', tpl: 'Yearly Note', presets: ['YYYY', '[Year] YYYY'] }
 };
 const pcfg = p => ({ on: true, format: PERIODS[p].format, template: '', ...(settings()?.periodic?.[p] || {}) });
@@ -2548,6 +2554,11 @@ function ensureTemplates() {
     }
     s.v33 = true; save(s);
   }
+  for (const p of Object.keys(PERIODS)) {
+    if (s.periodic?.[p]?.template !== undefined) continue;
+    const starter = templateList().find(n => n.title === PERIODS[p].tpl && n.html === planBody(p));
+    if (starter) setPcfg(p, { template: starter.id });
+  }
   if (s.v6) return;
   // One-time update from earlier versions: title case for starter templates, and no template preset for daily and periodic notes.
   const t = templatesNb();
@@ -2572,8 +2583,8 @@ let lastRange = null;
 document.addEventListener('selectionchange', () => { const s = getSelection(); if (s.rangeCount && body.contains(s.anchorNode)) lastRange = s.getRangeAt(0).cloneRange(); });
 async function newFromTemplate(id) {
   // The regular + button in Daily Notes reopens today. A template needs its own note.
-  if (view.kind === 'daily') view = { kind: 'notes' };
-  await newNote();
+  if (view.kind === 'daily') view = dailyNb() ? { kind:'notebook', id:dailyNb() } : { kind:'notes' };
+  await newNote(false, true);
   await insertTemplate(id);
 }
 async function insertTemplate(id) {
@@ -3187,13 +3198,33 @@ async function editReminder(r, noteId) {
 }
 
 // ---------- notes ----------
-async function newNote(newTab) {
+async function newNote(newTab, explicitTemplate = false) {
   if (view.kind === 'daily') return openDaily(dayKey(new Date()));
   await commitBody(); dropBlankDaily();
   const now = Date.now();
   const n = { id: C.uid(), type: 'note', title: '', html: '', text: '', notebooks: [], tags: [], color: null, favorite: false, pinned: false, locked: false, createdAt: now, updatedAt: now, deletedAt: null };
   if (view.kind === 'notebook') n.notebooks.push(view.id);
   else if (defaultNb()) n.notebooks.push(defaultNb());
+  const target = n.notebooks[0];
+  if (target && target !== templatesNb()) {
+    // Shared destinations don't identify a period. Only dated actions know which one to use.
+    const matches = Object.keys(PERIODS).filter(p => pcfg(p).on && pcfg(p).nb === target);
+    if (dailyNb() === target) matches.push('day');
+    if (matches.length === 1) {
+      const p = matches[0], date = new Date(now);
+      const daily = p === 'day';
+      const key = daily ? dayKey(date) : periodKey(p, date);
+      const base = daily ? dailyTitle(key) : periodTitle(p, key);
+      const current = daily ? dailyMap().get(key) : findPeriodic(p, key);
+      // Only one page owns a calendar slot. Extra notes get their own editable title.
+      if (!current) Object.assign(n, daily ? { daily:key } : { period:p, pkey:key });
+      const used = new Set(alive().filter(x => x.notebooks.includes(target)).map(x => x.title));
+      n.title = base;
+      for (let i = 2; used.has(n.title); i++) n.title = base + ' (' + i + ')';
+      const id = daily ? ds('dailyTemplate') : pcfg(p).template;
+      if (!explicitTemplate) Object.assign(n, templateContent(id, { title:n.title, date:daily ? date : periodDate(p, key) }));
+    }
+  }
   if (view.kind === 'tag') n.tags.push(view.id);
   else if (view.kind === 'color') n.color = view.id;
   else if (view.kind === 'favorites') n.favorite = true;
@@ -5346,7 +5377,7 @@ async function recoverLibrary() {
     cipher = null;
     if (keyring) showLock('device');
     const why = String(e.message || e);
-    $('#lockmsg').textContent = /^(iCloud is still updating|Library is changing)/.test(why) ? 'Your notes changed on another device while they were loading. Choose Get Started again. It will be quicker this time.' : why;
+    $('#lockmsg').textContent = /^(iCloud is still updating|Library is changing)/.test(why) ? 'Your notes changed on another device while they were loading. Choose Recover from iCloud again. It will be quicker this time.' : why;
   } finally { busy(false); fields.inert = false; if (!handed) cloudWorking = false; }
 }
 
@@ -5736,17 +5767,17 @@ async function openSettings(pane) {
   const tplOpts = [['', 'None'], ...templateList().map(n => [n.id, esc(n.title || 'Untitled')])];
   const wsName = i => DAYNAMES(i).toLocaleDateString(calLocale(), { weekday: 'long' });
   const sysL = sysLocale();
-  const TOK = 'YYYY, MM, DD, MMMM, MMM, dddd, Do, Q, ww (week), gggg (week year). Put fixed text in [brackets].';
+  const TOK = 'Use YYYY for year, MMMM for month, D for day, dddd for weekday, w for week and Q for quarter. Put words in [brackets].';
   const perSec = p => {
     const c = pcfg(p), P = PERIODS[p], pre = P.presets.includes(c.format), pk = periodKey(p, now);
     const nbVal = c.nb === undefined ? '__auto' : c.nb;
     const nbList = c.nb === undefined ? [['__auto', `Daily Notes / ${esc(P.nb)} (made with the first note)`], ...nbOpts] : nbOpts;
     return `<div class="phead"><span>${P.label}</span>${sw('s_on_' + p, c.on, `${P.label} Notes`)}</div>
     <div class="pbody${c.on ? '' : ' hidden'}" id="s_pb_${p}">
-    ${line('Date Format', `Choose how ${P.noun}s are named`, opt('s_ps_' + p, pre ? c.format : 'custom', [...P.presets.map(f => [f, esc(`${f}  ·  ${periodTitle(p, pk, f)}`)]), ['custom', 'Custom']]))}
-    ${line('Custom Format', `${esc(TOK)}<br>Your current format looks like this: <b class="prev" id="s_pv_${p}">${esc(periodTitle(p, pk))}</b>`, `<input class="field sm" id="s_pf_${p}" value="${esc(c.format)}" placeholder="${esc(P.format)}" spellcheck="false" aria-label="${P.label} note format">`, ` id="s_pcl_${p}"${pre ? ' hidden' : ''}`)}
+    ${line('Note Title', '', opt('s_ps_' + p, pre ? c.format : 'custom', [...P.presets.map(f => [f, esc(periodTitle(p, pk, f))]), ['custom', 'Custom…']]), ' data-note-title')}
+    ${line('Custom Format', `${esc(TOK)}<br>Preview <b class="prev" id="s_pv_${p}">${esc(periodTitle(p, pk))}</b>`, `<input class="field sm" id="s_pf_${p}" value="${esc(c.format)}" placeholder="${esc(P.format)}" spellcheck="false" aria-label="${P.label} note format">`, ` id="s_pcl_${p}"${pre ? ' hidden' : ''}`)}
     ${line('New Note Location', `New ${P.noun}s are placed in this notebook`, opt('s_pn_' + p, nbVal, nbList))}
-    ${line('Template', 'The note each new one starts from. Choose None for a blank page.', opt('s_pt_' + p, c.template || '', tplOpts))}
+    ${line('Template', 'Applies to new pages. Choose None to start blank.', opt('s_pt_' + p, c.template || '', tplOpts))}
     </div>`;
   };
   const ouraState = ouraBridge() ? await ouraCall('status').catch(() => 'unavailable') : 'unavailable';
@@ -5775,12 +5806,12 @@ async function openSettings(pane) {
     ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose tools for the toolbar. The rest are in More (•••).</p>
   <div class="phead"><span>Buttons</span><button type="button" class="btn" id="s_tbreset">Reset</button></div><div class="pbody" id="s_tblist"></div>
   <p class="pintro">${PHONE ? 'Use the arrows to reorder tools.' : 'Drag a button to move it, or use its arrows.'}</p>`],
-    ['daily', 'Daily Notes', 'cal', `<p class="pintro">Open these from the calendar: a day, the week number, the month name, the year or the quarter label. They live together in the Daily Notes notebook at the top of your notebooks.</p>
+    ['daily', 'Daily Notes', 'cal', `<p class="pintro">Choose how each note starts. Changing the title style also updates existing calendar notes you haven’t renamed.</p>
   <div class="phead"><span>Daily</span></div><div class="pbody">
-  ${line('Date Format', 'Choose how daily notes are named', opt('s_df', isPreset ? fmt : 'custom', [...DATE_PRESETS.map(p => [p, esc(`${p}  ·  ${dailyTitle(tk, p)}`)]), ['custom', 'Custom']]))}
-  ${line('Custom Format', `${esc(TOK)}<br>Your current format looks like this: <b class="prev" id="s_cfprev">${esc(dailyTitle(tk, fmt))}</b>`, `<input class="field sm" id="s_cf" value="${esc(fmt)}" spellcheck="false" aria-label="Custom date format">`, ` id="s_cfline"${isPreset ? ' hidden' : ''}`)}
+  ${line('Note Title', '', opt('s_df', isPreset ? fmt : 'custom', [...DATE_PRESETS.map(p => [p, esc(dailyTitle(tk, p))]), ['custom', 'Custom…']]), ' data-note-title')}
+  ${line('Custom Format', `${esc(TOK)}<br>Preview <b class="prev" id="s_cfprev">${esc(dailyTitle(tk, fmt))}</b>`, `<input class="field sm" id="s_cf" value="${esc(fmt)}" spellcheck="false" aria-label="Custom date format">`, ` id="s_cfline"${isPreset ? ' hidden' : ''}`)}
   ${line('New Note Location', 'New daily notes are placed in this notebook', opt('s_dnb', s.dailyNb || '', nbOpts))}
-  ${line('Template', 'The note each new one starts from. Choose None for a blank page.', opt('s_tpl', ds('dailyTemplate'), tplOpts))}
+  ${line('Template', 'Daily notes start blank unless you choose a template.', opt('s_tpl', ds('dailyTemplate'), tplOpts))}
   </div>
   ${Object.keys(PERIODS).map(perSec).join('')}`],
     ['calendar', 'Calendar', 'cal', `
@@ -5821,7 +5852,7 @@ async function openSettings(pane) {
   ${line('Oura', '<span id="ouraStatus">Sleep, readiness and activity</span>', '<button type="button" class="btn" id="s_oura"></button>')}
   ${line('Cycle Tracking', 'This device only', sw('s_cycle', cycleEnabled, 'Cycle Tracking'))}
   <h3>Danger Zone</h3>
-  ${line('Erase Everything', store.native ? `Deletes all Alcove data on this ${DEV}` : 'Deletes all Alcove data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`],
+  ${line('Reset Alcove', store.native ? 'Remove local data or erase your library.' : 'Erase the library in this browser.', '<button type="button" class="btn danger" id="s_wipe">Reset…</button>')}`],
     ['advanced', 'Advanced', 'more', `<p class="pintro">Extra controls for dates, new note titles and the sidebar. Alcove works fine if you leave these as they are.</p>
   <div class="phead"><span>Dates and Times</span></div>
   ${line('Date Format', 'How dates show around Alcove. Daily notes keep their own format.', opt('s_appdf', appDateFmt(), APP_DATE_FMTS.map(f => [f, esc(`${f}  ·  ${fmtDate(now, f)}`)])))}
@@ -5933,7 +5964,13 @@ async function openSettings(pane) {
     const setFmt = nf => { const of = ds('dailyFormat'); if (!nf.trim() || nf === of) return; s.dailyFormat = nf; save(s); const c = renameDailies(of, nf); renderAll(); if (c) toast(`Renamed ${c} daily note${c === 1 ? '' : 's'}`); };
     $f('#s_df').onchange = e => { const v = e.target.value; $f('#s_cfline').hidden = v !== 'custom'; if (v === 'custom') { $f('#s_cf').focus(); return; } $f('#s_cf').value = v; $f('#s_cfprev').textContent = dailyTitle(tk, v); setFmt(v); };
     $f('#s_cf').oninput = e => { $f('#s_cfprev').textContent = e.target.value.trim() ? dailyTitle(tk, e.target.value) : '—'; };
-    $f('#s_cf').onchange = e => setFmt(e.target.value);
+    $f('#s_cf').onchange = e => {
+      const nf = e.target.value.trim() || DAILY_DEFAULTS.dailyFormat;
+      e.target.value = nf;
+      $f('#s_df').value = DATE_PRESETS.includes(nf) ? nf : 'custom';
+      $f('#s_cfline').hidden = DATE_PRESETS.includes(nf);
+      setFmt(nf);
+    };
     $f('#s_dnb').onchange = e => { s.dailyNb = e.target.value; save(s); renderSide(); };
     const cycleToggle = $f('#s_cycle');
     cycleToggle.onchange = async () => {
@@ -5978,6 +6015,7 @@ async function openSettings(pane) {
       $f('#s_pf_' + p).oninput = e => { $f('#s_pv_' + p).textContent = periodTitle(p, periodKey(p, now), e.target.value); };
       $f('#s_pf_' + p).onchange = e => {
         const of = pcfg(p).format, nf = e.target.value.trim() || PERIODS[p].format; e.target.value = nf; $f('#s_ps_' + p).value = PERIODS[p].presets.includes(nf) ? nf : 'custom';
+        $f('#s_pcl_' + p).hidden = PERIODS[p].presets.includes(nf);
         if (nf === of) return; setPcfg(p, { format: nf }); const c = renamePeriodic(p, of, nf); renderAll();
         if (c) toast(`Renamed ${c} ${PERIODS[p].noun}${c === 1 ? '' : 's'}`);
       };
@@ -6090,13 +6128,59 @@ async function openSettings(pane) {
       if (!v) return;
       keyring = await C.rewrapKeyring(keyring, cipher, v.a); await store.setMeta('keyring', keyring); toast('Password changed. Older backups still need the old password.');
     };
-    f.querySelector('#s_wipe').onclick = async () => {
-      f.close();
-      const v = await dialog({ title: 'Erase Everything?', text: 'All notes, notebooks, tags and reminders in this browser will be deleted. Encrypted backups you exported are not affected.', fields: [{ id: 'sure', label: 'I understand this cannot be undone', type: 'checkbox' }], ok: 'Erase Everything', danger: true });
-      if (!v?.sure) return;
-      clearInterval(ticker); lockVault(true); cipher.wipe(); cipher = null; items.clear(); opened.clear(); openedSize = 0; dirty.clear(); sel = null; await store.wipe(); await bioOff(); await devForget(); keyring = null; applyTheme(); applyType({}); $('#banner')?.remove(); showLock('setup');
-    };
+    f.querySelector('#s_wipe').onclick = () => { f.close(); void resetLibrary(); };
   } }).then(() => { stopRecording(); setPlace = null; store.setMeta('resumeSettings', null).catch(() => {}); });
+}
+
+async function resetLibrary() {
+  const active = cipher;
+  if (!active || cloudWorking) return toast('Wait for setup to finish.');
+  let everywhere = !store.native;
+  if (store.native) {
+    const choice = await dialog({title:'Reset Alcove', ok:null,
+      html:`<button class="btn wide" id="localOnly" type="button">Remove from This Device</button>
+      <p>Remove data from this ${DEV}. Your iCloud library stays available for recovery.</p>
+      <button class="btn wide danger" id="eraseAll" type="button">Erase Everything</button>
+      <p>Delete this library from this ${DEV} and iCloud Drive. Other devices keep their local copies.</p>`,
+      onOpen:f => {
+        f.querySelector('#localOnly').onclick = () => f.requestSubmit();
+        f.querySelector('#eraseAll').onclick = () => { everywhere = true; f.requestSubmit(); };
+      }});
+    if (!choice) return;
+  }
+  const action = everywhere ? 'Erase Everything' : 'Remove from This Device';
+  const confirmed = await dialog({title:action+'?', danger:true, ok:action,
+    text: !store.native ? 'Delete all Alcove data in this browser. Exported backups stay intact.' :
+      (everywhere ? 'Permanently delete your notes, notebooks, templates, reminders and settings here and in Alcove’s iCloud library. Other devices keep their local copies and must be reset separately.' :
+      'Remove notes and settings from this '+DEV+' only. Your iCloud library stays intact.') +
+      ' Local cycle logs will be deleted. Backups and custom sync folders are untouched.',
+    html:'<button type="button" class="btn" id="backupFirst">Export Backup</button>',
+    onOpen:f => {
+      f.querySelector('#backupFirst').onclick = () => { f.close(); void exportBackup(); };
+      f.querySelector('[data-x]').focus();
+    }});
+  if (!confirmed || cipher !== active || cloudWorking) return;
+  await commitBody();
+  if (!await flush() || cipher !== active) return toast('Could not save changes. Reset stopped.');
+  clearTimeout(cloudTimer);
+  $('#app').inert = true;
+  try {
+    if (everywhere && store.native) {
+      const status = await syncStatus();
+      if (!status || status.cloudSetup && !status.cloudAvailable) throw Error('Check iCloud or disconnect your custom sync folder first.');
+      if (status.cloudSetup) {
+        const raw = active.exportRaw();
+        try { if (await cloudCall('cloudErase', { key:C.b64e(raw) }) !== true) throw Error('Could not confirm iCloud reset.'); } finally { raw.fill(0); }
+      }
+    }
+    if (cipher !== active) throw Error('Unlock Alcove to finish removing local data.');
+    await lock(true);
+    if (cipher) throw Error('Unable to close your notes.');
+    await store.wipe(); await bioOff(); await devForget();
+    keyring = null; dirty.clear(); applyTheme(); applyType({}); showLock('setup');
+  } catch (e) {
+    await dialog({title:'Reset Incomplete', text:String(e.message || e), cancel:null});
+  } finally { $('#app').inert = false; }
 }
 
 // ---------- note links and backlinks ----------

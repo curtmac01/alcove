@@ -29,6 +29,84 @@ extension SyncEngine {
         SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined()
     }
 
+    // Keep a non-secret tombstone in the same Keychain slot. An offline device
+    // must never be able to re-enroll a retired key when it comes back online.
+    private static let retired = Data("retired-v1".utf8)
+
+    func eraseLibrary(_ body: [String: Any], reply: @escaping (Any?, String?) -> Void) {
+        guard !cloudBusy, defaults.data(forKey: Self.bookmarkKey) == nil,
+              let encoded = body["key"] as? String, let key = Data(base64Encoded: encoded), key.count == 32 else {
+            reply(nil, "Wait for iCloud setup to finish."); return
+        }
+        let id = libraryID(key)
+        let prior = defaults.data(forKey: Self.accountKey)
+        let linked = defaults.string(forKey: Self.libraryKey)
+        guard linked == nil || linked == id else { reply(nil, "Library changed. Reset stopped."); return }
+        cloudBusy = true
+        let finish: (String?) -> Void = { error in
+            DispatchQueue.main.async {
+                self.cloudBusy = false
+                if error == nil { self.turnOff() }
+                reply(error == nil, error)
+            }
+        }
+        LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Permanently erase this Alcove library from iCloud and this device") { ok, _ in
+            guard ok else { finish("Authentication cancelled. Nothing was erased."); return }
+            self.queue.async {
+                do {
+                    let identity = try self.account()
+                    if let prior = prior { try self.checkAccount(prior) }
+                    let fm = FileManager.default
+                    guard let base = fm.url(forUbiquityContainerIdentifier: Self.containerID) else {
+                        throw self.cloudError("Check iCloud Drive and retry.")
+                    }
+                    let visible = try self.visibleLibraries(base)
+                    if visible.isEmpty && linked == nil { finish(nil); return }
+                    guard prior != nil, visible == [id], try self.recoveryKey(enroll: nil, expected: id) == key else {
+                        throw self.cloudError("Could not verify this iCloud library. Local data was kept.")
+                    }
+                    let docs = base.appendingPathComponent("Documents")
+                    let folder = docs.appendingPathComponent("Database").appendingPathComponent(id)
+                    guard !Self.exists(docs.appendingPathComponent(id)) else {
+                        throw self.cloudError("An older library folder is present. Connect iCloud before resetting.")
+                    }
+                    if Self.exists(folder) {
+                        try self.checkAccount(identity)
+                        let expected = base.resolvingSymlinksInPath().appendingPathComponent("Documents/Database/" + id)
+                        guard folder.resolvingSymlinksInPath().path == expected.path else {
+                            throw self.cloudError("Unexpected iCloud folder. Reset stopped.")
+                        }
+                        _ = try CloudAuth(key).open(self.readJSON(folder.appendingPathComponent("keyring.json")), scope: "keyring")
+                        var problem: NSError?
+                        var failure: Error?
+                        NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: folder, options: .forDeleting, error: &problem) { target in
+                            do {
+                                try self.checkAccount(identity)
+                                guard target.resolvingSymlinksInPath().path == expected.path else {
+                                    throw self.cloudError("The library moved. Reset stopped.")
+                                }
+                                try fm.removeItem(at: target)
+                            } catch { failure = error }
+                        }
+                        if let error = problem ?? failure { throw error }
+                    }
+                    try self.checkAccount(identity)
+                    let query: [String: Any] = [
+                        kSecClass as String: kSecClassGenericPassword,
+                        kSecAttrService as String: "com.curtmac.alcove.recovery.v1",
+                        kSecAttrAccount as String: id,
+                        kSecAttrSynchronizable as String: true,
+                        kSecUseDataProtectionKeychain as String: true
+                    ]
+                    guard SecItemUpdate(query as CFDictionary, [kSecValueData as String: Self.retired] as CFDictionary) == errSecSuccess else {
+                        throw self.cloudError("Drive reset completed but Keychain did not update. Keep this device and retry.")
+                    }
+                    finish(nil)
+                } catch { finish(error.localizedDescription) }
+            }
+        }
+    }
+
     // Discover both halves independently. A Drive placeholder without its Keychain
     // entry (or the reverse) is a library in transit, never permission to seed over it.
     private func visibleLibraries(_ base: URL) throws -> Set<String> {
@@ -38,11 +116,12 @@ extension SyncEngine {
             kSecAttrSynchronizable as String: true,
             kSecUseDataProtectionKeychain as String: true,
             kSecReturnAttributes as String: true,
+            kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitAll
         ]
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        var ids = Set<String>()
+        var ids = Set<String>(), retiredIDs = Set<String>()
         if status != errSecItemNotFound {
             guard status == errSecSuccess, let entries = result as? [[String: Any]] else {
                 throw cloudError("Waiting for iCloud Keychain.")
@@ -51,7 +130,8 @@ extension SyncEngine {
                 guard let id = item[kSecAttrAccount as String] as? String else {
                     throw cloudError("Waiting for the library identifier.")
                 }
-                ids.insert(id)
+                if item[kSecValueData as String] as? Data == Self.retired { retiredIDs.insert(id) }
+                else { ids.insert(id) }
             }
         }
         // Libraries live in Database. Before build 9 they were directly in Documents.
@@ -66,7 +146,7 @@ extension SyncEngine {
                 // iCloud creates these lazily for a new container.
             }
         }
-        return ids
+        return ids.subtracting(retiredIDs)
     }
 
     // Discovery never sends a key or note to the UI before authentication.
@@ -119,10 +199,10 @@ extension SyncEngine {
             var item: CFTypeRef?
             let status = SecItemCopyMatching(lookup as CFDictionary, &item)
             if status == errSecItemNotFound { return [] }
-            guard status == errSecSuccess, let keys = item as? [Data], keys.allSatisfy({ $0.count == 32 }) else {
+            guard status == errSecSuccess, let keys = item as? [Data], keys.allSatisfy({ $0.count == 32 || $0 == Self.retired }) else {
                 throw cloudError("Keychain unavailable. Check Passwords & Keychain on both devices.")
             }
-            return Array(Set(keys))
+            return Array(Set(keys.filter { $0 != Self.retired }))
         }
         var keys = try available()
         if keys.isEmpty, let key = key {
