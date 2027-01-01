@@ -11,17 +11,50 @@
 #       Application identity with its private key is in this Mac's keychain. Xcode's cloud-managed
 #       certificate signs exports but has no local key, so then the DMG stays unsigned. Notarizing
 #       and stapling the DMG covers the app inside either way.
-#   NOTARY_PROFILE=<keychain profile> bash tools/mac-download.sh notarize <path to Alcove.dmg>
-#       Sends the DMG to Apple's notary service, staples the ticket and checks Gatekeeper. Only with
-#       Curtis's separate yes. Set up the profile yourself first with xcrun notarytool store-credentials.
+#   bash tools/mac-download.sh notarize <download folder or .xcarchive>
+#       Only with Curtis's separate yes. Xcode sends the Developer ID archive to Apple's notary service
+#       with the account already signed in to Xcode, so no password or keychain profile is needed. It
+#       waits for Apple, exports the notarized app with its ticket stapled, checks Gatekeeper and makes
+#       Alcove-notarized.dmg next to it. The DMG stays unsigned; Gatekeeper checks the stapled app inside.
+#   NOTARY_PROFILE=<keychain profile> bash tools/mac-download.sh notarize-dmg <path to Alcove.dmg>
+#       The fallback: notarytool with a profile Curtis set up himself (xcrun notarytool store-credentials).
 # Posting the DMG anywhere public is a separate step and is not done here.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:-check}
-case "$mode" in check|archive|notarize) ;; *) echo 'Choose check, archive or notarize'; exit 2;; esac
+case "$mode" in check|archive|notarize|notarize-dmg) ;; *) echo 'Choose check, archive, notarize or notarize-dmg'; exit 2;; esac
 command -v xcodebuild >/dev/null || { echo 'Install Xcode on macOS first'; exit 1; }
 
 if [[ "$mode" == notarize ]]; then
+  given=${2:?Give the download folder or the .xcarchive}
+  if [[ "$given" == *.xcarchive ]]; then archive=$given; folder=$(dirname "$given"); else archive="$given/Alcove.xcarchive"; folder=$given; fi
+  [[ -d "$archive" ]] || { echo "No archive at $archive"; exit 2; }
+  [[ ! -e "$folder/Alcove-notarized.dmg" ]] || { echo "$folder/Alcove-notarized.dmg already exists"; exit 2; }
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  /usr/bin/python3 -c 'import plistlib,sys; plistlib.dump(dict(method="developer-id", teamID="NH75LP9N7T", signingStyle="automatic", destination="upload"), open(sys.argv[1], "wb"))' "$work/Export.plist"
+  # Sends the archive to Apple's notary service with the Xcode account. Nothing is published.
+  xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$work/Export.plist" -exportPath "$work/upload" -allowProvisioningUpdates
+  echo 'Sent to Apple. Waiting for notarization, checking every 30 seconds for up to an hour.'
+  done_waiting=0
+  for attempt in $(seq 1 120); do
+    if xcodebuild -exportNotarizedApp -archivePath "$archive" -exportPath "$work/notarized" >/dev/null 2>&1; then done_waiting=1; break; fi
+    sleep 30
+  done
+  [[ $done_waiting == 1 ]] || { echo 'Apple has not finished. Later, run xcodebuild -exportNotarizedApp on the same archive instead of sending it again.'; exit 1; }
+  app="$work/notarized/Alcove.app"
+  xcrun stapler validate "$app"
+  spctl --assess --type execute --verbose=2 "$app" || { echo 'Gatekeeper rejected the notarized app'; exit 1; }
+  mkdir -p "$work/dmg"
+  ditto "$app" "$work/dmg/Alcove.app"
+  ln -s /Applications "$work/dmg/Applications"
+  hdiutil create -volname Alcove -srcfolder "$work/dmg" -ov -format UDZO "$folder/Alcove-notarized.dmg"
+  ditto "$app" "$folder/Alcove-notarized.app"
+  echo "Notarized, stapled and checked: $folder/Alcove-notarized.dmg. Publishing it is a separate step."
+  exit 0
+fi
+
+if [[ "$mode" == notarize-dmg ]]; then
   dmg=${2:?Give the path to Alcove.dmg}
   [[ -f "$dmg" ]] || { echo "No file at $dmg"; exit 2; }
   : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile}"
@@ -119,5 +152,7 @@ else
 fi
 mkdir -p "$out"
 ditto "$signed" "$out/Alcove.app"
+# Kept for the notarize step, which sends this archive to Apple through Xcode.
+ditto "$archive" "$out/Alcove.xcarchive"
 cp "$tmp/Alcove.dmg" "$out/Alcove.dmg"
 echo "Developer ID app in a $dmg_note, not yet notarized: $out/Alcove.dmg"
