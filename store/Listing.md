@@ -46,3 +46,23 @@ Optional iCloud sync uses iCloud Drive and iCloud Keychain. Cycle tracking is op
 ## Before pasting
 
 Confirm the reserved name, version, copyright owner, territories, price, review contact and whether Oura will ship. Supply a reviewer access path for Oura if included. Verify every claim on the signed build. No published support or policy URL has been confirmed.
+
+## App Store Connect drafts for Curtis to confirm
+
+These are suggestions from reading the code on January 1, 2027. Nothing here has been entered in App Store Connect.
+
+**App Privacy.** Suggested answer: Data Not Collected. Alcove sends nothing to the developer. The privacy manifest declares no collected data and no tracking. Notes sync through the person's own iCloud, and Oura summaries go straight from Oura to the device, held in memory only. Apple counts data as collected only when it leaves the device to the developer or a third party that keeps it, so confirm this reading before choosing it, and revisit it if support email or any website logging ever gets linked to the app.
+
+**Age rating.** Suggested answer: no to every content question, which gives 4+. Cycle tracking and health summaries are not Medical or Treatment Information under Apple's questions, but confirm that yourself.
+
+**Pricing and availability.** Free, or the price you choose. Territories are yours to pick. The encryption answer already in the app (no non-exempt encryption, from December 21) should match what you answer for the territories you choose.
+
+**URLs.** Support URL and Privacy Policy URL point to the published support.html and privacy.html. Marketing URL is optional (index.html).
+
+**Review contact.** Your name, phone and email. Apple keeps these private.
+
+**Oura for App Review.** Oura ships in 1.0. Reviewers can't connect Oura without an Oura account and ring, so either give them a short screen recording of Connect Oura working, or tell them in the notes that Oura is optional and the rest of the app works without it. Until Oura approves the app, only 10 Oura accounts can connect.
+
+**Screenshots.** iPhone 6.9" (1320 × 2868) screenshots are required. The campaign images in site/img are browser mockups, so take real captures from a signed build or the Simulator with a disposable library.
+
+**Copyright.** 2027 and your legal name or business name.
