@@ -5,7 +5,7 @@ const notes=[
 ['Planning','Week in focus.','Pick three goals on Monday. Check them off as you go, then look back on Friday and decide what to carry forward.','weekly'],
 ['Goals','Three wins a week.','Try checking off a goal. Finish all three for a little celebration.','goals'],
 ['Privacy','An extra lock for personal notes.','Keep a journal entry or a sensitive draft behind a separate vault password, even when Alcove is open.','vault'],
-['Security','Encrypted before sync.','Alcove encrypts each note on your device before saving it. Your library never stores notes as plain text files. With iCloud sync, your recovery key stays separate in end-to-end encrypted iCloud Keychain.','security']]
+['Security','Private, even in the cloud.','Alcove encrypts every note on your device before it’s saved or synced. Without your key, the saved file reveals nothing you wrote.','security']]
 
 function showFeature(index) {
   const [,title,description,screen] = notes[index]
@@ -64,3 +64,11 @@ if (macDownload) {
   $('.get').textContent = 'Get Alcove ↓'
   $('.get').href = '#downloads'
 }
+
+const security = $('.security')
+$('#showStored').addEventListener('click', event => {
+  const stored = security.querySelector('.sealed').hidden
+  security.querySelector('.sealed').hidden = !stored
+  security.querySelector('.readable').hidden = stored
+  event.currentTarget.textContent = stored ? 'Read the note' : 'See what gets saved'
+})

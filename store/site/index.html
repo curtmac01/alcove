@@ -3,7 +3,7 @@
 <link rel="icon" href="img/icon.jpg"><meta name="description" content="A private place to think. Write encrypted notes, plan your week and find a memory by date in Alcove for Mac and iPhone."></head><body class="a" id="home"><svg style="display:none" xmlns="http://www.w3.org/2000/svg"><symbol id="mac" viewBox="0 0 28 28"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="20" height="15" rx="2"></rect><path d="M1 22h26l-2 1H3zM14 8v7m-3-3 3 3 3-3"></path></g></symbol>
 <symbol id="apple" viewBox="0 0 32 34"><path fill="currentColor" d="M21.4 1c.4 3.4-2.7 7.2-6.2 7.1C15 4.9 17.7 1.5 21.4 1ZM28 11.8c-5 3.1-5.1 10.1.9 12.5-1.6 4.5-4.5 8.4-7.3 8.4-2.1 0-3.2-1.4-5.9-1.4-2.8 0-4 1.4-5.9 1.4-4 0-8.4-8-8.4-14.2C1.4 12.2 5.2 8.4 10 8.4c2.2 0 4.4 1.5 5.8 1.5 1.5 0 3.9-1.7 6.2-1.7 2.4 0 4.5 1.1 6 3.6Z"></path></symbol></svg>
 <main id="page"><div class="top"><svg class="waves" viewBox="0 0 1440 830" preserveAspectRatio="none"><defs><linearGradient id="w" x1="0" y1="0" x2="1" y2=".6"><stop stop-color="#9881fc" stop-opacity=".15"></stop><stop offset=".45" stop-color="#fff" stop-opacity=".82"></stop><stop offset="1" stop-color="#8586ff" stop-opacity=".28"></stop></linearGradient></defs><path fill="url(#w)" d="M-200 160C350 980 940 158 1640 432L1550 770C975 166 326 1100-200 480Z"></path><path fill="url(#w)" d="M-100 835Q1367 547 1530 88L1600 450Q840 475 185 950Z"></path></svg>
-<nav><a class="brand" href="#home"><img src="img/icon.jpg" alt="">Alcove</a><div><a href="#features" class="">Features</a><a href="#privacy" class="">Privacy</a><a href="#help" class="">FAQ</a></div><a href="#features" class="get">Explore Alcove</a></nav>
+<nav><a class="brand" href="#home"><img src="img/icon.jpg" alt="">Alcove</a><div><a href="#features" class="">Features</a><a href="#privacy" class="">Privacy</a><a href="support.html">Support</a></div><a href="#features" class="get">Explore Alcove</a></nav>
 <section><div class="intro"><h1>Your private place <br>to <em>think.</em></h1><p>Write freely. Plan your week. Find any moment on your calendar.</p><div class="trust">Encrypted by default · No Alcove account required</div><div class="release">
   <div class="buttons"><span class="soon">Coming soon to Mac and iPhone</span></div>
 </div></div><div class="art"><div class="computer"><div class="bar"><i></i><i></i><i></i></div><img src="img/mac.png" alt="Alcove on Mac showing the note editor and calendar"></div><div class="phone weekly"><div><div class="status" aria-hidden="true">9:41<span></span><svg viewBox="0 0 36 9"><path fill="currentColor" d="M0 5h2v3H0zm3-2h2v5H3zm3-1h2v6H6zm3-2h2v8H9zm4 3q5-5 10 0l-5 5zM25 1h10v6H25z"></path></svg></div><img src="img/weekly.png" alt="Alcove on iPhone, weekly"></div></div></div></section></div>
@@ -17,12 +17,11 @@
   </div>
   <div class="sample security" hidden>
     <svg width="36" height="40" viewBox="0 0 36 40" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" aria-hidden="true"><path d="M18 2 33 8v10q0 13-15 20Q3 31 3 18V8Z"/><path d="m11 19 5 5 10-11"/></svg>
-    <h3>How it works</h3>
-    <dl>
-      <dt>Note encryption</dt><dd>XChaCha20-Poly1305</dd>
-      <dt>Password protection</dt><dd>Argon2id</dd>
-      <dt>Fallback if unavailable</dt><dd>AES-256-GCM with PBKDF2</dd>
-    </dl>
+    <div aria-live="polite">
+      <div class="readable"><h3>What you see</h3><blockquote>“I took the long way home today. The whole lake was pink.”</blockquote></div>
+      <div class="sealed" hidden><h3>What gets saved</h3><div class="masked" role="img" aria-label="Illustration of an encrypted note"><i></i><i></i><i></i></div></div>
+    </div>
+    <button type="button" id="showStored">See what gets saved</button>
   </div>
   <div class="sample vault" hidden>
     <svg width="38" height="44" viewBox="0 0 38 44" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><rect x="4" y="18" width="30" height="23" rx="6"/><path d="M10 18V12a9 9 0 0 1 18 0v6M19 27v5"/></svg>
@@ -31,16 +30,24 @@
   <div class="phone daily"><div><div class="status" aria-hidden="true">9:41<span></span><svg viewBox="0 0 36 9"><path fill="currentColor" d="M0 5h2v3H0zm3-2h2v5H3zm3-1h2v6H6zm3-2h2v8H9zm4 3q5-5 10 0l-5 5zM25 1h10v6H25z"></path></svg></div><img src="img/daily.png" alt="Alcove on iPhone, daily"></div></div></div></section>
 <section id="privacy">
   <div class="definition"><b>al·cove</b> <i>noun</i>
-    <p>A small, sheltered space set apart from a larger room.<br>A quiet place to think, write, and keep what’s yours.</p>
+    <p>A small, sheltered space set apart from a larger room.</p>
   </div>
   <h2>Some thoughts are yours alone.</h2>
-  <p>Your notes stay encrypted on your device. If you sync, encrypted copies go to your own iCloud Drive or a cloud folder you choose. We never store your library on Alcove servers.</p>
-  <p>Only someone with your key can decrypt your library. Neither Apple nor the Alcove team can read your notes from the synced files.</p>
+  <p>Keep your notes on your device or sync them through your own iCloud Drive or another cloud folder. Either way, they stay encrypted. Your library never goes to our servers.</p>
+  <p>Neither Apple nor the Alcove team can read your notes from the synced files.</p>
 </section>
-<section id="help"><h2>Good to know</h2><details><summary>Do I need an Alcove account?</summary><p>No. Start writing on your device without creating an Alcove account.</p></details><details><summary>Can I write without an internet connection?</summary><p>Yes. Your notes are stored on your device, so you can write offline.</p></details><details><summary>Can I sync or take my notes with me?</summary><p>Yes. Sync encrypted notes through iCloud Drive or choose a sync folder in Settings → Data. You can also make an encrypted backup or export regular notes as Markdown. Markdown exports are plain text and exclude vault notes.</p></details></section>
-<footer id="downloads"><a class="brand" href="#home"><img src="img/icon.jpg" alt="">Alcove</a><div class="release">
+<section id="downloads">
+  <img src="img/icon.jpg" width="68" height="68" alt="">
+  <h2>Start with today.</h2>
+  <p>Open a fresh page and write what’s on your mind. No Alcove account needed.</p>
+  <p>Already have a journal? Import your notes from Evernote, Google Keep, or Obsidian and find past entries on your calendar.</p>
+  <div class="release">
   <div class="buttons"><span class="soon">Coming soon to Mac and iPhone</span></div>
-</div><div class="links"><a href="privacy.html">Privacy policy</a><a href="support.html">Support</a></div></footer></main>
+</div>
+</section>
+<footer><a class="brand" href="#home"><img src="img/icon.jpg" alt="">Alcove</a>
+<span class="tagline">A quiet place to think, write, and keep what’s yours.</span>
+<div class="links"><a href="privacy.html">Privacy policy</a><a href="support.html">Support</a></div></footer></main>
 
 
 
