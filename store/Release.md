@@ -43,7 +43,7 @@ tools/mac-download.sh builds the direct download from the same staged project as
     ALCOVE_OURA=0 bash tools/mac-download.sh check
     ALCOVE_OURA=<0-or-1> BUILD_NUMBER=<unused-number> bash tools/mac-download.sh archive
 
-The archive step signs with Developer ID, checks hardened runtime, the iCloud entitlements and the team, and leaves Alcove.app and a signed Alcove.dmg in ~/Desktop/Alcove-download-<number>. It may create a Developer ID Application certificate and profile. It does not notarize or publish.
+The archive step signs with Developer ID, checks hardened runtime, the iCloud entitlements and the team, and leaves Alcove.app and a signed Alcove.dmg in ~/Desktop/Alcove-download-<number>. It may create a Developer ID Application certificate and profile. It does not notarize or publish. With Xcode's cloud-managed Developer ID certificate (created December 31) there's no local private key, so the DMG stays unsigned and notarizing the DMG covers the app inside.
 
 - Before notarizing, verify on the signed build that iCloud recovery and sync work in both directions with the iPhone app, using a disposable Apple Account. Confirm that Developer ID signing keeps the iCloud container (the export step fails if it doesn't).
 - Notarizing needs a notarytool keychain profile that Curtis sets up himself, then NOTARY_PROFILE=<profile> bash tools/mac-download.sh notarize <path to Alcove.dmg>, with his separate yes. Validate Gatekeeper on a clean Mac.

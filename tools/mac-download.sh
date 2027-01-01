@@ -7,6 +7,10 @@
 #   ALCOVE_OURA=0|1 BUILD_NUMBER=<n> bash tools/mac-download.sh archive
 #       Signed Developer ID archive, exported app and Alcove.dmg in ~/Desktop/Alcove-download-<n>.
 #       May create a Developer ID certificate and profile. Nothing is notarized, uploaded or published.
+#       The app inside is always Developer ID signed. The DMG itself is signed only when a Developer ID
+#       Application identity with its private key is in this Mac's keychain. Xcode's cloud-managed
+#       certificate signs exports but has no local key, so then the DMG stays unsigned. Notarizing
+#       and stapling the DMG covers the app inside either way.
 #   NOTARY_PROFILE=<keychain profile> bash tools/mac-download.sh notarize <path to Alcove.dmg>
 #       Sends the DMG to Apple's notary service, staples the ticket and checks Gatekeeper. Only with
 #       Curtis's separate yes. Set up the profile yourself first with xcrun notarytool store-credentials.
@@ -24,7 +28,13 @@ if [[ "$mode" == notarize ]]; then
   xcrun notarytool submit "$dmg" --keychain-profile "$NOTARY_PROFILE" --wait
   xcrun stapler staple "$dmg"
   xcrun stapler validate "$dmg"
-  spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+  # Gatekeeper checks the app that people will open. An unsigned DMG has no signature of its own to assess.
+  mount=$(mktemp -d)
+  hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" >/dev/null
+  status=0
+  spctl --assess --type execute --verbose=2 "$mount/Alcove.app" || status=$?
+  hdiutil detach "$mount" >/dev/null
+  [[ $status == 0 ]] || { echo 'Gatekeeper rejected the app inside the DMG'; exit 1; }
   echo "Notarized and stapled $dmg. Publishing it is a separate step."
   exit 0
 fi
@@ -79,8 +89,9 @@ PY
 xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist Export.plist -exportPath "$tmp/export" -allowProvisioningUpdates
 signed="$tmp/export/Alcove.app"
 codesign --verify --deep --strict --verbose=2 "$signed"
-codesign -dv "$signed" 2>&1 | grep -q 'Authority=Developer ID Application' || { echo 'Not signed with Developer ID'; exit 1; }
-codesign -dv "$signed" 2>&1 | grep -q 'flags=.*runtime' || { echo 'Hardened runtime is off'; exit 1; }
+details=$(codesign -dvv "$signed" 2>&1)
+grep -q 'Authority=Developer ID Application' <<<"$details" || { echo 'Not signed with Developer ID'; exit 1; }
+grep -q 'flags=.*runtime' <<<"$details" || { echo 'Hardened runtime is off'; exit 1; }
 codesign -d --entitlements :- "$signed" > ent.plist
 python3 - <<'PY'
 import plistlib
@@ -100,8 +111,13 @@ mkdir -p "$tmp/dmg"
 ditto "$signed" "$tmp/dmg/Alcove.app"
 ln -s /Applications "$tmp/dmg/Applications"
 hdiutil create -volname Alcove -srcfolder "$tmp/dmg" -ov -format UDZO "$tmp/Alcove.dmg"
-codesign --sign 'Developer ID Application' --timestamp "$tmp/Alcove.dmg"
+if security find-identity -v -p codesigning | grep -q 'Developer ID Application.*(NH75LP9N7T)'; then
+  codesign --sign 'Developer ID Application' --timestamp "$tmp/Alcove.dmg"
+  dmg_note='signed DMG'
+else
+  dmg_note='unsigned DMG (no local Developer ID key; notarizing covers the app inside)'
+fi
 mkdir -p "$out"
 ditto "$signed" "$out/Alcove.app"
 cp "$tmp/Alcove.dmg" "$out/Alcove.dmg"
-echo "Signed, not yet notarized: $out/Alcove.dmg"
+echo "Developer ID app in a $dmg_note, not yet notarized: $out/Alcove.dmg"
