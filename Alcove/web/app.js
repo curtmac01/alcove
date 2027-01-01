@@ -1423,9 +1423,9 @@ const p2 = x => String(x).padStart(2, '0');
 const dayKey = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 const startOfWeek = (d, ws = weekStart()) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() - ws + 7) % 7));
 const keyDate = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
-const DAILY_DEFAULTS = { dailyFormat: 'MM-DD-YYYY', dailyTemplate: '', wordsPerDot: 250, weekStart: 'locale', confirmCreate: true, showWeek: false, locale: 'system' };
+const DAILY_DEFAULTS = { dailyFormat: 'dddd, MMMM D, YYYY', dailyTemplate: '', wordsPerDot: 250, weekStart: 'locale', confirmCreate: true, showWeek: false, locale: 'system' };
 const ds = k => { const s = settings(); return s?.[k] ?? DAILY_DEFAULTS[k]; };
-const DATE_PRESETS = ['MM-DD-YYYY', 'YYYY-MM-DD', 'DD-MM-YYYY', 'MMM D, YYYY', 'dddd, MMMM D, YYYY'];
+const DATE_PRESETS = [DAILY_DEFAULTS.dailyFormat, 'MMM D, YYYY', 'MM-DD-YYYY', 'YYYY-MM-DD', 'DD-MM-YYYY'];
 const LOCALES = [['en-US', 'English (US)'], ['en-GB', 'English (UK)'], ['en-AU', 'English (Australia)'], ['en-CA', 'English (Canada)'], ['de-DE', 'Deutsch'], ['es-ES', 'Español'], ['es-MX', 'Español (México)'], ['fr-FR', 'Français'], ['it-IT', 'Italiano'], ['nl-NL', 'Nederlands'], ['pt-BR', 'Português (Brasil)'], ['ja-JP', '日本語'], ['zh-CN', '中文 (简体)']];
 function dateLocale(value) {
   // Some environments expose POSIX identifiers such as en-US@posix.
@@ -1480,7 +1480,7 @@ function fmtDate(d, f, loc = calLocale()) {
   });
 }
 const longDate = k => keyDate(k).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-const dailyTitle = (k, f = ds('dailyFormat')) => fmtDate(keyDate(k), f || 'MM-DD-YYYY');
+const dailyTitle = (k, f = ds('dailyFormat')) => fmtDate(keyDate(k), f || DAILY_DEFAULTS.dailyFormat);
 const dailyMap = () => { const m = new Map(); for (const n of alive()) if (n.daily && !m.has(n.daily)) m.set(n.daily, n); return m; };
 const dailyNb = () => { const id = settings()?.dailyNb; return id && items.get(id)?.type === 'notebook' ? id : null; };
 // Gives daily notes their own notebook the first time, and files existing daily notes that have no notebook into it.
@@ -1811,9 +1811,9 @@ function renderPeriodBar(n) {
 }
 
 const PERIODS = {
-  week: { label: 'Weekly', noun: 'weekly note', nb: 'Weekly', format: 'gggg-[W]ww', tpl: 'Weekly Note', presets: ['gggg-[W]ww', '[Week] w, gggg', '[W]ww gggg'] },
-  month: { label: 'Monthly', noun: 'monthly note', nb: 'Monthly', format: 'YYYY-MM', tpl: 'Monthly Note', presets: ['YYYY-MM', 'MMMM YYYY', 'MMM YYYY', 'MM-YYYY'] },
-  quarter: { label: 'Quarterly', noun: 'quarterly note', nb: 'Quarterly', format: 'YYYY-[Q]Q', tpl: 'Quarterly Note', presets: ['YYYY-[Q]Q', '[Q]Q YYYY', '[Q]Q-YYYY'] },
+  week: { label: 'Weekly', noun: 'weekly note', nb: 'Weekly', format: '[Week of] MMMM D, YYYY', tpl: 'Weekly Note', presets: ['[Week of] MMMM D, YYYY', '[Week of] MMM D, YYYY', 'gggg-[W]ww', '[Week] w, gggg', '[W]ww gggg'] },
+  month: { label: 'Monthly', noun: 'monthly note', nb: 'Monthly', format: 'MMMM YYYY', tpl: 'Monthly Note', presets: ['MMMM YYYY', 'MMM YYYY', 'YYYY-MM', 'MM-YYYY'] },
+  quarter: { label: 'Quarterly', noun: 'quarterly note', nb: 'Quarterly', format: '[Q]Q YYYY', tpl: 'Quarterly Note', presets: ['[Q]Q YYYY', 'YYYY-[Q]Q', '[Q]Q-YYYY'] },
   year: { label: 'Yearly', noun: 'yearly note', nb: 'Yearly', format: 'YYYY', tpl: 'Yearly Note', presets: ['YYYY', '[Year] YYYY'] }
 };
 const pcfg = p => ({ on: true, format: PERIODS[p].format, template: '', ...(settings()?.periodic?.[p] || {}) });
@@ -2583,7 +2583,7 @@ let lastRange = null;
 document.addEventListener('selectionchange', () => { const s = getSelection(); if (s.rangeCount && body.contains(s.anchorNode)) lastRange = s.getRangeAt(0).cloneRange(); });
 async function newFromTemplate(id) {
   // The regular + button in Daily Notes reopens today. A template needs its own note.
-  if (view.kind === 'daily') view = { kind: 'notes' };
+  if (view.kind === 'daily') view = dailyNb() ? { kind:'notebook', id:dailyNb() } : { kind:'notes' };
   await newNote(false, true);
   await insertTemplate(id);
 }
@@ -3206,14 +3206,23 @@ async function newNote(newTab, explicitTemplate = false) {
   if (view.kind === 'notebook') n.notebooks.push(view.id);
   else if (defaultNb()) n.notebooks.push(defaultNb());
   const target = n.notebooks[0];
-  if (target && !explicitTemplate && target !== templatesNb()) {
+  if (target && target !== templatesNb()) {
     // Shared destinations don't identify a period. Only dated actions know which one to use.
     const matches = Object.keys(PERIODS).filter(p => pcfg(p).on && pcfg(p).nb === target);
     if (dailyNb() === target) matches.push('day');
     if (matches.length === 1) {
       const p = matches[0], date = new Date(now);
-      const id = p === 'day' ? ds('dailyTemplate') : pcfg(p).template;
-      Object.assign(n, templateContent(id, { title: '', date }));
+      const daily = p === 'day';
+      const key = daily ? dayKey(date) : periodKey(p, date);
+      const base = daily ? dailyTitle(key) : periodTitle(p, key);
+      const current = daily ? dailyMap().get(key) : findPeriodic(p, key);
+      // Only one page owns a calendar slot. Extra notes get their own editable title.
+      if (!current) Object.assign(n, daily ? { daily:key } : { period:p, pkey:key });
+      const used = new Set(alive().filter(x => x.notebooks.includes(target)).map(x => x.title));
+      n.title = base;
+      for (let i = 2; used.has(n.title); i++) n.title = base + ' (' + i + ')';
+      const id = daily ? ds('dailyTemplate') : pcfg(p).template;
+      if (!explicitTemplate) Object.assign(n, templateContent(id, { title:n.title, date:daily ? date : periodDate(p, key) }));
     }
   }
   if (view.kind === 'tag') n.tags.push(view.id);
@@ -5758,15 +5767,15 @@ async function openSettings(pane) {
   const tplOpts = [['', 'None'], ...templateList().map(n => [n.id, esc(n.title || 'Untitled')])];
   const wsName = i => DAYNAMES(i).toLocaleDateString(calLocale(), { weekday: 'long' });
   const sysL = sysLocale();
-  const TOK = 'YYYY, MM, DD, MMMM, MMM, dddd, Do, Q, ww (week), gggg (week year). Put fixed text in [brackets].';
+  const TOK = 'Use YYYY for year, MMMM for month, D for day, dddd for weekday, w for week and Q for quarter. Put words in [brackets].';
   const perSec = p => {
     const c = pcfg(p), P = PERIODS[p], pre = P.presets.includes(c.format), pk = periodKey(p, now);
     const nbVal = c.nb === undefined ? '__auto' : c.nb;
     const nbList = c.nb === undefined ? [['__auto', `Daily Notes / ${esc(P.nb)} (made with the first note)`], ...nbOpts] : nbOpts;
     return `<div class="phead"><span>${P.label}</span>${sw('s_on_' + p, c.on, `${P.label} Notes`)}</div>
     <div class="pbody${c.on ? '' : ' hidden'}" id="s_pb_${p}">
-    ${line('Date Format', `Choose how ${P.noun}s are named`, opt('s_ps_' + p, pre ? c.format : 'custom', [...P.presets.map(f => [f, esc(`${f}  ·  ${periodTitle(p, pk, f)}`)]), ['custom', 'Custom']]))}
-    ${line('Custom Format', `${esc(TOK)}<br>Your current format looks like this: <b class="prev" id="s_pv_${p}">${esc(periodTitle(p, pk))}</b>`, `<input class="field sm" id="s_pf_${p}" value="${esc(c.format)}" placeholder="${esc(P.format)}" spellcheck="false" aria-label="${P.label} note format">`, ` id="s_pcl_${p}"${pre ? ' hidden' : ''}`)}
+    ${line('Note Title', '', opt('s_ps_' + p, pre ? c.format : 'custom', [...P.presets.map(f => [f, esc(periodTitle(p, pk, f))]), ['custom', 'Custom…']]), ' data-note-title')}
+    ${line('Custom Format', `${esc(TOK)}<br>Preview <b class="prev" id="s_pv_${p}">${esc(periodTitle(p, pk))}</b>`, `<input class="field sm" id="s_pf_${p}" value="${esc(c.format)}" placeholder="${esc(P.format)}" spellcheck="false" aria-label="${P.label} note format">`, ` id="s_pcl_${p}"${pre ? ' hidden' : ''}`)}
     ${line('New Note Location', `New ${P.noun}s are placed in this notebook`, opt('s_pn_' + p, nbVal, nbList))}
     ${line('Template', 'Applies to new pages. Choose None to start blank.', opt('s_pt_' + p, c.template || '', tplOpts))}
     </div>`;
@@ -5797,10 +5806,10 @@ async function openSettings(pane) {
     ['toolbar', 'Toolbar', 'edit', `<p class="pintro">Choose tools for the toolbar. The rest are in More (•••).</p>
   <div class="phead"><span>Buttons</span><button type="button" class="btn" id="s_tbreset">Reset</button></div><div class="pbody" id="s_tblist"></div>
   <p class="pintro">${PHONE ? 'Use the arrows to reorder tools.' : 'Drag a button to move it, or use its arrows.'}</p>`],
-    ['daily', 'Daily Notes', 'cal', `<p class="pintro">Open these from the calendar: a day, the week number, the month name, the year or the quarter label. They live together in the Daily Notes notebook at the top of your notebooks.</p>
+    ['daily', 'Daily Notes', 'cal', `<p class="pintro">Choose how each note starts. Changing the title style also updates existing calendar notes you haven’t renamed.</p>
   <div class="phead"><span>Daily</span></div><div class="pbody">
-  ${line('Date Format', 'Choose how daily notes are named', opt('s_df', isPreset ? fmt : 'custom', [...DATE_PRESETS.map(p => [p, esc(`${p}  ·  ${dailyTitle(tk, p)}`)]), ['custom', 'Custom']]))}
-  ${line('Custom Format', `${esc(TOK)}<br>Your current format looks like this: <b class="prev" id="s_cfprev">${esc(dailyTitle(tk, fmt))}</b>`, `<input class="field sm" id="s_cf" value="${esc(fmt)}" spellcheck="false" aria-label="Custom date format">`, ` id="s_cfline"${isPreset ? ' hidden' : ''}`)}
+  ${line('Note Title', '', opt('s_df', isPreset ? fmt : 'custom', [...DATE_PRESETS.map(p => [p, esc(dailyTitle(tk, p))]), ['custom', 'Custom…']]), ' data-note-title')}
+  ${line('Custom Format', `${esc(TOK)}<br>Preview <b class="prev" id="s_cfprev">${esc(dailyTitle(tk, fmt))}</b>`, `<input class="field sm" id="s_cf" value="${esc(fmt)}" spellcheck="false" aria-label="Custom date format">`, ` id="s_cfline"${isPreset ? ' hidden' : ''}`)}
   ${line('New Note Location', 'New daily notes are placed in this notebook', opt('s_dnb', s.dailyNb || '', nbOpts))}
   ${line('Template', 'Daily notes start blank unless you choose a template.', opt('s_tpl', ds('dailyTemplate'), tplOpts))}
   </div>
@@ -5955,7 +5964,13 @@ async function openSettings(pane) {
     const setFmt = nf => { const of = ds('dailyFormat'); if (!nf.trim() || nf === of) return; s.dailyFormat = nf; save(s); const c = renameDailies(of, nf); renderAll(); if (c) toast(`Renamed ${c} daily note${c === 1 ? '' : 's'}`); };
     $f('#s_df').onchange = e => { const v = e.target.value; $f('#s_cfline').hidden = v !== 'custom'; if (v === 'custom') { $f('#s_cf').focus(); return; } $f('#s_cf').value = v; $f('#s_cfprev').textContent = dailyTitle(tk, v); setFmt(v); };
     $f('#s_cf').oninput = e => { $f('#s_cfprev').textContent = e.target.value.trim() ? dailyTitle(tk, e.target.value) : '—'; };
-    $f('#s_cf').onchange = e => setFmt(e.target.value);
+    $f('#s_cf').onchange = e => {
+      const nf = e.target.value.trim() || DAILY_DEFAULTS.dailyFormat;
+      e.target.value = nf;
+      $f('#s_df').value = DATE_PRESETS.includes(nf) ? nf : 'custom';
+      $f('#s_cfline').hidden = DATE_PRESETS.includes(nf);
+      setFmt(nf);
+    };
     $f('#s_dnb').onchange = e => { s.dailyNb = e.target.value; save(s); renderSide(); };
     const cycleToggle = $f('#s_cycle');
     cycleToggle.onchange = async () => {
@@ -6000,6 +6015,7 @@ async function openSettings(pane) {
       $f('#s_pf_' + p).oninput = e => { $f('#s_pv_' + p).textContent = periodTitle(p, periodKey(p, now), e.target.value); };
       $f('#s_pf_' + p).onchange = e => {
         const of = pcfg(p).format, nf = e.target.value.trim() || PERIODS[p].format; e.target.value = nf; $f('#s_ps_' + p).value = PERIODS[p].presets.includes(nf) ? nf : 'custom';
+        $f('#s_pcl_' + p).hidden = PERIODS[p].presets.includes(nf);
         if (nf === of) return; setPcfg(p, { format: nf }); const c = renamePeriodic(p, of, nf); renderAll();
         if (c) toast(`Renamed ${c} ${PERIODS[p].noun}${c === 1 ? '' : 's'}`);
       };

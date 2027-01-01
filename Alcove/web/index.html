@@ -710,6 +710,9 @@ html.phone .tbrow .tbname{min-width:0;overflow-wrap:anywhere}
 html.phone #s_tblist{padding-left:0;border:0}
 @media(max-width:350px){html.phone .tbrow .tbicon{display:none}}
 /* iPhone zooms in on any text box under 16px, so every box you can type in on iPhone is at least 16px. */
+.set .line[data-note-title] select{max-width:100%;width:250px}
+html.phone .set .line[data-note-title]{flex-wrap:wrap;gap:6px}
+html.phone .set .line[data-note-title] select{width:100%;max-width:100%}
 html.phone .set select{height:36px;font-size:inherit;max-width:60%}
 html.phone .set .line:has(> :is(#s_df,#s_appdf,#s_loc,[id^="s_ps_"])){flex-direction:column;align-items:stretch;gap:6px}
 html.phone .set :is(#s_df,#s_appdf,#s_loc,[id^="s_ps_"]){width:100%;max-width:100%;height:44px}
