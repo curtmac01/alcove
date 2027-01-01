@@ -1,0 +1,39 @@
+# Publishes store/site to GitHub Pages at https://curtmac01.github.io/alcove/.
+# Runs only by hand from the Actions tab, on a small Linux runner. Nothing runs on push.
+# Before the first run, set Settings → Pages → Source to "GitHub Actions".
+name: Publish website
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: alcove-site
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Refuse placeholders
+        run: |
+          if grep -rn 'PUBLIC SUPPORT EMAIL' store/site; then
+            echo 'Add the public support email before publishing.'; exit 1
+          fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: store/site
+      - id: deploy
+        uses: actions/deploy-pages@v4
