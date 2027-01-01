@@ -57,6 +57,10 @@ for target in ios macos; do
   if [[ "${ALCOVE_PERSONAL_GARMIN:-0}" == 1 ]]; then
     args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) ALCOVE_PERSONAL_GARMIN')
   fi
+  # A public build can leave Oura out by building without its client ID (see tools/app-store.sh).
+  if [[ "${ALCOVE_OURA:-1}" == 0 ]]; then
+    args+=('OURA_CLIENT_ID=')
+  fi
   archive="$tmp/$target.xcarchive"
   if [[ "$mode" == check ]]; then
     xcodebuild "${args[@]}" -archivePath "$archive" CODE_SIGNING_ALLOWED=NO archive
@@ -77,6 +81,13 @@ for target in ios macos; do
   [[ $(plutil -extract CFBundleShortVersionString raw "$info") == 1.0 ]]
   [[ $(plutil -extract CFBundleVersion raw "$info") == "$build" ]]
   [[ $(plutil -extract ITSAppUsesNonExemptEncryption raw "$info") == false ]]
+  oura_id=$(plutil -extract OuraClientID raw "$info" 2>/dev/null || true)
+  if [[ "${ALCOVE_OURA:-1}" == 0 ]]; then
+    [[ -z "$oura_id" ]] || { echo "Oura should be left out of this $target build"; exit 1; }
+  else
+    [[ -n "$oura_id" && "$oura_id" != *'$('* ]] || { echo "Oura client ID missing from this $target build"; exit 1; }
+  fi
+  echo "Verified $target Oura included = ${ALCOVE_OURA:-1}"
   if [[ "$target" == macos ]]; then
     test -f "$app/Contents/Resources/web/app.js"
   else

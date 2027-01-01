@@ -474,9 +474,13 @@ function showLock(mode, automatic = false) {
     const icon = protectedSetup && dev.bio ? (BIO === 'Face ID' ? 'face' : 'fingerprint') : protectedSetup ? 'lock' : 'book';
     const hint = protectedSetup ? `Use ${presenceWord()}` : dev.web ? 'A Private Place to Think' : 'Choose a password for your notes';
     fields.innerHTML = `<button class="startbox" id="go"><span class="sbico">${ic(icon, 'currentColor', 22)}</span><span class="sbtxt"><b>Get Started</b><small>${esc(hint)}</small></span>${ic('chev', 'currentColor', 16)}</button>
-      ${linkBtn('restore', 'Restore from Backup')}`;
+      ${linkBtn('restore', 'Restore from Backup')}${linkBtn('localStart', 'Use on This Device Only')}`;
     $('#restore').onclick = syncH() ? showRecoveryOptions : restoreFromStart;
-    const go = $('#go');
+    const go = $('#go'), localStart = $('#localStart');
+    localStart.hidden = true;
+    // iCloud can be signed out, turned off or slow. A new library must still be possible without it,
+    // and it stays local until the person connects iCloud in Settings → Data.
+    localStart.onclick = () => { if (!go.disabled) startSetup('local'); };
     async function inspect() {
       go.disabled = true;
       go.querySelector('b').textContent = 'Checking iCloud…';
@@ -489,7 +493,8 @@ function showLock(mode, automatic = false) {
       const restore = state === 'restore';
       go.querySelector('b').textContent = fresh ? 'Get Started' : restore ? 'Recover from iCloud' : 'Retry';
       go.querySelector('small').textContent = fresh ? hint : restore ? 'Open your existing notes' : 'Check iCloud again';
-      msg.textContent = fresh || restore ? '' : state === 'conflict' ? 'More than one iCloud library was found. Back up each device separately.' : 'Unable to check your notes. Check iCloud Drive and Keychain, then retry.';
+      msg.textContent = fresh || restore ? '' : state === 'conflict' ? 'More than one iCloud library was found. Back up each device separately.' : 'Unable to check iCloud. If you already use Alcove on another device, check iCloud Drive and Keychain, then retry.';
+      localStart.hidden = fresh || restore || state === 'conflict';
       f.onsubmit = e => { e.preventDefault(); if (!go.disabled) fresh || restore ? startSetup(state) : inspect(); };
       go.disabled = false;
     }
@@ -908,7 +913,7 @@ function enterApp(welcome = null) {
   for (const n of notes()) if (!n.deletedAt && !n.locked && n.title === 'Welcome to Folio' && ((n.html || '').includes(OLD_WELCOME_MARK) || n.html === PREV_WELCOME || n.html === WELCOME_HTML.replaceAll("Alcove", "Folio"))) { n.title = "Welcome to Alcove"; n.html = WELCOME_HTML; n.text = new DOMParser().parseFromString(WELCOME_HTML, 'text/html').body.textContent; save(n); }
   for (const l of all('leaflet')) if (l.v !== 2) removeItem(l.id);
   for (const n of notes()) if (n.locked && n.autoTitle) { const t = n.title; lockedTitle(n); if (n.title !== t) save(n); }
-  ensureJournal(); ensureDailyNotebook(); ensureTemplates(); tidyStarter(); setupPlanning(); applyTheme(settings().theme, settings().mode); applyType();
+  keepTitleStyles(); ensureJournal(); ensureDailyNotebook(); ensureTemplates(); tidyStarter(); setupPlanning(); applyTheme(settings().theme, settings().mode); applyType();
   if (settings().calOpen === undefined) settings().calOpen = innerWidth > 1000;
   setCal(!PHONE && innerWidth >= 1280 && settings().calOpen);
   view = homeView(); sel = null; tabs = []; act = -1; q = ''; $('#q').value = '';
@@ -1817,6 +1822,18 @@ const PERIODS = {
   year: { label: 'Yearly', noun: 'yearly note', nb: 'Yearly', format: 'YYYY', tpl: 'Yearly Note', presets: ['YYYY', '[Year] YYYY'] }
 };
 const pcfg = p => ({ on: true, format: PERIODS[p].format, template: '', ...(settings()?.periodic?.[p] || {}) });
+// Title styles before January 2027. A library that already has calendar notes named this way keeps that style,
+// so new notes match the old ones and a later change in Settings still renames them together.
+const OLD_TITLES = { day: 'MM-DD-YYYY', week: 'gggg-[W]ww', month: 'YYYY-MM', quarter: 'YYYY-[Q]Q' };
+function keepTitleStyles() {
+  const s = settings(); if (!s) return;
+  const list = notes();
+  if (s.dailyFormat === undefined && list.some(n => n.daily && n.title === fmtDate(keyDate(n.daily), OLD_TITLES.day))) { s.dailyFormat = OLD_TITLES.day; save(s); }
+  for (const p of ['week', 'month', 'quarter']) {
+    if (s.periodic?.[p]?.format !== undefined) continue;
+    if (list.some(n => n.period === p && n.pkey && n.title === periodTitle(p, n.pkey, OLD_TITLES[p]))) setPcfg(p, { format: OLD_TITLES[p] });
+  }
+}
 function setPcfg(p, patch) { const s = settings(); s.periodic = s.periodic || {}; s.periodic[p] = { ...(s.periodic[p] || {}), ...patch }; save(s); }
 // Each periodic note keeps a key that does not depend on its title: the first day of the week, 2026-12, 2026-Q4 or 2026.
 function periodKey(p, d) {
@@ -5858,7 +5875,7 @@ async function openSettings(pane) {
   ${line('Storage', store.native ? `Encrypted records in one database file on this ${DEV}` : store.persistent ? 'Encrypted records in this browser (IndexedDB)' : 'Memory only. Notes vanish on reload.', store.native && !PHONE ? '<button type="button" class="btn" id="s_reveal">Show in Finder</button>' : '')}
   <h3>Integrations</h3>
   ${garminBridge() ? line('Garmin', '<span id="garminStatus" role="status">Personal API · This device only</span>', '<button type="button" class="btn" id="s_garmin" disabled>Checking…</button>') : ''}
-  ${line('Oura', '<span id="ouraStatus">Sleep, readiness and activity</span>', '<button type="button" class="btn" id="s_oura"></button>')}
+  ${ouraState === 'unavailable' ? '' : line('Oura', '<span id="ouraStatus">Sleep, readiness and activity</span>', '<button type="button" class="btn" id="s_oura"></button>')}
   ${line('Cycle Tracking', 'This device only', sw('s_cycle', cycleEnabled, 'Cycle Tracking'))}
   <h3>Danger Zone</h3>
   ${line('Reset Alcove', store.native ? 'Remove local data or erase your library.' : 'Erase the library in this browser.', '<button type="button" class="btn danger" id="s_wipe">Reset…</button>')}`],
@@ -5988,7 +6005,8 @@ async function openSettings(pane) {
       cycleToggle.checked = cycleEnabled;
       cycleToggle.disabled = false;
     };
-    const ouraButton = $f('#s_oura'), status = $f('#ouraStatus');
+    // A build without an Oura client (such as a public build that leaves Oura out) shows no Oura row at all.
+    const ouraButton = $f('#s_oura') || document.createElement('button'), status = $f('#ouraStatus') || document.createElement('span');
     let connected = ouraState === 'connected';
     function updateOura() {
       ouraButton.textContent = connected ? 'Disconnect' : s.ouraEnabled ? 'Reconnect' : 'Connect';
@@ -6160,7 +6178,7 @@ async function resetLibrary() {
   const action = everywhere ? 'Erase Everything' : 'Remove from This Device';
   const confirmed = await dialog({title:action+'?', danger:true, ok:action,
     text: !store.native ? 'Delete all Alcove data in this browser. Exported backups stay intact.' :
-      (everywhere ? 'Permanently delete your notes, notebooks, templates, reminders and settings here and in Alcove’s iCloud library. Other devices keep their local copies and must be reset separately.' :
+      (everywhere ? 'Permanently delete your notes, notebooks, templates, reminders and settings here and in Alcove’s iCloud library. Other devices keep their local copies. Reset them or turn off their sync first, because a device that syncs before iCloud Keychain catches up can upload its notes again.' :
       'Remove notes and settings from this '+DEV+' only. Your iCloud library stays intact.') +
       ' Local cycle logs will be deleted. Backups and custom sync folders are untouched.',
     html:'<button type="button" class="btn" id="backupFirst">Export Backup</button>',

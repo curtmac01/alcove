@@ -39,7 +39,7 @@ journal,calendar,diary,weekly,goals,checklist,notebook,markdown,writing,encrypte
 
 ## Review notes draft
 
-Alcove is a personal notes app. No Alcove login or purchase is needed to review the core features. Choose Get Started and complete the device authentication prompt. A new library contains sample notes. Select Today, type /goal in the note body and choose Goal Checklist. Enter a goal and check the box. Open Weekly Example in Daily Notes → Weekly for a filled-in planning example. Settings → Data contains the privacy policy, sync controls and optional integrations.
+Alcove is a personal notes app. No Alcove login or purchase is needed to review the core features. Choose Get Started and complete the device authentication prompt. If the review device has no iCloud account or iCloud Drive is off, choose Use on This Device Only. A new library contains sample notes. Select Today, type /goal in the note body and choose Goal Checklist. Enter a goal and check the box. Open Weekly Example in Daily Notes → Weekly for a filled-in planning example. Settings → Data contains the privacy policy, sync controls and optional integrations.
 
 Optional iCloud sync uses iCloud Drive and iCloud Keychain. Cycle tracking is optional and disabled by default. Its encrypted log stays on the device. Oura is optional and requires separate authorization. Its summaries stay in memory until the library locks or the service is disconnected.
 

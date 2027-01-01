@@ -217,6 +217,16 @@ extension SyncEngine {
             keys = try available()
         }
         if let id = id, let match = keys.first(where: { libraryID($0) == id }) { return match }
+        if let id = id {
+            // Another device erased this library. Say so, instead of waiting for a key that will never arrive.
+            var slot = query
+            slot[kSecAttrAccount as String] = id
+            slot[kSecReturnData as String] = true
+            var item: CFTypeRef?
+            if SecItemCopyMatching(slot as CFDictionary, &item) == errSecSuccess, item as? Data == Self.retired {
+                throw cloudError("This library was erased from iCloud on another device. Notes on this device are kept. Turn off iCloud sync in Settings → Data.")
+            }
+        }
         guard !keys.isEmpty else { throw cloudError("Waiting for your iCloud Keychain recovery key.") }
         guard id == nil, keys.count == 1 else {
             throw cloudError("Different Alcove libraries detected. Keep the original devices and export separate backups.")

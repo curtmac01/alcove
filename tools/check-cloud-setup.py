@@ -125,6 +125,7 @@ with sync_playwright() as p:
     for collision in [False,True]:
         t = setup('unavailable', True)
         t.wait_for_selector('#go:has-text("Retry")')
+        assert t.is_visible('#localStart')
         assert not t.evaluate('local.key')
         t.evaluate("window.scenario='empty'")
         t.click('#go')
@@ -191,6 +192,17 @@ with sync_playwright() as p:
         assert t.input_value('#title')=='A Private Place to Think'
         assert t.evaluate('local.key')!=library['key']
         print('Fresh start and cancellation passed')
+        t.close()
+    for phone in (False,True):
+        # No iCloud account, or iCloud Drive off: a new library can still start on this device only.
+        t=setup('unavailable',phone)
+        t.wait_for_selector('#go:has-text("Retry")')
+        t.click('#localStart')
+        t.wait_for_selector('#app:not(.hidden)')
+        t.wait_for_function('local.key && local.meta.keyring')
+        assert t.evaluate("!local.on && !calls.includes('cloudEnroll') && local.meta['cloud.pending']!=='true'")
+        assert t.input_value('#title')=='A Private Place to Think'
+        print('Local-only start without iCloud passed on', 'iPhone' if phone else 'Mac')
         t.close()
     assert not errors, errors
     print('Offline retry, conflicting library, active and pending opt-out passed.')
