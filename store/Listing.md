@@ -57,7 +57,7 @@ These are suggestions from reading the code on January 1, 2027. Nothing here has
 
 **Pricing and availability.** Free, or the price you choose. Territories are yours to pick. The encryption answer already in the app (no non-exempt encryption, from December 21) should match what you answer for the territories you choose.
 
-**URLs.** Curtis chose GitHub Pages on December 31. Once published: Support URL https://curtmac01.github.io/alcove/support.html, Privacy Policy URL https://curtmac01.github.io/alcove/privacy.html, Marketing URL (optional) https://curtmac01.github.io/alcove/. Check each one signed out before entering it.
+**URLs.** The website goes on alcovenotes.com (Curtis bought it January 1) through GitHub Pages. Once published: Support URL https://alcovenotes.com/support.html, Privacy Policy URL https://alcovenotes.com/privacy.html, Marketing URL (optional) https://alcovenotes.com/. Check each one signed out before entering it. Support email: support@alcovenotes.com.
 
 **Review contact.** Your name, phone and email. Apple keeps these private.
 
