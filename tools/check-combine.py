@@ -30,7 +30,7 @@ window.webkit = {messageHandlers:{
   }},
   folioSync:{postMessage: async m => {
     const status = () => ({cloudSetup:true, cloudAvailable:true, cloudPending:false, cloudEnabled:!!disk.enabled, on:!!window.on, folder:'iCloud Drive/Alcove', waiting:window.waiting || 0, last:Date.now(), ...(window.problem ? {error:window.problem} : {})});
-    if (m.op === 'status') return status();
+    if (m.op === 'status') return window.fixture ? status() : {on:false};
     calls.push(m.op);
     if (m.op === 'cloudEnroll') { if (icloud && icloud.key !== m.key) return {other:true}; disk.enabled = window.on = true; return status(); }
     if (m.op === 'cloudJoin') { boom('join'); return {key:icloud.key, ring:icloud.meta.keyring, token:'t', ids:Object.keys(icloud.records)}; }
@@ -85,7 +85,6 @@ with sync_playwright() as pw:
     def library(names, extra=''):
         """A made-up library, made by the app itself with no iCloud."""
         p = start()
-        p.evaluate("""() => { const h = webkit.messageHandlers.folioSync, real = h.postMessage; h.postMessage = async m => m.op === 'status' ? {on:false} : real(m); }""")
         p.click('#go')
         until(p, 'window.qa && qa.ready()')
         p.evaluate("""async names => { const nb = {id:qa.C.uid(), type:'notebook', title:'Garden', parentId:null, createdAt:1}; qa.save(nb); const tag = qa.tagByName('plants');
