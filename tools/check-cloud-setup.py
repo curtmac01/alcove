@@ -33,6 +33,10 @@ window.webkit = {messageHandlers:{
                      cloudEnabled:!!local.enabled,on:!!local.on});
     if(op==='status') return status();
     calls.push(op);
+    if(op==='cloudErase') {
+      if(!window.remote || key!==remote.key || window.cancelErase) throw Error('Cancelled');
+      window.remote=null;window.scenario='empty';return true;
+    }
     if(op==='cloudProbe') return scenario;
     if(op==='cloudEnroll') {
       if(!automatic || !online || local.key!==key || !status().cloudPending) throw Error('Unexpected upload');
@@ -66,8 +70,8 @@ with sync_playwright() as p:
         t.route('**/*', lambda r: r.fulfill(path=web / (r.request.url.split('alcove.test/')[1].split('?')[0] or 'index.html')))
         t.route('**/app.js', lambda r: r.fulfill(content_type='text/javascript',body=(web/'app.js').read_text()+'\nwindow.testSettings=()=>openSettings("data");'))
         t.add_init_script('window.fixture=' + json.dumps(existing) + ';' + bridge + ("window.folioPlatform='ios';window.folioBioName='Face ID';" if phone else ""))
+        t.add_init_script('window.scenario='+json.dumps(scenario))
         t.goto('http://localhost.alcove.test/')
-        t.evaluate('s=>window.scenario=s', scenario)
         t.wait_for_selector('#go' if not existing else '#app:not(.hidden)')
         return t
 
@@ -110,7 +114,7 @@ with sync_playwright() as p:
     t.evaluate('''data => { window.remote = data; const h = webkit.messageHandlers.folioSync, real = h.postMessage.bind(h); window.moving = true;
       h.postMessage = async m => { if (window.moving && m.op === 'cloudRecords') { window.moving = false; throw Error('iCloud is still updating. Retry recovery shortly.'); } return real(m); }; }''', library)
     t.click('#go')
-    t.wait_for_function("/Choose Get Started again/.test(document.querySelector('#lockmsg').textContent)")
+    t.wait_for_function("/Choose Recover from iCloud again/.test(document.querySelector('#lockmsg').textContent)")
     assert not t.evaluate('local.key || local.meta.keyring || Object.keys(local.records).length')
     t.click('#go')
     t.wait_for_function('local.on')
@@ -120,10 +124,15 @@ with sync_playwright() as p:
 
     for collision in [False,True]:
         t = setup('unavailable', True)
+        t.wait_for_selector('#go:has-text("Retry")')
+        assert not t.evaluate('local.key')
+        t.evaluate("window.scenario='empty'")
+        t.click('#go')
+        t.wait_for_selector('#go:has-text("Get Started")')
         t.evaluate('window.online=false')
         t.click('#go')
         t.wait_for_selector('#cloudNotice:text("Offline")', state='attached')
-        assert t.evaluate('calls') == ['cloudProbe']
+        assert t.evaluate('calls') == ['cloudProbe','cloudProbe']
         t.evaluate("flag=>{window.collision=flag; window.online=true;dispatchEvent(new Event('online'))}", collision)
         t.wait_for_function("calls.includes('cloudEnroll')")
         if collision:
@@ -150,21 +159,38 @@ with sync_playwright() as p:
         t.evaluate('testSettings()')
         t.click('#s_wipe')
         warning=t.inner_text('.dlg')
-        assert ('this iPhone' if phone else 'this Mac') in warning and 'may restore' in warning and 'browser' not in warning
+        assert ('this iPhone' if phone else 'this Mac') in warning and 'Erase Everything' in warning and 'browser' not in warning
         t.click('.dlg [data-x]')
         assert t.evaluate('Object.keys(local.records).sort()')==original and t.evaluate('local.on')
         t.evaluate('testSettings()')
         t.click('#s_wipe')
-        t.check('input[name=sure]')
+        t.click('#localOnly')
         t.click('.dlg .danger')
         t.wait_for_selector('#go')
         assert t.evaluate('!local.key&&!local.meta.keyring&&!Object.keys(local.records).length&&!local.on')
-        assert t.evaluate('calls')==[]
+        t.wait_for_selector('#go:has-text("Recover from iCloud")')
+        assert t.evaluate('calls')==['cloudProbe']
         t.click('#go')
         t.wait_for_function('local.on')
         assert t.evaluate('Object.keys(local.records).sort()')==original
         assert t.evaluate("calls.includes('cloudRestore')&&!calls.includes('cloudEnroll')")
         print('Recovered original library after local erase on', 'iPhone' if phone else 'Mac')
+        for cancel in (True,False):
+            t.evaluate('flag=>{window.cancelErase=flag;testSettings()}',cancel)
+            t.click('#s_wipe')
+            t.click('#eraseAll')
+            assert t.is_visible('#backupFirst')
+            t.click('.dlg .danger')
+            if cancel:
+                t.click('.dlg .primary')
+                assert t.evaluate('local.key && remote && local.on')
+        t.wait_for_selector('#go:has-text("Get Started")')
+        assert t.evaluate('!remote&&!local.key&&!Object.keys(local.records).length')
+        t.click('#go')
+        t.wait_for_function('local.on')
+        assert t.input_value('#title')=='A Private Place to Think'
+        assert t.evaluate('local.key')!=library['key']
+        print('Fresh start and cancellation passed')
         t.close()
     assert not errors, errors
     print('Offline retry, conflicting library, active and pending opt-out passed.')

@@ -1,6 +1,6 @@
 """Exercise the real guide links, starter pages, template migration and keyboard navigation."""
 from pathlib import Path
-exec(Path('tools/check-navigation.py').read_text().split('def run():')[0].replace('2200','5000').replace('window.qa={','window.qa={openNoteInNotebook,firstExamples,planBody,setupPlanning,periodKey,PLAN_FIRST,'))
+exec(Path('tools/check-navigation.py').read_text().split('def run():')[0].replace('2200','5000').replace('window.qa={','window.qa={newNote,newFromTemplate,openNoteInNotebook,firstExamples,planBody,setupPlanning,periodKey,PLAN_FIRST,'))
 playwright = p
 try:
     for phone in (False,True):
@@ -53,6 +53,9 @@ try:
         guide('day')
         c('#body [data-note=alcove-daily-settings]')
         t.wait_for_selector('#s_tpl')
+        expect(not t.input_value('#s_tpl'),'daily defaults to blank')
+        for kind in ['week','month','quarter','year']:
+            expect(t.locator('#s_pt_'+kind+' option:checked').inner_text()==kind.title()+'ly Note',kind+' settings')
         t.keyboard.press('Escape')
         c('#body [data-note=alcove-templates]')
         expect(t.is_visible('#listtitle') and t.inner_text('#listtitle')=='Templates','templates link')
@@ -98,6 +101,30 @@ try:
             if(!guide.pinned) throw Error('existing guide not pinned');
             guide.pinned=false;save(guide);qa.setupPlanning();await flush()""")
         expect(t.evaluate("qa.all('note').some(n=>n.id.endsWith('-week-guide')&&!n.pinned)"),'manual unpin respected')
+        for kind in ['day','week','month','quarter','year']:
+            guide(kind)
+            t.evaluate('qa.newNote()')
+            if kind=='month':
+                expect(t.inner_text('#body').strip()=='My own plan','edited monthly template')
+            else:
+                expect(t.locator('#body ol.checklist li').count()==(0 if kind=='day' else 3),kind+' manual template')
+        guide('week')
+        t.evaluate("qa.newFromTemplate(qa.all('note').find(n=>n.title==='Daily Note').id)")
+        expect('Worth remembering' in t.inner_text('#body') and 'Monday Vision' not in t.inner_text('#body'),'explicit template replaces default')
+        guide('week')
+        c('#body [data-note=alcove-daily-settings]')
+        t.select_option('#s_pt_week',value='')
+        t.select_option('#s_pt_quarter',label='Monthly Note')
+        t.keyboard.press('Escape')
+        js('await flush()')
+        t.reload()
+        t.wait_for_selector('#app:not(.hidden)')
+        guide('week')
+        t.evaluate('qa.newNote()')
+        expect(not t.inner_text('#body').strip(),'None survives restart')
+        guide('quarter')
+        t.evaluate('qa.newNote()')
+        expect(t.inner_text('#body').strip()=='My own plan','template choice survives restart')
         t.close()
     expect(not errors,'no page errors')
 finally:
