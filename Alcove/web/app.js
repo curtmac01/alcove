@@ -480,7 +480,13 @@ function showLock(mode, automatic = false) {
     localStart.hidden = true;
     // iCloud can be signed out, turned off or slow. A new library must still be possible without it,
     // and it stays local until the person connects iCloud in Settings → Data.
-    localStart.onclick = () => { if (!go.disabled) startSetup('local'); };
+    localStart.onclick = async () => {
+      if (go.disabled) return;
+      // With an iCloud library found, starting here makes a second, separate library. Nothing in iCloud changes.
+      if (localStart.dataset.found && !await dialog({ title: 'Start a New Library?', ok: 'Start New Library',
+        text: `Alcove found your notes in iCloud. A new library on this ${here()} starts empty and stays separate. Your iCloud notes stay as they are, and you can still recover them on another device.` })) return;
+      startSetup('local');
+    };
     async function inspect() {
       go.disabled = true;
       go.querySelector('b').textContent = 'Checking iCloud…';
@@ -494,7 +500,9 @@ function showLock(mode, automatic = false) {
       go.querySelector('b').textContent = fresh ? 'Get Started' : restore ? 'Recover from iCloud' : 'Retry';
       go.querySelector('small').textContent = fresh ? hint : restore ? 'Open your existing notes' : 'Check iCloud again';
       msg.textContent = fresh || restore ? '' : state === 'conflict' ? 'More than one iCloud library was found. Back up each device separately.' : 'Unable to check iCloud. If you already use Alcove on another device, check iCloud Drive and Keychain, then retry.';
-      localStart.hidden = fresh || restore || state === 'conflict';
+      localStart.hidden = fresh || state === 'conflict';
+      localStart.textContent = restore ? 'Start a New Library' : 'Use on This Device Only';
+      if (restore) localStart.dataset.found = '1'; else delete localStart.dataset.found;
       f.onsubmit = e => { e.preventDefault(); if (!go.disabled) fresh || restore ? startSetup(state) : inspect(); };
       go.disabled = false;
     }
