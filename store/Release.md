@@ -4,7 +4,7 @@ Only iPhone goes to the App Store under com.curtmac.alcove.phone. Mac distributi
 
 ## Before submitting
 
-1. The website goes on GitHub Pages at alcovenotes.com (Curtis's choices, December 31 and January 1) with .github/workflows/site.yml, run by hand only after his yes. Support email is help@alcovenotes.com (Cloudflare Email Routing to Curtis's Gmail). Order, from GitHub's custom domain docs:
+1. The website goes on GitHub Pages at alcovenotes.com (Curtis's choices, December 31 and January 1) with .github/workflows/site.yml, run by hand only after his yes. Support email is support@alcovenotes.com (Cloudflare Email Routing to Curtis's Gmail). Order, from GitHub's custom domain docs:
    - Verify alcovenotes.com in GitHub (Settings → Pages → Add a domain), which gives a TXT record to add in Cloudflare.
    - In the repository, set Pages → Source to GitHub Actions and Custom domain to alcovenotes.com.
    - In Cloudflare DNS, add A records for @ to 185.199.108.153, 185.199.109.153, 185.199.110.153 and 185.199.111.153, AAAA records to 2606:50c0:8000::153, 2606:50c0:8001::153, 2606:50c0:8002::153 and 2606:50c0:8003::153, and a CNAME for www to curtmac01.github.io. Set them to DNS only (grey cloud) so GitHub can issue the certificate. No wildcard records. Email Routing's MX and TXT records stay as Cloudflare set them.
