@@ -2,9 +2,10 @@ const $=s=>document.querySelector(s)
 const notes=[
 ['Today','A page for today.','Open Alcove to a fresh page. Write a few lines over coffee or make a list for the day ahead.','daily'],
 ['Calendar','Find it by date.','Tap a date to revisit a memory or plan ahead. Flashback brings back notes from this day in years past.','calendar'],
-['Planning','A week in focus.','Pick three goals on Monday. Check them off as you go, then look back on Friday and decide what to carry forward.','weekly'],
+['Planning','Week in focus.','Pick three goals on Monday. Check them off as you go, then look back on Friday and decide what to carry forward.','weekly'],
 ['Goals','Three wins a week.','Try checking off a goal. Finish all three for a little celebration.','goals'],
-['Privacy','An extra lock for personal notes.','Keep a journal entry or a sensitive draft behind a separate vault password, even when Alcove is open.','vault']]
+['Privacy','An extra lock for personal notes.','Keep a journal entry or a sensitive draft behind a separate vault password, even when Alcove is open.','vault'],
+['Security','Encrypted before sync.','Alcove encrypts each note on your device before saving it. Your library never stores notes as plain text files. With iCloud sync, your recovery key stays separate in end-to-end encrypted iCloud Keychain.','security']]
 
 function showFeature(index) {
   const [,title,description,screen] = notes[index]
@@ -13,7 +14,7 @@ function showFeature(index) {
   })
   $('.feature h2').textContent = title
   $('.feature p').textContent = description
-  const preview = screen === 'goals' || screen === 'vault'
+  const preview = ['goals','vault','security'].includes(screen)
   document.querySelectorAll('.sample').forEach(card => card.hidden = !card.classList.contains(screen))
   $('.demo .phone').hidden = preview
   if (preview) return

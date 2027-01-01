@@ -135,3 +135,21 @@ h1{letter-spacing:-.052em;word-spacing:.035em}
 }
 .soon:only-child{border-radius:24px;padding:8px 18px;background:#ffffff80;border:1px solid #5448b522}
 .feature h2{text-wrap:balance}
+
+#privacy .definition{font-size:27px;color:#c2bdff;letter-spacing:-.035em}
+#privacy .definition i{font-size:.72em;color:#d2d1ea;margin-left:4px}
+#privacy .definition p{margin-top:8px;font-size:clamp(16px,1.4vw,20px);text-wrap:balance}
+.definition:after{content:"";display:block;width:54px;height:1px;background:#a69fea80;margin:38px auto}
+#privacy>p{text-wrap:pretty;max-width:650px}
+.security svg,.security dt{color:#bcb8ff}
+.security dl,.security dd{margin:0}
+.security dt{font-size:.89em;padding-top:10px;border-top:1px solid #ffffff20}
+.security dd{margin-bottom:12px}
+.security dd:last-child{margin:0}
+.tabs{justify-content:space-between}
+.tabs button{padding:10px 8px}
+@media(max-width:540px),(min-width:901px) and (max-width:1130px){
+ .tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:20px}
+ .tabs button{font-size:14px;min-height:44px}
+ .demo{min-height:365px}
+}

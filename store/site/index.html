@@ -7,21 +7,37 @@
 <section><div class="intro"><h1>Your private place <br>to <em>think.</em></h1><p>Write freely. Plan your week. Find any moment on your calendar.</p><div class="trust">Encrypted by default · No Alcove account required</div><div class="release">
   <div class="buttons"><span class="soon">Coming soon to Mac and iPhone</span></div>
 </div></div><div class="art"><div class="computer"><div class="bar"><i></i><i></i><i></i></div><img src="img/mac.png" alt="Alcove on Mac showing the note editor and calendar"></div><div class="phone weekly"><div><div class="status" aria-hidden="true">9:41<span></span><svg viewBox="0 0 36 9"><path fill="currentColor" d="M0 5h2v3H0zm3-2h2v5H3zm3-1h2v6H6zm3-2h2v8H9zm4 3q5-5 10 0l-5 5zM25 1h10v6H25z"></path></svg></div><img src="img/weekly.png" alt="Alcove on iPhone, weekly"></div></div></div></section></div>
-<section class="feature" id="features"><div><div class="strap">Private notes. Daily plans.</div><div class="tabs"><button data-n="0" aria-pressed="true">Today</button><button data-n="1" aria-pressed="false">Calendar</button><button data-n="2" aria-pressed="false">Planning</button><button data-n="3" aria-pressed="false">Goals</button><button data-n="4" aria-pressed="false">Privacy</button></div><h2>A page for today.</h2><p aria-live="polite">Open Alcove to a fresh page. Write a few lines over coffee or make a list for the day ahead.</p></div><div class="demo">
+<section class="feature" id="features"><div><div class="strap">Private notes. Daily plans.</div><div class="tabs"><button data-n="0" aria-pressed="true">Today</button><button data-n="1" aria-pressed="false">Calendar</button><button data-n="2" aria-pressed="false">Planning</button><button data-n="3" aria-pressed="false">Goals</button><button data-n="4" aria-pressed="false">Privacy</button><button data-n="5" aria-pressed="false">Security</button></div><h2>A page for today.</h2><p aria-live="polite">Open Alcove to a fresh page. Write a few lines over coffee or make a list for the day ahead.</p></div><div class="demo">
   <div class="sample goals" hidden>
     <div class="progress" aria-live="polite"></div>
     <h3>Monday Vision</h3>
     <label><input type="checkbox" checked><span>1.</span> Finish week one of Couch to 5K</label>
-    <label><input type="checkbox"><span>2.</span> Read seven chapters</label>
-    <label><input type="checkbox"><span>3.</span> Order coffee in Spanish</label>
+    <label><input type="checkbox"><span>2.</span> Read week one of my Bible plan</label>
+    <label><input type="checkbox"><span>3.</span> Plan next week’s runs</label>
+  </div>
+  <div class="sample security" hidden>
+    <svg width="36" height="40" viewBox="0 0 36 40" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" aria-hidden="true"><path d="M18 2 33 8v10q0 13-15 20Q3 31 3 18V8Z"/><path d="m11 19 5 5 10-11"/></svg>
+    <h3>How it works</h3>
+    <dl>
+      <dt>Note encryption</dt><dd>XChaCha20-Poly1305</dd>
+      <dt>Password protection</dt><dd>Argon2id</dd>
+      <dt>Fallback if unavailable</dt><dd>AES-256-GCM with PBKDF2</dd>
+    </dl>
   </div>
   <div class="sample vault" hidden>
     <svg width="38" height="44" viewBox="0 0 38 44" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><rect x="4" y="18" width="30" height="23" rx="6"/><path d="M10 18V12a9 9 0 0 1 18 0v6M19 27v5"/></svg>
     <h3>Locked note</h3><span>Unlock with your vault password</span>
   </div>
   <div class="phone daily"><div><div class="status" aria-hidden="true">9:41<span></span><svg viewBox="0 0 36 9"><path fill="currentColor" d="M0 5h2v3H0zm3-2h2v5H3zm3-1h2v6H6zm3-2h2v8H9zm4 3q5-5 10 0l-5 5zM25 1h10v6H25z"></path></svg></div><img src="img/daily.png" alt="Alcove on iPhone, daily"></div></div></div></section>
-<section id="privacy"><h2>Some thoughts are yours alone.</h2><p>Alcove encrypts your notes on your device. Give selected notes a second lock with a separate vault password.</p></section>
-<section id="help"><h2>Good to know</h2><details><summary>Do I need an Alcove account?</summary><p>No. Start writing on your device without creating an Alcove account.</p></details><details><summary>Can I write without an internet connection?</summary><p>Yes. Your notes are stored on your device, so you can write offline.</p></details><details><summary>Can I take my notes with me?</summary><p>Make an encrypted backup or export your regular notes as Markdown. Markdown exports are unencrypted and exclude private vault notes.</p></details></section>
+<section id="privacy">
+  <div class="definition"><b>al·cove</b> <i>noun</i>
+    <p>A small, sheltered space set apart from a larger room.<br>A quiet place to think, write, and keep what’s yours.</p>
+  </div>
+  <h2>Some thoughts are yours alone.</h2>
+  <p>Your notes stay encrypted on your device. If you sync, encrypted copies go to your own iCloud Drive or a cloud folder you choose. We never store your library on Alcove servers.</p>
+  <p>Only someone with your key can decrypt your library. Neither Apple nor the Alcove team can read your notes from the synced files.</p>
+</section>
+<section id="help"><h2>Good to know</h2><details><summary>Do I need an Alcove account?</summary><p>No. Start writing on your device without creating an Alcove account.</p></details><details><summary>Can I write without an internet connection?</summary><p>Yes. Your notes are stored on your device, so you can write offline.</p></details><details><summary>Can I sync or take my notes with me?</summary><p>Yes. Sync encrypted notes through iCloud Drive or choose a sync folder in Settings → Data. You can also make an encrypted backup or export regular notes as Markdown. Markdown exports are plain text and exclude vault notes.</p></details></section>
 <footer id="downloads"><a class="brand" href="#home"><img src="img/icon.jpg" alt="">Alcove</a><div class="release">
   <div class="buttons"><span class="soon">Coming soon to Mac and iPhone</span></div>
 </div><div class="links"><a href="privacy.html">Privacy policy</a><a href="support.html">Support</a></div></footer></main>
