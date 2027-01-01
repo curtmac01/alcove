@@ -14,11 +14,13 @@ window.webkit = {messageHandlers:{
   folioDevice:{postMessage: async ({op,key,presence})=>{
     if(op==='status') return {available:true,canPresence:true,stored:!!local.key,presence:!!local.key};
     if(op==='save' && presence) {local.key=key;return true;}
+    if(op==='forget') {delete local.key;return true;}
     if(op==='load') return local.key;
     throw Error('Unexpected device request');
   }},
   folioBio:{postMessage:async()=>({available:true})},
   folioStore:{postMessage:async ({op,k,v,id,rec,ids})=>{
+    if(op==='wipe') {local.on=local.enabled=false;local.meta={};local.records={};return;}
     if(op==='setMeta') {local.meta[k]=v;return;}
     if(op==='getMeta') return local.meta[k];
     if(op==='put') {local.records[id]=rec;return;}
@@ -62,6 +64,7 @@ with sync_playwright() as p:
         t.set_default_timeout(8000)
         t.on('pageerror', lambda e: errors.append(str(e)))
         t.route('**/*', lambda r: r.fulfill(path=web / (r.request.url.split('alcove.test/')[1].split('?')[0] or 'index.html')))
+        t.route('**/app.js', lambda r: r.fulfill(content_type='text/javascript',body=(web/'app.js').read_text()+'\nwindow.testSettings=()=>openSettings("data");'))
         t.add_init_script('window.fixture=' + json.dumps(existing) + ';' + bridge + ("window.folioPlatform='ios';window.folioBioName='Face ID';" if phone else ""))
         t.goto('http://localhost.alcove.test/')
         t.evaluate('s=>window.scenario=s', scenario)
@@ -138,6 +141,31 @@ with sync_playwright() as p:
         t.evaluate("window.online=true;dispatchEvent(new Event('online'))")
         t.wait_for_timeout(250)
         assert t.evaluate("calls.at(-1)==='off' && !local.on && local.meta['cloud.pending']==='false'")
+    for phone in (False,True):
+        t=setup('empty',phone)
+        t.click('#go')
+        t.wait_for_function('local.on')
+        original=t.evaluate("Object.keys(local.records).sort()")
+        t.evaluate("window.remote=structuredClone(local);window.scenario='restore';calls.length=0")
+        t.evaluate('testSettings()')
+        t.click('#s_wipe')
+        warning=t.inner_text('.dlg')
+        assert ('this iPhone' if phone else 'this Mac') in warning and 'may restore' in warning and 'browser' not in warning
+        t.click('.dlg [data-x]')
+        assert t.evaluate('Object.keys(local.records).sort()')==original and t.evaluate('local.on')
+        t.evaluate('testSettings()')
+        t.click('#s_wipe')
+        t.check('input[name=sure]')
+        t.click('.dlg .danger')
+        t.wait_for_selector('#go')
+        assert t.evaluate('!local.key&&!local.meta.keyring&&!Object.keys(local.records).length&&!local.on')
+        assert t.evaluate('calls')==[]
+        t.click('#go')
+        t.wait_for_function('local.on')
+        assert t.evaluate('Object.keys(local.records).sort()')==original
+        assert t.evaluate("calls.includes('cloudRestore')&&!calls.includes('cloudEnroll')")
+        print('Recovered original library after local erase on', 'iPhone' if phone else 'Mac')
+        t.close()
     assert not errors, errors
     print('Offline retry, conflicting library, active and pending opt-out passed.')
     browser.close()

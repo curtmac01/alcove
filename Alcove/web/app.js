@@ -5821,7 +5821,7 @@ async function openSettings(pane) {
   ${line('Oura', '<span id="ouraStatus">Sleep, readiness and activity</span>', '<button type="button" class="btn" id="s_oura"></button>')}
   ${line('Cycle Tracking', 'This device only', sw('s_cycle', cycleEnabled, 'Cycle Tracking'))}
   <h3>Danger Zone</h3>
-  ${line('Erase Everything', store.native ? `Deletes all Alcove data on this ${DEV}` : 'Deletes all Alcove data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`],
+  ${line(store.native ? `Erase Data on This ${DEV}` : 'Erase Everything', store.native ? 'Deletes local notes and cycle logs. Copies in iCloud remain.' : 'Deletes all Alcove data in this browser', '<button type="button" class="btn danger" id="s_wipe">Erase</button>')}`],
     ['advanced', 'Advanced', 'more', `<p class="pintro">Extra controls for dates, new note titles and the sidebar. Alcove works fine if you leave these as they are.</p>
   <div class="phead"><span>Dates and Times</span></div>
   ${line('Date Format', 'How dates show around Alcove. Daily notes keep their own format.', opt('s_appdf', appDateFmt(), APP_DATE_FMTS.map(f => [f, esc(`${f}  ·  ${fmtDate(now, f)}`)])))}
@@ -6092,7 +6092,10 @@ async function openSettings(pane) {
     };
     f.querySelector('#s_wipe').onclick = async () => {
       f.close();
-      const v = await dialog({ title: 'Erase Everything?', text: 'All notes, notebooks, tags and reminders in this browser will be deleted. Encrypted backups you exported are not affected.', fields: [{ id: 'sure', label: 'I understand this cannot be undone', type: 'checkbox' }], ok: 'Erase Everything', danger: true });
+      const v = await dialog({ title: store.native ? `Erase Data on This ${DEV}?` : 'Erase Everything?',
+        text: store.native
+          ? `This deletes the local library and cycle logs on this ${DEV}. Unsynced changes will be lost. Backups and iCloud copies remain. Get Started may restore your notes from iCloud.`
+          : 'All notes, notebooks, tags and reminders in this browser will be deleted. Encrypted backups you exported are not affected.', fields: [{ id: 'sure', label: 'I understand this cannot be undone', type: 'checkbox' }], ok: store.native ? `Erase on This ${DEV}` : 'Erase Everything', danger: true });
       if (!v?.sure) return;
       clearInterval(ticker); lockVault(true); cipher.wipe(); cipher = null; items.clear(); opened.clear(); openedSize = 0; dirty.clear(); sel = null; await store.wipe(); await bioOff(); await devForget(); keyring = null; applyTheme(); applyType({}); $('#banner')?.remove(); showLock('setup');
     };
