@@ -1,5 +1,5 @@
 #!/bin/bash
-# App Store candidates only. This script never exports or uploads.
+# iPhone App Store candidates only. This script never exports or uploads.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-check}" in
@@ -11,4 +11,4 @@ if [[ "${ALCOVE_PERSONAL_GARMIN:-0}" != 0 ]]; then
   exit 2
 fi
 export ALCOVE_PERSONAL_GARMIN=0
-exec bash tools/testflight.sh both "${1:-check}"
+exec bash tools/testflight.sh ios "${1:-check}"
