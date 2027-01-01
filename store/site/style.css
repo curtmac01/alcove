@@ -155,4 +155,4 @@ h1{letter-spacing:-.052em;word-spacing:.035em}
 #downloads p{max-width:580px;text-wrap:balance;margin:18px auto}
 #downloads .release{margin-top:30px}
 footer{padding:36px 0;gap:22px}
-.tagline{text-align:center;color:#54536f;text-wrap:balance}
+#privacy .tagline{color:#c2bdff;font-size:clamp(18px,2vw,25px);font-weight:550;letter-spacing:-.025em;text-wrap:balance;margin:0 auto 46px}
