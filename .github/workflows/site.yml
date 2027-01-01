@@ -1,6 +1,8 @@
-# Publishes store/site to GitHub Pages at https://curtmac01.github.io/alcove/.
+# Publishes store/site to GitHub Pages at https://alcovenotes.com/ (custom domain set in Settings → Pages).
 # Runs only by hand from the Actions tab, on a small Linux runner. Nothing runs on push.
-# Before the first run, set Settings → Pages → Source to "GitHub Actions".
+# Before the first run: verify alcovenotes.com for GitHub Pages, set Settings → Pages → Source to "GitHub Actions"
+# and Custom domain to alcovenotes.com, then add the DNS records in store/Release.md. An Actions-published
+# site needs no CNAME file.
 name: Publish website
 
 on:
