@@ -107,6 +107,60 @@ extension SyncEngine {
         }
     }
 
+    /// For a library whose files are gone from iCloud Drive (for example, someone deleted the Alcove folder) while its
+    /// recovery key is still in iCloud Keychain. Recovery can never succeed then, so after device authentication this
+    /// retires the key, the same way Erase Everything does. It refuses while any of the library's files are still there.
+    func forgetMissingLibrary(reply: @escaping (Any?, String?) -> Void) {
+        guard root == nil, !cloudBusy, !running, defaults.data(forKey: Self.bookmarkKey) == nil,
+              (try? db.getMeta("keyring")) == nil else {
+            reply(nil, "Close this device's notes first."); return
+        }
+        cloudBusy = true
+        let finish: (String?) -> Void = { error in
+            DispatchQueue.main.async {
+                self.cloudBusy = false
+                if error == nil { self.turnOff() }
+                reply(error == nil, error)
+            }
+        }
+        LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Forget the Alcove library that is missing from iCloud Drive") { ok, _ in
+            guard ok else { finish("Cancelled. Nothing was changed."); return }
+            self.queue.async {
+                do {
+                    let identity = try self.account()
+                    guard let base = FileManager.default.url(forUbiquityContainerIdentifier: Self.containerID) else {
+                        throw self.cloudError("Check iCloud Drive and retry.")
+                    }
+                    let ids = try self.visibleLibraries(base)
+                    guard ids.count == 1, let id = ids.first else {
+                        throw self.cloudError("Alcove found more than one iCloud library. Nothing was changed.")
+                    }
+                    let docs = base.appendingPathComponent("Documents")
+                    let folder = docs.appendingPathComponent("Database").appendingPathComponent(id)
+                    // An empty records folder can come back from an older device's sync pass. Any record, or the keyring or
+                    // inventory, means the library is still (or again) in iCloud Drive.
+                    let records = (try? FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("records").path)) ?? []
+                    let present = !records.isEmpty || ["keyring.json", "inventory.json"].contains { Self.exists(folder.appendingPathComponent($0)) }
+                    guard !present, !Self.exists(docs.appendingPathComponent(id)) else {
+                        throw self.cloudError("Your iCloud library is still there. Choose Recover from iCloud instead.")
+                    }
+                    try self.checkAccount(identity)
+                    let query: [String: Any] = [
+                        kSecClass as String: kSecClassGenericPassword,
+                        kSecAttrService as String: "com.curtmac.alcove.recovery.v1",
+                        kSecAttrAccount as String: id,
+                        kSecAttrSynchronizable as String: true,
+                        kSecUseDataProtectionKeychain as String: true
+                    ]
+                    guard SecItemUpdate(query as CFDictionary, [kSecValueData as String: Self.retired] as CFDictionary) == errSecSuccess else {
+                        throw self.cloudError("Keychain did not update. Nothing else was changed. Retry.")
+                    }
+                    finish(nil)
+                } catch { finish(error.localizedDescription) }
+            }
+        }
+    }
+
     // Discover both halves independently. A Drive placeholder without its Keychain
     // entry (or the reverse) is a library in transit, never permission to seed over it.
     private func visibleLibraries(_ base: URL) throws -> Set<String> {

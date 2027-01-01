@@ -5354,6 +5354,20 @@ async function combineLibraries() {
   } finally { if (!handed) cloudWorking = false; }
 }
 
+async function forgetMissingLibrary() {
+  if (cloudWorking || keyring || cipher || lockMode !== 'setup') return;
+  const ok = await dialog({ title: 'Forget This iCloud Library?', danger: true, ok: 'Forget Library',
+    text: `Your notes' files are missing from iCloud Drive, so they can't be recovered from there. This removes the leftover recovery key from iCloud Keychain, and Alcove starts empty. Do this only if you deleted the Alcove folder in iCloud Drive yourself. If iCloud is still downloading on this ${here()}, wait and choose Recover again instead. Other devices keep their own notes but stop syncing.` });
+  if (!ok) return;
+  cloudWorking = true;
+  try {
+    if (await cloudCall('cloudForget') !== true) throw Error('Nothing was changed.');
+    cloudWorking = false;
+    showLock('setup');
+  } catch (e) {
+    $('#lockmsg').textContent = String(e.message || e);
+  } finally { cloudWorking = false; }
+}
 async function recoverLibrary() {
   if (cloudWorking || keyring || cipher || lockMode !== 'setup') return;
   cloudWorking = true;
@@ -5403,6 +5417,11 @@ async function recoverLibrary() {
     if (keyring) showLock('device');
     const why = String(e.message || e);
     $('#lockmsg').textContent = /^(iCloud is still updating|Library is changing)/.test(why) ? 'Your notes changed on another device while they were loading. Choose Recover from iCloud again. It will be quicker this time.' : why;
+    // The key is in iCloud Keychain but the library's files are gone from iCloud Drive, so recovery can't work.
+    if (/(inventory|keyring)\.json|no such file/i.test(why) && !$('#forgetCloud')) {
+      $('#lockfields').insertAdjacentHTML('beforeend', linkBtn('forgetCloud', 'Forget This iCloud Library'));
+      $('#forgetCloud').onclick = forgetMissingLibrary;
+    }
   } finally { busy(false); fields.inert = false; if (!handed) cloudWorking = false; }
 }
 
