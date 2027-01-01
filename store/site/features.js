@@ -51,7 +51,7 @@ updateGoals()
 
 // Set to the versioned public URL after verifying the notarized release.
 // Do not use releases/latest, which can still point to an older build.
-const macDownload = ''
+const macDownload = 'https://github.com/curtmac01/alcove/releases/download/alcove-mac-build-16/Alcove.dmg'
 if (macDownload) {
   const link = document.createElement('a')
   link.href = macDownload
