@@ -76,15 +76,24 @@ updateGoals()
 
 // Set to the versioned public URL after verifying the notarized release.
 // Do not use releases/latest, which can still point to an older build.
-const macDownload = 'https://github.com/curtmac01/alcove/releases/download/alcove-mac-build-16/Alcove.dmg'
+const macDownload = 'https://github.com/curtmac01/alcove/releases/download/alcove-mac-build-16/Alcove-Mac.dmg'
+// Add the public listing URL when the iPhone app launches.
+const appStoreURL = ''
 if (macDownload) {
   const link = document.createElement('a')
   link.href = macDownload
-  link.download = 'Alcove.dmg'
+  link.download = 'Alcove-Mac.dmg'
   link.innerHTML = '<svg aria-hidden="true"><use href="#mac"></use></svg>Download for Mac'
   document.querySelectorAll('.release .soon').forEach(message => {
     message.textContent = 'iPhone coming soon'
     message.before(link.cloneNode(true))
+    if (appStoreURL) {
+      const iphone = document.createElement('a')
+      iphone.className = 'iphone'
+      iphone.href = appStoreURL
+      iphone.textContent = 'Get Alcove on the App Store'
+      message.replaceWith(iphone)
+    }
   })
   $('.get').textContent = 'Get Alcove ↓'
   $('.get').href = '#downloads'

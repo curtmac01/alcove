@@ -76,7 +76,7 @@ footer{flex-direction:column;gap:24px}
 .buttons{gap:8px}
 .intro p{font-size:17px;max-width:320px}
 .a .art{height:76vw;margin:43px 0 0 5%;width:118%}
-.a .art .phone{width:37%;right:23%;top:7%}
+.a .art .phone{width:42%;right:22%;top:5%}
 .tabs button{padding:8px 11px}
 .feature{margin:50px auto}
 .computer{border-radius:10px}
@@ -170,3 +170,18 @@ footer{padding:36px 0;gap:22px}
 .goalFX span,.goalFX i{position:absolute;background:#9ba5ff;border-radius:3px;width:3px;height:6px}
 .goalFX i:nth-child(even){background:#c7baff}
 .goalFX span{width:18px;height:18px;border-radius:50%;border:1px solid #9ba5ff;background:none}
+
+@media(max-width:540px){
+ #privacy{padding:36px 0}
+ #privacy .wrap{gap:22px}
+ #privacy .meaning{padding-bottom:20px}
+ #privacy .meaning p{margin-top:4px;font-size:17px}
+ #privacy .thought p{margin-top:14px}
+ .tabs{padding:4px;background:#ededf8;border:1px solid #e2e2f1;border-radius:18px;gap:2px}
+ .tabs button{padding:8px 2px;border-radius:13px;color:#52516b;font-weight:500;-webkit-tap-highlight-color:transparent}
+ .tabs button[aria-pressed=true]{background:white;color:#4941bb;box-shadow:0 2px 5px #2423461a;font-weight:650}
+ .tabs button:active{background:#dfdff5}
+ .buttons .iphone{order:-1}
+ .buttons:has(.iphone) a[download],#downloads .buttons:has(.iphone) a[download]{background:none;box-shadow:none;color:inherit;font-size:14px;padding:9px 12px}
+ #downloads .buttons:has(.iphone) a[download]{color:#deddf9}
+}
