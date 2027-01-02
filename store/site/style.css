@@ -29,7 +29,7 @@ p{font-size:clamp(18px,1.46vw,23px);line-height:1.46;letter-spacing:-.024em;colo
 
 .phone{width:245px;position:absolute;background:linear-gradient(130deg,#b5b6cf,#4b4b61 12%,#fbfaff 30%,#555567 77%,#efeffa);border-radius:15% / 7.1%;padding:3px;container-type:inline-size;box-shadow:0 22px 46px #15133250,0 3px 8px #11122547}
 .phone>div{border:2cqw solid #0b0b0e;border-radius:14cqw;overflow:hidden;background:#1d1e23;color:white}
-.calendar>div{background:#f6f6fa;color:black}
+.art .phone>div{background:#fafafa;color:#191922}.art .bar{background:#f1f1f6}
 .status{height:12cqw;display:flex;align-items:center;justify-content:space-between;padding:0 9cqw;font-weight:600;font-size:4cqw}
 .status span{width:28cqw;height:7.7cqw;background:#030306;border-radius:6cqw;position:absolute;left:36cqw}
 .status svg{width:16cqw}
@@ -103,19 +103,14 @@ h1{letter-spacing:-.052em;word-spacing:.035em}
 .sample h3{font-size:1.5em;letter-spacing:-.035em;margin:8px 0 15px}
 .progress,.vault svg{color:#a9b2ff}
 .progress{font-size:14px;font-weight:550}
-.goals label{position:relative;display:flex;align-items:center;gap:9px;min-height:48px;cursor:pointer;line-height:1.35}
+.goals label{position:relative;display:flex;align-items:center;gap:9px;padding:0 6px;min-height:48px;cursor:pointer;line-height:1.35}
 .goals label span,.vault span{color:#b3b3c0}
 .goals input{appearance:none;margin:0;flex:none;width:24px;height:24px;border:2px solid #9798aa;border-radius:50%;cursor:pointer}
 .goals input:checked{border-color:#abb2ff;background:#abb2ff;box-shadow:0 0 14px #aaaaff40}
 .goals input:checked:after{content:"";display:block;width:10px;height:5px;border:solid #19193b;border-width:0 0 2.5px 2.5px;transform:rotate(-45deg);margin:5px 4px}
 .goals input:checked+span{color:#b7bdff}
-.goals.complete{box-shadow:0 0 0 3px #fff9,0 22px 50px #49459d66}
-.spark{position:absolute;left:10px;top:calc(50% - 4px);background:#cfcbff;width:4px;height:8px;pointer-events:none;border-radius:5px}
-.spark:nth-child(odd){background:#ffdc96}
 .vault{text-align:center;padding-block:44px}
 .vault h3{margin-bottom:3px}
-@keyframes pop{50%{transform:scale(1.26)}}
-@media(prefers-reduced-motion:no-preference){.goals input:checked{animation:pop .32s ease-out}}
 @media(max-width:1100px){.tabs button{font-size:14px;padding:10px 7px}}
 @media(max-width:540px){
  .feature{width:92%}
@@ -130,10 +125,6 @@ h1{letter-spacing:-.052em;word-spacing:.035em}
 .soon:only-child{border-radius:24px;padding:8px 18px;background:#ffffff80;border:1px solid #5448b522}
 .feature h2{text-wrap:balance}
 
-#privacy .definition{font-size:27px;color:#c2bdff;letter-spacing:-.035em}
-#privacy .definition i{font-size:.72em;color:#d2d1ea;margin-left:4px}
-#privacy .definition p{margin-top:8px;font-size:clamp(16px,1.4vw,20px);text-wrap:balance}
-.definition:after{content:"";display:block;width:54px;height:1px;background:#a69fea80;margin:38px auto}
 #privacy>p{text-wrap:pretty;max-width:650px}
 .security svg{color:#bcb8ff}
 .tabs{justify-content:space-between}
@@ -155,4 +146,27 @@ h1{letter-spacing:-.052em;word-spacing:.035em}
 #downloads p{max-width:580px;text-wrap:balance;margin:18px auto}
 #downloads .release{margin-top:30px}
 footer{padding:36px 0;gap:22px}
-#privacy .tagline{color:#c2bdff;font-size:clamp(18px,2vw,25px);font-weight:550;letter-spacing:-.025em;text-wrap:balance;margin:0 auto 46px}
+.wrap{width:min(86%,1060px);margin:auto}
+#privacy,#downloads{padding:78px 0}
+#privacy p,#downloads p{font-size:clamp(17px,1.4vw,20px);line-height:1.55;text-wrap:pretty}
+#privacy h2,#downloads h2{font-size:clamp(34px,4vw,56px);text-wrap:balance}
+#privacy .meaning b{font-size:36px;letter-spacing:-.05em;color:#c3bdff}
+.meaning i{font-family:Georgia,serif;font-size:22px;margin-left:7px}
+#privacy .meaning p{margin:10px auto 0;font-size:19px}
+#privacy .thought p{margin:22px 0 0}
+#privacy .wrap{display:grid;align-items:center;text-align:left;grid-template-columns:38fr 62fr;gap:7%}
+.meaning{padding-right:14%;border-right:1px solid #ffffff38;padding-block:30px}
+#downloads{background:radial-gradient(ellipse at bottom,#39356a,transparent 74%),#171630;color:white}
+#downloads p,#downloads .soon{color:#deddf9}
+#downloads .buttons a{background:#c4bfff;color:#191735}
+@media(max-width:760px){
+ #privacy,#downloads{padding:52px 0}
+ #privacy .wrap{display:flex;flex-direction:column;gap:32px;text-align:center}
+ .meaning{padding:0 0 28px;border-right:none;border-bottom:1px solid #ffffff38}
+ .a h1{font-size:10.2vw}
+}
+.goals label:has(input:checked){background:linear-gradient(100deg,rgba(155,165,255,.16),transparent) no-repeat;border-radius:6px}
+.goalFX{position:fixed;z-index:1000;pointer-events:none;display:grid;place-items:center;width:0;height:0}
+.goalFX span,.goalFX i{position:absolute;background:#9ba5ff;border-radius:3px;width:3px;height:6px}
+.goalFX i:nth-child(even){background:#c7baff}
+.goalFX span{width:18px;height:18px;border-radius:50%;border:1px solid #9ba5ff;background:none}
